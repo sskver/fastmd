@@ -15,10 +15,24 @@ pub use inline::escape_html;
 /// Convert markdown to html.
 pub fn to_html(src: &str) -> String {
     let bytes = src.as_bytes();
-    let refs = refs::scan(bytes);
+    // the definition pre-pass is only needed if the document can contain
+    // a `]:` sequence at all
+    let refs = if may_have_defs(bytes) { refs::scan(bytes) } else { refs::Map::new() };
     let mut c = Converter::new(src.len() + src.len() / 2, refs);
     c.blocks(bytes);
     c.out
+}
+
+/// is there a `]` followed by `:` anywhere?
+fn may_have_defs(src: &[u8]) -> bool {
+    let mut i = inline::simd_find(src, 0, [b']'; 1]);
+    while i + 1 < src.len() {
+        if src[i + 1] == b':' {
+            return true;
+        }
+        i = inline::simd_find(src, i + 1, [b']'; 1]);
+    }
+    false
 }
 
 struct Converter {
@@ -95,12 +109,13 @@ impl Converter {
                     let le2 = line_end(src, pos);
                     let l2 = &src[pos..le2];
                     let after = if le2 < n { le2 + 1 } else { le2 };
-                    if is_blank(l2) {
+                    let (i2, k2) = lead(l2);
+                    if k2 >= l2.len() {
                         pending_blanks += 1;
                         pos = after;
                         continue;
                     }
-                    if vis_indent(l2) < 4 {
+                    if i2 < 4 {
                         break;
                     }
                     for _ in 0..pending_blanks {
@@ -143,8 +158,7 @@ impl Converter {
                         let le2 = line_end(src, pos);
                         let l2 = &src[pos..le2];
                         pos = if le2 < n { le2 + 1 } else { le2 };
-                        let i2 = vis_indent(l2);
-                        let k2 = ws_end(l2);
+                        let (i2, k2) = lead(l2);
                         if i2 < find + 4 && l2.len() - k2 >= flen && l2[k2] == fc {
                             let r2 = byte_run(&l2[k2..], fc);
                             if r2 >= flen && l2[k2 + r2..].trim_ascii().is_empty() {
@@ -208,11 +222,10 @@ impl Converter {
                     let le2 = line_end(src, pos);
                     let l2 = &src[pos..le2];
                     let after = if le2 < n { le2 + 1 } else { le2 };
-                    if is_blank(l2) {
-                        break;
+                    let (i2, k2) = lead(l2);
+                    if k2 >= l2.len() {
+                        break; // blank
                     }
-                    let i2 = vis_indent(l2);
-                    let k2 = ws_end(l2);
                     // '>' at 4+ spaces can't open a quote: with a paragraph
                     // open it is lazy text, otherwise the quote ends
                     if i2 < 4 && l2.get(k2) == Some(&b'>') {
@@ -365,7 +378,8 @@ impl Converter {
                 let le = line_end(src, *pos);
                 let line = &src[*pos..le];
                 let after = if le < n { le + 1 } else { le };
-                if is_blank(line) {
+                let (ind, k) = lead(line);
+                if k >= line.len() {
                     // an item whose marker line was empty ends at a blank line
                     if first_empty {
                         break;
@@ -418,7 +432,6 @@ impl Converter {
                     }
                     break;
                 }
-                let ind = vis_indent(line);
                 if ind >= content_indent {
                     *pos = after;
                     if inner_ci.is_some() && ind < inner_ci.unwrap() {
@@ -429,13 +442,13 @@ impl Converter {
                     self.itembuf.push(b'\n');
                     let content = &self.itembuf[ls..self.itembuf.len() - 1];
                     fence_transition(&mut fence, content);
-                    if let Some((_, _, ci2, _)) = list_marker(&line[ws_end(line)..]) {
+                    if let Some((_, _, ci2, _)) = list_marker(&line[k..]) {
                         inner_ci = Some(ind + ci2);
                     }
                     last_was_para = opens_paragraph(content);
                     continue 'cont;
                 }
-                let r = &line[ws_end(line)..];
+                let r = &line[k..];
                 // lazy paragraph continuation: text that cannot start a new
                 // block at this level keeps the item's paragraph open; a line
                 // indented 4+ past the list column can only be lazy text
@@ -520,14 +533,14 @@ impl Converter {
             }
             let le = line_end(src, scan);
             let line = &src[scan..le];
-            let ind = vis_indent(line);
+            let (ind, k) = lead(line);
             // a sibling marker must stay within 3 columns of the list's own
             // column (else it is code/lazy text) and be shallower than this
             // item's content (else it nests inside it)
             if ind.saturating_sub(list_col) >= 4 || ind >= content_indent {
                 break;
             }
-            let r = &line[ws_end(line)..];
+            let r = &line[k..];
             match list_marker(r) {
                 Some((o2, _ml2, co2, d2)) if o2 == ordered && d2 == delim => {
                     if scan != *pos {
@@ -578,6 +591,20 @@ impl Converter {
 
     fn paragraph(&mut self, src: &[u8], pos: &mut usize, first_line: &[u8]) {
         let n = src.len();
+        // fast path: one-line paragraph (next line blank or EOF) - no need
+        // to join anything through the scratch buffer
+        if *pos >= n || is_blank(&src[*pos..line_end(src, *pos)]) {
+            let content = first_line[ws_end(first_line)..].trim_ascii_end();
+            if self.in_tight {
+                self.inline(content);
+            } else {
+                self.cr();
+                self.out.push_str("<p>");
+                self.inline(content);
+                self.out.push_str("</p>\n");
+            }
+            return;
+        }
         let mark = self.scratch.len();
         self.scratch.extend_from_slice(&first_line[ws_end(first_line)..]);
         let mut setext = 0u8; // '=' for h1, '-' for h2 when a setext underline ends us
@@ -603,9 +630,9 @@ impl Converter {
                 *pos = if le < n { le + 1 } else { le };
                 continue;
             }
-            let ind = vis_indent(line);
+            let (ind, k) = lead(line);
             if ind < 4 {
-                let rest = &line[ws_end(line)..];
+                let rest = &line[k..];
                 // setext underline beats any block start except a fence/quote,
                 // but never on a lazy continuation line
                 if !lazy && self.scratch.len() > mark && is_setext_underline(rest) {
@@ -617,7 +644,7 @@ impl Converter {
                     // a list that would start here may not interrupt:
                     // empty items and non-1 ordered starts stay paragraph text
                     self.scratch.push(b'\n');
-                    self.scratch.extend_from_slice(&line[ws_end(line)..]);
+                    self.scratch.extend_from_slice(&line[k..]);
                     *pos = if le < n { le + 1 } else { le };
                     continue;
                 }
@@ -626,7 +653,7 @@ impl Converter {
                 }
             }
             self.scratch.push(b'\n');
-            self.scratch.extend_from_slice(&line[ws_end(line)..]);
+            self.scratch.extend_from_slice(&line[k..]);
             *pos = if le < n { le + 1 } else { le };
         }
         // trailing whitespace at the very end of a paragraph is dropped
