@@ -1,0 +1,475 @@
+//! link reference definitions: `[label]: destination "title"`.
+//! A pre-pass collects the map (references may be forward), then blocks()
+//! consumes definition lines so they don't render as paragraphs.
+//! Definitions may span lines: the destination can sit on the line after
+//! the label, and the title may start on either line and wrap further.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub(crate) struct Def {
+    pub dest: Vec<u8>,
+    pub title: Option<Vec<u8>>,
+}
+
+pub(crate) type Map = HashMap<Vec<u8>, Rc<Def>>;
+
+/// normalize a label: Unicode-case-folded, whitespace runs collapsed to
+/// one space
+pub(crate) fn normalize_into<'a>(label: &[u8], out: &'a mut Vec<u8>) -> &'a [u8] {
+    out.clear();
+    let mut in_ws = false;
+    let s = match std::str::from_utf8(label) {
+        Ok(s) => s,
+        Err(_) => {
+            // not UTF-8 (shouldn't happen): fall back to byte lowering
+            for &b in label {
+                if b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' {
+                    in_ws = true;
+                    continue;
+                }
+                if in_ws && !out.is_empty() {
+                    out.push(b' ');
+                }
+                in_ws = false;
+                out.push(b.to_ascii_lowercase());
+            }
+            while out.last() == Some(&b' ') {
+                out.pop();
+            }
+            return out;
+        }
+    };
+    for ch in s.chars() {
+        if ch.is_whitespace() {
+            in_ws = true;
+            continue;
+        }
+        if in_ws && !out.is_empty() {
+            out.push(b' ');
+        }
+        in_ws = false;
+        for lo in ch.to_lowercase() {
+            if lo == '\u{df}' {
+                // full case folding: both ß and ẞ match SS
+                out.extend_from_slice(b"ss");
+            } else {
+                let mut tmp = [0u8; 4];
+                out.extend_from_slice(lo.encode_utf8(&mut tmp).as_bytes());
+            }
+        }
+    }
+    while out.last() == Some(&b' ') {
+        out.pop();
+    }
+    out
+}
+
+pub(crate) fn normalize(label: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    normalize_into(label, &mut buf).to_vec()
+}
+
+/// pre-pass: collect all definitions in document order (first wins),
+/// skipping fenced code blocks and paragraph continuation lines.
+pub(crate) fn scan(src: &[u8]) -> Map {
+    let mut map = Map::new();
+    let n = src.len();
+    let mut pos = 0;
+    let mut fence: Option<(u8, usize)> = None;
+    let mut in_paragraph = false;
+    while pos < n {
+        let le = super::line_end(src, pos);
+        let line = &src[pos..le];
+        let after = if le < n { le + 1 } else { le };
+        if let Some((fc, flen)) = fence {
+            let t = line.trim_ascii();
+            if t.len() >= flen && t[0] == fc && t.iter().all(|&b| b == fc) {
+                fence = None;
+            }
+            pos = after;
+            continue;
+        }
+        let ind = super::vis_indent(line);
+        let mut rest = &line[super::ws_end(line)..];
+        if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
+            let r = super::byte_run(rest, rest[0]);
+            if r >= 3 {
+                fence = Some((rest[0], r));
+                in_paragraph = false;
+                pos = after;
+                continue;
+            }
+        }
+        // top-level (possibly multi-line) definition
+        if ind < 4 && rest.first() == Some(&b'[') && !in_paragraph {
+            if let Some((label, def, end)) = parse_def_at(src, pos) {
+                map.entry(normalize(&label)).or_insert(Rc::new(def));
+                pos = end;
+                continue;
+            }
+        }
+        // strip blockquote markers and list-content indentation so defs
+        // inside containers are still collected
+        let mut stripped = false;
+        while rest.first() == Some(&b'>') {
+            rest = if rest.get(1) == Some(&b' ') || rest.get(1) == Some(&b'\t') {
+                &rest[2..]
+            } else {
+                &rest[1..]
+            };
+            stripped = true;
+        }
+        if !rest.is_empty() {
+            rest = &rest[super::ws_end(rest)..];
+        }
+        if stripped {
+            in_paragraph = false; // container markers reset paragraph state
+        }
+        if !rest.is_empty() && rest[0] == b'[' && !in_paragraph && (ind < 4 || stripped) {
+            if let Some((label, mut def)) = parse_def(rest) {
+                // title may live on the following line
+                if def.title.is_none() && after < n {
+                    let le2 = super::line_end(src, after);
+                    let l2 = &src[after..le2];
+                    if super::vis_indent(l2) < 4 {
+                        if let Some(t) = parse_title_only(&l2[super::ws_end(l2)..]) {
+                            let mut tv = Vec::with_capacity(t.len());
+                            unescape_into(&t, &mut tv);
+                            def.title = Some(tv);
+                            map.entry(normalize(&label)).or_insert(Rc::new(def));
+                            pos = if le2 < n { le2 + 1 } else { le2 };
+                            continue;
+                        }
+                    }
+                }
+                map.entry(normalize(&label)).or_insert(Rc::new(def));
+                pos = after;
+                continue;
+            }
+        }
+        // track paragraph state: a non-blank line that doesn't start a block
+        // continues a paragraph, and definitions can't interrupt one
+        if super::is_blank(line) || stripped || super::starts_block(rest) {
+            in_paragraph = false;
+        } else {
+            in_paragraph = true;
+        }
+        pos = after;
+    }
+    map
+}
+
+/// parse a full definition starting at a line boundary `start` in `src`;
+/// returns (raw label, def, byte index just past the definition)
+pub(crate) fn parse_def_at(src: &[u8], start: usize) -> Option<(Vec<u8>, Def, usize)> {
+    let n = src.len();
+    let mut i = start;
+    let mut ind = 0usize;
+    while i < n && src[i] == b' ' && ind < 4 {
+        i += 1;
+        ind += 1;
+    }
+    if ind >= 4 || src.get(i) != Some(&b'[') {
+        return None;
+    }
+    i += 1;
+    let lstart = i;
+    // label: no unescaped '[' or ']', no blank lines, may span lines
+    let mut lend = usize::MAX;
+    while i < n {
+        match src[i] {
+            b'[' => return None,
+            b'\\' if i + 1 < n && src[i + 1] != b'\n' => i += 2,
+            b']' => {
+                lend = i;
+                break;
+            }
+            b'\n' => {
+                let mut j = i + 1;
+                while j < n && (src[j] == b' ' || src[j] == b'\t' || src[j] == b'\r') {
+                    j += 1;
+                }
+                if j >= n || src[j] == b'\n' {
+                    return None; // blank line inside the label
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    if lend == usize::MAX || lend == lstart {
+        return None;
+    }
+    let label = src[lstart..lend].to_vec();
+    if label.iter().all(|&b| b.is_ascii_whitespace()) {
+        return None; // blank label
+    }
+    i = lend + 1;
+    while i < n && (src[i] == b' ' || src[i] == b'\t') {
+        i += 1;
+    }
+    if src.get(i) != Some(&b':') {
+        return None;
+    }
+    i += 1;
+    // whitespace after the colon, possibly one line break (no blank lines)
+    i = skip_ws_line(src, i)?;
+    let dest = parse_dest(&src[i..])?;
+    let dend = i + dest.len();
+    let le = super::line_end(src, dend);
+    let mut end = if le < n { le + 1 } else { le };
+    // title: same line after spaces, or the next line (no blank between)
+    let mut k = dend;
+    while k < le && (src[k] == b' ' || src[k] == b'\t') {
+        k += 1;
+    }
+    let mut title = None;
+    if k < le {
+        // the title must be separated from the destination by whitespace
+        if k == dend {
+            return None;
+        }
+        // must be a title, else the definition is invalid (trailing junk)
+        let (t, te) = parse_title_at(src, k)?;
+        let tel = super::line_end(src, te);
+        if !src[te..tel].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r') {
+            return None;
+        }
+        title = Some(t);
+        end = if tel < n { tel + 1 } else { tel };
+    } else if end < n {
+        let mut m = end;
+        while m < n && (src[m] == b' ' || src[m] == b'\t' || src[m] == b'\r') {
+            m += 1;
+        }
+        if m < n && src[m] != b'\n' {
+            if let Some((t, te)) = parse_title_at(src, m) {
+                let tel = super::line_end(src, te);
+                if src[te..tel].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r') {
+                    title = Some(t);
+                    end = if tel < n { tel + 1 } else { tel };
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(dest.len());
+    clean_dest_into(dest, &mut out);
+    let title = title.map(|t| {
+        let mut tv = Vec::with_capacity(t.len());
+        unescape_into(&t, &mut tv);
+        tv
+    });
+    Some((label, Def { dest: out, title }, end))
+}
+
+/// skip spaces/tabs; if at a line end, cross exactly one newline and skip
+/// the next line's leading spaces; None if that lands on a blank line
+fn skip_ws_line(src: &[u8], mut i: usize) -> Option<usize> {
+    let n = src.len();
+    while i < n && (src[i] == b' ' || src[i] == b'\t' || src[i] == b'\r') {
+        i += 1;
+    }
+    if i < n && src[i] == b'\n' {
+        i += 1;
+        while i < n && (src[i] == b' ' || src[i] == b'\t' || src[i] == b'\r') {
+            i += 1;
+        }
+        if i >= n || src[i] == b'\n' {
+            return None; // blank line: the definition ends here
+        }
+    }
+    if i >= n {
+        return None;
+    }
+    Some(i)
+}
+
+/// a quoted title at `k` in `src`, possibly spanning lines (no blank
+/// lines); returns (inner bytes, index just past the closing quote)
+fn parse_title_at(src: &[u8], k: usize) -> Option<(Vec<u8>, usize)> {
+    let n = src.len();
+    let close = match *src.get(k)? {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        b'(' => b')',
+        _ => return None,
+    };
+    let mut i = k + 1;
+    let istart = i;
+    while i < n {
+        match src[i] {
+            b'\\' if i + 1 < n => i += 2,
+            b if b == close => return Some((src[istart..i].to_vec(), i + 1)),
+            b'\n' => {
+                let mut j = i + 1;
+                while j < n && (src[j] == b' ' || src[j] == b'\t' || src[j] == b'\r') {
+                    j += 1;
+                }
+                if j >= n || src[j] == b'\n' {
+                    return None; // blank line inside a title
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// parse `[label]: dest "title"` from block-start `rest` (single line,
+/// used for definitions inside containers whose lines were pre-stripped)
+pub(crate) fn parse_def(rest: &[u8]) -> Option<(Vec<u8>, Def)> {
+    let n = rest.len();
+    if rest[0] != b'[' {
+        return None;
+    }
+    // label: up to first unescaped ']', must be non-blank
+    let mut j = 1;
+    let mut label_end = None;
+    while j < n {
+        match rest[j] {
+            b'\\' => j += 2,
+            b']' => {
+                label_end = Some(j);
+                break;
+            }
+            b'[' => return None, // no nested brackets in labels
+            _ => j += 1,
+        }
+    }
+    let le = label_end?;
+    if le == 1 || rest[1..le].iter().all(|&b| b == b' ' || b == b'\t') {
+        return None; // empty label
+    }
+    if rest.get(le + 1) != Some(&b':') {
+        return None;
+    }
+    j = le + 2;
+    while j < n && (rest[j] == b' ' || rest[j] == b'\t') {
+        j += 1;
+    }
+    let dest = parse_dest(&rest[j..])?;
+    j += dest.len();
+    let mut title = None;
+    if j < n {
+        let mut k = j;
+        while k < n && (rest[k] == b' ' || rest[k] == b'\t') {
+            k += 1;
+        }
+        if k > j {
+            if let Some(t) = parse_title_only(&rest[k..]) {
+                title = Some(t);
+            } else {
+                return None; // trailing junk invalidates the definition
+            }
+        } else if j < n {
+            return None;
+        }
+    }
+    let title = title.map(|t| {
+        let mut tv = Vec::with_capacity(t.len());
+        unescape_into(&t, &mut tv);
+        tv
+    });
+    Some((rest[1..le].to_vec(), Def { dest: clean_dest(dest), title }))
+}
+
+pub(crate) fn parse_dest(s: &[u8]) -> Option<&[u8]> {
+    if s.is_empty() {
+        return None;
+    }
+    if s[0] == b'<' {
+        // <...>: backslash escapes allowed; spaces allowed; raw < > and
+        // newlines not
+        let mut i = 1;
+        while i < s.len() {
+            match s[i] {
+                b'\\' if i + 1 < s.len() => i += 2,
+                b'>' => return Some(&s[..i + 1]),
+                b'<' | b'\n' | b'\r' => return None,
+                _ => i += 1,
+            }
+        }
+        None
+    } else {
+        // non-bracketed: stops at ASCII whitespace or unbalanced ')';
+        // parens must balance; backslash escapes allowed
+        let mut depth = 0usize;
+        let mut i = 0;
+        while i < s.len() {
+            match s[i] {
+                b'\\' if i + 1 < s.len() && super::inline::is_ascii_punct(s[i + 1]) => i += 2,
+                b'(' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b')' => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                    i += 1;
+                }
+                b' ' | b'\t' | b'\n' | b'\r' => break,
+                _ => i += 1,
+            }
+        }
+        if i == 0 || depth != 0 {
+            return None;
+        }
+        Some(&s[..i])
+    }
+}
+
+/// a line that is only a title string: `"..."`, `'...'`, `(...)`
+pub(crate) fn parse_title_only(s: &[u8]) -> Option<Vec<u8>> {
+    let s = s.trim_ascii_end();
+    if s.len() < 2 {
+        return None;
+    }
+    let (open, close) = match s[0] {
+        b'"' => (b'"', b'"'),
+        b'\'' => (b'\'', b'\''),
+        b'(' => (b'(', b')'),
+        _ => return None,
+    };
+    if s[s.len() - 1] != close {
+        return None;
+    }
+    let inner = &s[1..s.len() - 1];
+    if inner.contains(&open) {
+        return None;
+    }
+    Some(inner.to_vec())
+}
+
+/// strip backslash escapes (a backslash before ASCII punctuation is
+/// removed), writing into `out`
+pub(crate) fn unescape_into(s: &[u8], out: &mut Vec<u8>) {
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] == b'\\' && i + 1 < s.len() && super::inline::is_ascii_punct(s[i + 1]) {
+            i += 1;
+        }
+        out.push(s[i]);
+        i += 1;
+    }
+}
+
+/// strip angle brackets and process backslash escapes, writing into `out`
+pub(crate) fn clean_dest_into(dest: &[u8], out: &mut Vec<u8>) {
+    let inner = if dest.first() == Some(&b'<') && dest.last() == Some(&b'>') && dest.len() >= 2 {
+        &dest[1..dest.len() - 1]
+    } else {
+        dest
+    };
+    unescape_into(inner, out);
+}
+
+pub(crate) fn clean_dest(dest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(dest.len());
+    clean_dest_into(dest, &mut out);
+    out
+}

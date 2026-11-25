@@ -1,0 +1,1142 @@
+//! fastmd - pragmatic markdown -> html.
+//!
+//! Two-stage design, no AST: a line-based block scanner dispatches to
+//! handlers, and an inline pass rewrites each text span straight into the
+//! output buffer.
+
+mod entities;
+mod html;
+mod inline;
+mod refs;
+
+use inline::escape_html_to;
+pub use inline::escape_html;
+
+/// Convert markdown to html.
+pub fn to_html(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let refs = refs::scan(bytes);
+    let mut c = Converter::new(src.len() + src.len() / 2, refs);
+    c.blocks(bytes);
+    c.out
+}
+
+struct Converter {
+    out: String,
+    /// scratch buffer reused for paragraph/blockquote accumulation
+    scratch: Vec<u8>,
+    /// shared buffer holding gathered list item contents (ranges in items)
+    itembuf: Vec<u8>,
+    /// inline node buffer, reused across paragraphs
+    nodebuf: Vec<inline::N>,
+    /// recycled payload boxes from the node tree
+    paypool: Vec<Box<inline::Pay>>,
+    /// bracket-opener index stack, reused across inline scans
+    bracketbuf: Vec<usize>,
+    /// scratch for normalized reference labels
+    normbuf: Vec<u8>,
+    /// inside a tight list item: paragraphs render without <p> wrappers
+    in_tight: bool,
+    /// link reference definitions, collected by a pre-pass
+    refs: refs::Map,
+}
+
+impl Converter {
+    fn new(cap: usize, refs: refs::Map) -> Self {
+        Converter {
+            out: String::with_capacity(cap),
+            scratch: Vec::new(),
+            itembuf: Vec::new(),
+            nodebuf: Vec::new(),
+            paypool: Vec::new(),
+            bracketbuf: Vec::new(),
+            normbuf: Vec::new(),
+            in_tight: false,
+            refs,
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // block level
+    // ------------------------------------------------------------------
+
+    /// cmark's cr(): separate blocks with a newline, but never at the very
+    /// start of the output nor twice in a row
+    fn cr(&mut self) {
+        if !self.out.is_empty() && !self.out.ends_with('\n') {
+            self.out.push('\n');
+        }
+    }
+
+    fn blocks(&mut self, src: &[u8]) {
+        let n = src.len();
+        let mut pos = 0;
+        while pos < n {
+            let ls = pos;
+            let le = line_end(src, pos);
+            pos = if le < n { le + 1 } else { le };
+            let line = &src[ls..le];
+
+            if is_blank(line) {
+                continue;
+            }
+
+            let indent = vis_indent(line);
+            let rest = &line[ws_end(line)..];
+
+            // indented code block
+            if indent >= 4 {
+                self.cr();
+                self.out.push_str("<pre><code>");
+                let mut pending_blanks = 0usize;
+                emit_code_line(&mut self.out, line, 4);
+                while pos < n {
+                    let le2 = line_end(src, pos);
+                    let l2 = &src[pos..le2];
+                    let after = if le2 < n { le2 + 1 } else { le2 };
+                    if is_blank(l2) {
+                        pending_blanks += 1;
+                        pos = after;
+                        continue;
+                    }
+                    if vis_indent(l2) < 4 {
+                        break;
+                    }
+                    for _ in 0..pending_blanks {
+                        self.out.push('\n');
+                    }
+                    pending_blanks = 0;
+                    emit_code_line(&mut self.out, l2, 4);
+                    pos = after;
+                }
+                self.out.push_str("</code></pre>\n");
+                continue;
+            }
+
+            // fenced code
+            if (rest[0] == b'`' || rest[0] == b'~') && byte_run(rest, rest[0]) >= 3 {
+                let fc = rest[0];
+                let flen = byte_run(rest, fc);
+                let info = rest[flen..].trim_ascii();
+                // a backtick fence's info string may not contain backticks
+                let is_fence = fc != b'`' || !info.contains(&b'`');
+                if is_fence {
+                    let lang = info
+                        .iter()
+                        .position(|&b| b == b' ' || b == b'\t')
+                        .map(|i| &info[..i])
+                        .unwrap_or(info);
+                    self.cr();
+                    self.out.push_str("<pre><code");
+                    if !lang.is_empty() {
+                        // backslash escapes and character references apply
+                        self.normbuf.clear();
+                        refs::unescape_into(lang, &mut self.normbuf);
+                        self.out.push_str(" class=\"language-");
+                        escape_html_to(&self.normbuf, &mut self.out, ESC_ATTR | ESC_DECODE);
+                        self.out.push('"');
+                    }
+                    self.out.push('>');
+                    let find = indent; // the fence's own indent is stripped
+                    while pos < n {
+                        let le2 = line_end(src, pos);
+                        let l2 = &src[pos..le2];
+                        pos = if le2 < n { le2 + 1 } else { le2 };
+                        let i2 = vis_indent(l2);
+                        let k2 = ws_end(l2);
+                        if i2 < find + 4 && l2.len() - k2 >= flen && l2[k2] == fc {
+                            let r2 = byte_run(&l2[k2..], fc);
+                            if r2 >= flen && l2[k2 + r2..].trim_ascii().is_empty() {
+                                break;
+                            }
+                        }
+                        // strip up to the fence's own indent (whitespace only)
+                        let (b, sp) = dedent(l2, 0, find.min(i2));
+                        for _ in 0..sp {
+                            self.out.push(' ');
+                        }
+                        escape_html_to(&l2[b..], &mut self.out, ESC_TEXT);
+                        self.out.push('\n');
+                    }
+                    self.out.push_str("</code></pre>\n");
+                    continue;
+                }
+            }
+
+            // ATX heading
+            if rest[0] == b'#' {
+                let hashes = byte_run(rest, b'#');
+                if hashes <= 6
+                    && (rest.len() == hashes || rest[hashes] == b' ' || rest[hashes] == b'\t')
+                {
+                    let mut content = rest[hashes..].trim_ascii();
+                    let trimmed = content;
+                    if !trimmed.is_empty() && trimmed[trimmed.len() - 1] == b'#' {
+                        let r = byte_run_rev(trimmed, b'#');
+                        let before = &trimmed[..trimmed.len() - r];
+                        if before.is_empty() || before[before.len() - 1] == b' ' {
+                            content = before.trim_ascii_end();
+                        }
+                    }
+                    self.cr();
+                    self.out.push('<');
+                    self.out.push('h');
+                    self.out.push((b'0' + hashes as u8) as char);
+                    self.out.push('>');
+                    self.inline(content);
+                    self.out.push_str("</h");
+                    self.out.push((b'0' + hashes as u8) as char);
+                    self.out.push_str(">\n");
+                    continue;
+                }
+            }
+
+            // blockquote
+            if rest[0] == b'>' {
+                let mark = self.scratch.len();
+                bq_strip(line, indent, &mut self.scratch);
+                self.scratch.push(b'\n');
+                let mut last_was_para = {
+                    let content = &self.scratch[mark..self.scratch.len() - 1];
+                    opens_paragraph(content)
+                };
+                loop {
+                    if pos >= n {
+                        break;
+                    }
+                    let le2 = line_end(src, pos);
+                    let l2 = &src[pos..le2];
+                    let after = if le2 < n { le2 + 1 } else { le2 };
+                    if is_blank(l2) {
+                        break;
+                    }
+                    let i2 = vis_indent(l2);
+                    let k2 = ws_end(l2);
+                    // '>' at 4+ spaces can't open a quote: with a paragraph
+                    // open it is lazy text, otherwise the quote ends
+                    if i2 < 4 && l2.get(k2) == Some(&b'>') {
+                        pos = after;
+                        let m2 = self.scratch.len();
+                        bq_strip(l2, i2, &mut self.scratch);
+                        self.scratch.push(b'\n');
+                        let content = &self.scratch[m2..self.scratch.len() - 1];
+                        last_was_para = opens_paragraph(content);
+                    } else if last_was_para
+                        && (i2 >= 4 || !starts_block(&l2[k2..]))
+                    {
+                        // lazy continuation: plain text keeps the quote open
+                        // (an open paragraph beats indented code); \x01 marks
+                        // it - lazy lines can't be setext underlines. a line
+                        // already marked at a deeper level keeps one marker
+                        pos = after;
+                        let mut s0 = k2;
+                        while l2.get(s0) == Some(&0x01) {
+                            s0 += 1;
+                        }
+                        self.scratch.push(0x01);
+                        self.scratch.extend_from_slice(l2[s0..].trim_ascii_end());
+                        self.scratch.push(b'\n');
+                    } else {
+                        break;
+                    }
+                }
+                self.cr();
+                self.out.push_str("<blockquote>\n");
+                let end = self.scratch.len();
+                let buf = std::mem::take(&mut self.scratch);
+                let tight = std::mem::replace(&mut self.in_tight, false);
+                self.blocks(&buf[mark..end]);
+                self.in_tight = tight;
+                self.scratch = buf;
+                self.scratch.truncate(mark);
+                self.out.push_str("</blockquote>\n");
+                continue;
+            }
+
+            // thematic break
+            if is_thematic(rest) {
+                self.cr();
+                self.out.push_str("<hr />\n");
+                continue;
+            }
+
+            // lists
+            if let Some((ordered, _marker_len, content_off, delim)) = list_marker(rest) {
+                self.list(src, &mut pos, indent, rest, ordered, delim, indent + content_off);
+                continue;
+            }
+
+            // raw HTML block
+            if rest[0] == b'<' && html::html_block(self, src, &mut pos, line, rest) {
+                continue;
+            }
+
+            // link reference definition: consumed, renders as nothing
+            if indent < 4 && rest[0] == b'[' {
+                if let Some((_, _, end)) = refs::parse_def_at(src, ls) {
+                    pos = end;
+                    continue;
+                }
+            }
+
+            // paragraph
+            self.paragraph(src, &mut pos, line);
+        }
+    }
+
+    fn list(
+        &mut self,
+        src: &[u8],
+        pos: &mut usize,
+        mut marker_indent: usize,
+        first_rest: &[u8],
+        ordered: bool,
+        delim: u8,
+        mut content_indent: usize,
+    ) {
+        let n = src.len();
+        if ordered {
+            let digits = byte_run_digits(first_rest);
+            let start = first_rest[..digits].parse_u32_lossy().unwrap_or(1);
+            self.cr();
+            self.out.push_str("<ol");
+            if start != 1 {
+                self.out.push_str(" start=\"");
+                self.out.push_str(&start.to_string());
+                self.out.push('"');
+            }
+            self.out.push_str(">\n");
+        } else {
+            self.cr();
+            self.out.push_str("<ul>\n");
+        }
+
+        // gather all items first: blank lines anywhere make the whole list
+        // loose, and that must be known before the first item is rendered
+        let mut loose = false;
+        let mark = self.itembuf.len();
+        let mut items: Vec<(u32, u32)> = Vec::new();
+        let mut rest_line: &[u8] = first_rest;
+
+        let list_col = marker_indent; // this list container's column
+        loop {
+            let istart = self.itembuf.len();
+            let first_empty;
+            let first_para;
+            {
+                let item = &mut self.itembuf;
+                // content after marker + separator, leading whitespace
+                // expanded relative to content_indent (a tab right after the
+                // marker counts as one separator column but stays as content)
+                let (_, w, ci_rel, _) = list_marker(rest_line).unwrap();
+                let (mut i, mut col) = if rest_line.get(w) == Some(&b'\t') {
+                    (w, marker_indent + w)
+                } else {
+                    (ci_rel.min(rest_line.len()), marker_indent + ci_rel)
+                };
+                while i < rest_line.len() && matches!(rest_line[i], b' ' | b'\t' | b'\r') {
+                    if rest_line[i] == b'\t' {
+                        col = (col / 4 + 1) * 4;
+                    } else {
+                        col += 1;
+                    }
+                    i += 1;
+                }
+                first_empty = i >= rest_line.len();
+                let rel = col.saturating_sub(content_indent);
+                for _ in 0..rel {
+                    item.push(b' ');
+                }
+                item.extend_from_slice(&rest_line[i..]);
+                first_para = opens_paragraph(&rest_line[i..]);
+                item.push(b'\n');
+            }
+            let mut fence: Option<(u8, usize)> = None;
+            fence_transition(&mut fence, &self.itembuf[istart..self.itembuf.len() - 1]);
+            let mut inner_ci: Option<usize> = None;
+            let mut last_was_para = first_para;
+
+            // gather continuation lines for this item
+            'cont: loop {
+                if *pos >= n {
+                    break;
+                }
+                let le = line_end(src, *pos);
+                let line = &src[*pos..le];
+                let after = if le < n { le + 1 } else { le };
+                if is_blank(line) {
+                    // an item whose marker line was empty ends at a blank line
+                    if first_empty {
+                        break;
+                    }
+                    // blank lines inside a fenced block are just content and
+                    // do not make the list loose
+                    if fence.is_some() {
+                        *pos = after;
+                        self.itembuf.push(b'\n');
+                        continue 'cont;
+                    }
+                    // skip consecutive blanks; an indented continuation after
+                    // them makes the list loose - unless it belongs to a
+                    // nested block, which handles its own looseness
+                    let mut scan2 = after;
+                    let mut blanks = 1;
+                    while scan2 < n {
+                        let le2 = line_end(src, scan2);
+                        if !is_blank(&src[scan2..le2]) {
+                            break;
+                        }
+                        blanks += 1;
+                        scan2 = if le2 < n { le2 + 1 } else { le2 };
+                    }
+                    if scan2 < n {
+                        let le2 = line_end(src, scan2);
+                        let l2 = &src[scan2..le2];
+                        let ind2 = vis_indent(l2);
+                        let nested = inner_ci.map_or(false, |n_ci| ind2 >= n_ci);
+                        if nested {
+                            // the blank lines are inside the nested block:
+                            // its looseness is decided when it is parsed
+                            *pos = scan2;
+                            for _ in 0..blanks {
+                                self.itembuf.push(b'\n');
+                            }
+                            last_was_para = false;
+                            continue 'cont;
+                        }
+                        if ind2 >= content_indent {
+                            loose = true;
+                            inner_ci = None;
+                            *pos = scan2;
+                            for _ in 0..blanks {
+                                self.itembuf.push(b'\n');
+                            }
+                            last_was_para = false;
+                            continue 'cont;
+                        }
+                    }
+                    break;
+                }
+                let ind = vis_indent(line);
+                if ind >= content_indent {
+                    *pos = after;
+                    if inner_ci.is_some() && ind < inner_ci.unwrap() {
+                        inner_ci = None; // back at this item's own level
+                    }
+                    let ls = self.itembuf.len();
+                    dedented(line, content_indent, &mut self.itembuf);
+                    self.itembuf.push(b'\n');
+                    let content = &self.itembuf[ls..self.itembuf.len() - 1];
+                    fence_transition(&mut fence, content);
+                    if let Some((_, _, ci2, _)) = list_marker(&line[ws_end(line)..]) {
+                        inner_ci = Some(ind + ci2);
+                    }
+                    last_was_para = opens_paragraph(content);
+                    continue 'cont;
+                }
+                let r = &line[ws_end(line)..];
+                // lazy paragraph continuation: text that cannot start a new
+                // block at this level keeps the item's paragraph open; a line
+                // indented 4+ past the list column can only be lazy text
+                if last_was_para && (!starts_block(r) || ind.saturating_sub(list_col) >= 4) {
+                    *pos = after;
+                    let item = &mut self.itembuf;
+                    if starts_block(r) {
+                        // too deep to be a new block: mark it as lazy text
+                        // so reparsing the item keeps it in the paragraph
+                        item.push(0x01);
+                    }
+                    item.extend_from_slice(r.trim_ascii_end());
+                    item.push(b'\n');
+                    continue 'cont;
+                }
+                // nested list at shallower indent than content, same type
+                if ind >= marker_indent + 2 {
+                    if let Some((o2, _, ci2, d2)) = list_marker(r) {
+                        if o2 == ordered && d2 == delim {
+                            *pos = after;
+                            let n_ci = ind + ci2;
+                            inner_ci = Some(n_ci);
+                            dedented(line, ind, &mut self.itembuf);
+                            self.itembuf.push(b'\n');
+                            while *pos < n {
+                                let le3 = line_end(src, *pos);
+                                let l3 = &src[*pos..le3];
+                                let after3 = if le3 < n { le3 + 1 } else { le3 };
+                                if is_blank(l3) {
+                                    // blanks belong to the nested list if the
+                                    // next real line is indented into it
+                                    let mut scan3 = after3;
+                                    let mut blanks = 0;
+                                    while scan3 < n {
+                                        let le4 = line_end(src, scan3);
+                                        if !is_blank(&src[scan3..le4]) {
+                                            break;
+                                        }
+                                        blanks += 1;
+                                        scan3 = if le4 < n { le4 + 1 } else { le4 };
+                                    }
+                                    if scan3 < n {
+                                        let le4 = line_end(src, scan3);
+                                        if vis_indent(&src[scan3..le4]) >= n_ci {
+                                            *pos = after3;
+                                            for _ in 0..blanks {
+                                                self.itembuf.push(b'\n');
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                    break;
+                                }
+                                if vis_indent(l3) < ind {
+                                    break;
+                                }
+                                dedented(l3, ind, &mut self.itembuf);
+                                self.itembuf.push(b'\n');
+                                *pos = after3;
+                            }
+                            last_was_para = false;
+                            continue 'cont;
+                        }
+                    }
+                }
+                break;
+            }
+
+            items.push((istart as u32, self.itembuf.len() as u32));
+
+            // sibling item? blank lines between items make the list loose
+            let mut scan = *pos;
+            while scan < n {
+                let le = line_end(src, scan);
+                if !is_blank(&src[scan..le]) {
+                    break;
+                }
+                scan = if le < n { le + 1 } else { le };
+            }
+            if scan >= n {
+                break;
+            }
+            let le = line_end(src, scan);
+            let line = &src[scan..le];
+            let ind = vis_indent(line);
+            // a sibling marker must stay within 3 columns of the list's own
+            // column (else it is code/lazy text) and be shallower than this
+            // item's content (else it nests inside it)
+            if ind.saturating_sub(list_col) >= 4 || ind >= content_indent {
+                break;
+            }
+            let r = &line[ws_end(line)..];
+            match list_marker(r) {
+                Some((o2, _ml2, co2, d2)) if o2 == ordered && d2 == delim => {
+                    if scan != *pos {
+                        loose = true;
+                    }
+                    *pos = if le < n { le + 1 } else { le };
+                    marker_indent = ind;
+                    rest_line = r;
+                    content_indent = ind + co2;
+                }
+                _ => break,
+            }
+        }
+
+        // render: take the buffer so list_item can borrow self mutably;
+        // nested lists append to the (now empty) field and restore it
+        let buf = std::mem::take(&mut self.itembuf);
+        for (s, e) in &items {
+            self.list_item(&buf[*s as usize..*e as usize], loose);
+        }
+        self.itembuf = buf;
+        self.itembuf.truncate(mark);
+        self.out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
+    }
+
+    fn list_item(&mut self, content: &[u8], loose: bool) {
+        self.cr();
+        self.out.push_str("<li>");
+        if content.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
+            // empty item: no children, so cmark emits no newline inside
+            self.out.push_str("</li>\n");
+            return;
+        }
+        if !loose && is_single_paragraph(content) {
+            self.inline(content.trim_ascii());
+        } else {
+            // cmark puts a newline after <li> unless the item opens with a
+            // (tight) paragraph, whose text follows <li> directly
+            if loose || !starts_with_paragraph(content) {
+                self.out.push('\n');
+            }
+            let saved = std::mem::replace(&mut self.in_tight, !loose);
+            self.blocks(content);
+            self.in_tight = saved;
+        }
+        self.out.push_str("</li>\n");
+    }
+
+    fn paragraph(&mut self, src: &[u8], pos: &mut usize, first_line: &[u8]) {
+        let n = src.len();
+        let mark = self.scratch.len();
+        self.scratch.extend_from_slice(first_line.trim_ascii_start());
+        let mut setext = 0u8; // '=' for h1, '-' for h2 when a setext underline ends us
+        loop {
+            if *pos >= n {
+                break;
+            }
+            let le = line_end(src, *pos);
+            let mut line = &src[*pos..le];
+            let mut lazy = false;
+            if line.first() == Some(&b'\x01') {
+                line = &line[1..];
+                lazy = true;
+            }
+            if is_blank(line) {
+                break;
+            }
+            if lazy {
+                // a \x01-marked lazy line is paragraph text by definition:
+                // it can neither start a block nor be a setext underline
+                self.scratch.push(b'\n');
+                self.scratch.extend_from_slice(line);
+                *pos = if le < n { le + 1 } else { le };
+                continue;
+            }
+            let ind = vis_indent(line);
+            if ind < 4 {
+                let rest = &line[ws_end(line)..];
+                // setext underline beats any block start except a fence/quote,
+                // but never on a lazy continuation line
+                if !lazy && self.scratch.len() > mark && is_setext_underline(rest) {
+                    setext = rest[0];
+                    *pos = if le < n { le + 1 } else { le };
+                    break;
+                }
+                if starts_block(rest) && !interrupts_paragraph(rest) {
+                    // a list that would start here may not interrupt:
+                    // empty items and non-1 ordered starts stay paragraph text
+                    self.scratch.push(b'\n');
+                    self.scratch.extend_from_slice(line.trim_ascii_start());
+                    *pos = if le < n { le + 1 } else { le };
+                    continue;
+                }
+                if starts_block(rest) {
+                    break;
+                }
+            }
+            self.scratch.push(b'\n');
+            self.scratch.extend_from_slice(line.trim_ascii_start());
+            *pos = if le < n { le + 1 } else { le };
+        }
+        // trailing whitespace at the very end of a paragraph is dropped
+        let mut end = self.scratch.len();
+        while end > mark && matches!(self.scratch[end - 1], b' ' | b'\t' | b'\r' | b'\n') {
+            end -= 1;
+        }
+        let buf = std::mem::take(&mut self.scratch);
+        if setext != 0 {
+            let tag = if setext == b'=' { b'1' } else { b'2' };
+            self.cr();
+            self.out.push_str("<h");
+            self.out.push(tag as char);
+            self.out.push('>');
+            self.inline(&buf[mark..end]);
+            self.out.push_str("</h");
+            self.out.push(tag as char);
+            self.out.push('>');
+        } else if self.in_tight {
+            // tight list item: bare text, and cmark's cr() adds no newline
+            // after it - the </li> (or the next block) follows directly
+            self.inline(&buf[mark..end]);
+        } else {
+            self.cr();
+            self.out.push_str("<p>");
+            self.inline(&buf[mark..end]);
+            self.out.push_str("</p>");
+        }
+        self.scratch = buf;
+        self.scratch.truncate(mark);
+        if setext != 0 || !self.in_tight {
+            self.out.push('\n');
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// helpers
+// ----------------------------------------------------------------------
+
+pub(crate) const ESC_TEXT: u8 = 0b000; // escape & < > "
+pub(crate) const ESC_ATTR: u8 = 0b111; // same (quotes are escaped unconditionally)
+pub(crate) const ESC_DECODE: u8 = 0b1000; // additionally decode char references
+
+fn line_end(src: &[u8], from: usize) -> usize {
+    let mut i = from;
+    while i < src.len() && src[i] != b'\n' {
+        i += 1;
+    }
+    i
+}
+
+fn is_blank(line: &[u8]) -> bool {
+    line.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
+}
+
+#[allow(dead_code)]
+fn leading_spaces(line: &[u8]) -> usize {
+    let mut i = 0;
+    while i < line.len() && (line[i] == b' ' || line[i] == b'\r') {
+        i += 1;
+    }
+    i
+}
+
+/// visual column reached by the leading whitespace run (tabs: 4-col stops)
+fn vis_indent(line: &[u8]) -> usize {
+    let mut col = 0;
+    for &b in line {
+        match b {
+            b' ' | b'\r' => col += 1,
+            b'\t' => col = (col / 4 + 1) * 4,
+            _ => break,
+        }
+    }
+    col
+}
+
+/// consume `cols` visual columns from `line` starting at column `start_col`;
+/// returns (bytes consumed, spaces replacing a partial tab). Non-whitespace
+/// bytes (list markers) also consume a column each.
+fn dedent(line: &[u8], start_col: usize, cols: usize) -> (usize, usize) {
+    let target = start_col + cols;
+    let mut col = start_col;
+    let mut i = 0;
+    while i < line.len() && col < target {
+        match line[i] {
+            b' ' | b'\r' => {
+                col += 1;
+                i += 1;
+            }
+            b'\t' => {
+                let next = (col / 4 + 1) * 4;
+                if next > target {
+                    return (i + 1, next - target);
+                }
+                col = next;
+                i += 1;
+            }
+            _ => {
+                col += 1;
+                i += 1;
+            }
+        }
+    }
+    (i, 0)
+}
+
+/// consume `cols` visual columns of leading whitespace from `line`,
+/// expanding tabs so the result's column-0 base matches the container:
+/// returns the dedented content (spaces + rest) appended to `out`
+fn dedented(line: &[u8], cols: usize, out: &mut Vec<u8>) {
+    let mut col: usize = 0;
+    let mut i = 0;
+    while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') {
+        if line[i] == b'\t' {
+            col = (col / 4 + 1) * 4;
+        } else {
+            col += 1;
+        }
+        i += 1;
+    }
+    let rel = col.saturating_sub(cols);
+    for _ in 0..rel {
+        out.push(b' ');
+    }
+    out.extend_from_slice(&line[i..]);
+}
+
+/// strip a blockquote marker (up to 3 spaces + '>' + one optional space),
+/// expanding leading tabs relative to the content column
+fn bq_strip(line: &[u8], indent: usize, out: &mut Vec<u8>) {
+    let (b1, _) = dedent(line, 0, indent + 1); // through the '>'
+    let rest = &line[b1..];
+    let base = indent + 2; // content column if one space follows '>'
+    let mut col = indent + 1;
+    let mut i = 0;
+    while i < rest.len() && matches!(rest[i], b' ' | b'\t' | b'\r') {
+        if rest[i] == b'\t' {
+            col = (col / 4 + 1) * 4;
+        } else {
+            col += 1;
+        }
+        i += 1;
+    }
+    // one column of the whitespace belongs to the marker's optional space
+    let start = if i > 0 { 1 } else { 0 };
+    let rel = col.saturating_sub(base);
+    let _ = start;
+    for _ in 0..rel {
+        out.push(b' ');
+    }
+    out.extend_from_slice(&rest[i..]);
+}
+
+fn byte_run(s: &[u8], b: u8) -> usize {
+    let mut i = 0;
+    while i < s.len() && s[i] == b {
+        i += 1;
+    }
+    i
+}
+
+fn byte_run_rev(s: &[u8], b: u8) -> usize {
+    let mut i = 0;
+    while i < s.len() && s[s.len() - 1 - i] == b {
+        i += 1;
+    }
+    i
+}
+
+/// `===` or `---` (a pure run of one char, trailing whitespace ok) under a
+/// paragraph line
+fn is_setext_underline(rest: &[u8]) -> bool {
+    let c = match rest.first() {
+        Some(b'=') | Some(b'-') => rest[0],
+        _ => return false,
+    };
+    let run = byte_run(rest, c);
+    rest[run..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
+}
+
+fn is_thematic(rest: &[u8]) -> bool {
+    let c = rest[0];
+    if c != b'-' && c != b'*' && c != b'_' {
+        return false;
+    }
+    let mut count = 0;
+    for &b in rest {
+        if b == c {
+            count += 1;
+        } else if b != b' ' && b != b'\t' {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+/// For a line's content (indent stripped): (ordered, marker width, content
+/// indent relative to the line). cmark's tab rule: spaces after the marker
+/// count fully (up to 4); a tab, or more than 4 spaces, leaves the excess
+/// as indentation inside the item.
+fn list_marker(rest: &[u8]) -> Option<(bool, usize, usize, u8)> {
+    let c = rest[0];
+    let (ordered, w, delim) = if c == b'-' || c == b'*' || c == b'+' {
+        if is_thematic(rest) {
+            return None;
+        }
+        (false, 1, c)
+    } else if c.is_ascii_digit() {
+        let d = byte_run_digits(rest);
+        if d > 0 && d <= 9 && rest.len() > d && (rest[d] == b'.' || rest[d] == b')') {
+            (true, d + 1, rest[d])
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+    // marker must be followed by space, tab, or end of line
+    let mut i = w;
+    let mut ns = 0;
+    while i < rest.len() && rest[i] == b' ' {
+        i += 1;
+        ns += 1;
+    }
+    if ns == 0 {
+        if i < rest.len() && rest[i] != b'\t' {
+            return None;
+        }
+        return Some((ordered, w, w + 1, delim)); // tab or empty item
+    }
+    if ns >= 5 || rest[w + ns..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r') {
+        // excess spaces -> code inside item; a line blank after the marker
+        // means the content indent is just one past the marker
+        return Some((ordered, w, w + 1, delim));
+    }
+    Some((ordered, w, w + ns, delim))
+}
+
+fn byte_run_digits(s: &[u8]) -> usize {
+    let mut i = 0;
+    while i < s.len() && s[i].is_ascii_digit() {
+        i += 1;
+    }
+    i
+}
+
+/// given starts_block(rest) is true: may this block interrupt a paragraph?
+/// empty list items never can; ordered lists only with start number 1
+fn interrupts_paragraph(rest: &[u8]) -> bool {
+    match list_marker(rest) {
+        Some((ordered, w, _ci, _d)) => {
+            let after = if matches!(rest.get(w), Some(b' ') | Some(b'\t')) { w + 1 } else { w };
+            if rest.len() <= after || is_blank(&rest[after..]) {
+                return false;
+            }
+            if ordered {
+                let d = byte_run_digits(rest);
+                rest[..d].parse_u32_lossy() == Some(1)
+            } else {
+                true
+            }
+        }
+        None => true,
+    }
+}
+
+/// after stripping container prefixes (blockquote markers, list markers),
+/// does this line leave an open paragraph somewhere inside? lazy
+/// continuation applies to the innermost open paragraph, so a line like
+/// `> Blockquote` still allows lazy text below it
+fn opens_paragraph(line: &[u8]) -> bool {
+    let mut r = line;
+    loop {
+        if vis_indent(r) >= 4 {
+            return false; // indented code, not a paragraph
+        }
+        let t = &r[ws_end(r)..];
+        if t.is_empty() {
+            return false;
+        }
+        if t.first() == Some(&b'>') {
+            r = if matches!(t.get(1), Some(b' ') | Some(b'\t')) {
+                &t[2..]
+            } else {
+                &t[1..]
+            };
+            continue;
+        }
+        if let Some((_, _, ci, _)) = list_marker(t) {
+            r = &t[ci.min(t.len())..];
+            continue;
+        }
+        return !t.is_empty() && !starts_block(t);
+    }
+}
+
+/// track fenced-code state across item lines: blank lines inside a fence
+/// don't end the block and don't make lists loose
+fn fence_transition(f: &mut Option<(u8, usize)>, content: &[u8]) {
+    let t = content.trim_ascii_start();
+    if let Some((fc, flen)) = *f {
+        if t.first() == Some(&fc) {
+            let r = byte_run(t, fc);
+            if r >= flen && t[r..].trim_ascii().is_empty() {
+                *f = None;
+            }
+        }
+    } else if !t.is_empty() && (t[0] == b'`' || t[0] == b'~') {
+        let r = byte_run(t, t[0]);
+        if r >= 3 {
+            let info = t[r..].trim_ascii();
+            // a backtick fence's info string may not contain backticks
+            if !(t[0] == b'`' && info.contains(&b'`')) {
+                *f = Some((t[0], r));
+            }
+        }
+    }
+}
+
+/// does `rest` (indent already stripped, < 4) start a block that interrupts a paragraph?
+fn starts_block(rest: &[u8]) -> bool {
+    match rest.first() {
+        None => false,
+        Some(b'#') => {
+            let h = byte_run(rest, b'#');
+            h <= 6 && (rest.len() == h || rest[h] == b' ')
+        }
+        Some(b'>') => true,
+        Some(b'<') => html::is_html_block_start_1_6(rest),
+        Some(c @ (b'`' | b'~')) => byte_run(rest, *c) >= 3,
+        Some(b'-' | b'*' | b'+' | b'_') => is_thematic(rest) || list_marker(rest).is_some(),
+        Some(b'0'..=b'9') => list_marker(rest).is_some(),
+        _ => false,
+    }
+}
+
+fn emit_code_line(out: &mut String, line: &[u8], cols: usize) {
+    let (b, sp) = dedent(line, 0, cols);
+    for _ in 0..sp {
+        out.push(' ');
+    }
+    escape_html_to(&line[b..], out, ESC_TEXT);
+    out.push('\n');
+}
+
+/// byte index of the first non-whitespace character
+fn ws_end(line: &[u8]) -> usize {
+    let mut i = 0;
+    while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') {
+        i += 1;
+    }
+    i
+}
+
+/// is the item content exactly one paragraph (leading/trailing blanks ok)?
+fn is_single_paragraph(content: &[u8]) -> bool {
+    let mut i = skip_blank_lines(content, 0);
+    while i < content.len() {
+        let le = line_end(content, i);
+        let line = &content[i..le];
+        i = if le < content.len() { le + 1 } else { le };
+        if is_blank(line) {
+            // only trailing blanks may remain
+            return skip_blank_lines(content, i) >= content.len();
+        }
+        let ind = vis_indent(line);
+        if line.first() == Some(&0x01) {
+            // lazy text: needs paragraph() to strip the marker, so the
+            // single-paragraph fast path must not inline it raw
+            return false;
+        }
+        if ind >= 4 || starts_block(&line[ws_end(line)..]) {
+            return false;
+        }
+    }
+    true
+}
+
+/// does the first non-blank line look like paragraph text?
+fn starts_with_paragraph(content: &[u8]) -> bool {
+    let i = skip_blank_lines(content, 0);
+    if i >= content.len() {
+        return false;
+    }
+    let le = line_end(content, i);
+    let line = &content[i..le];
+    let ind = vis_indent(line);
+    if ind >= 4 || starts_block(&line[ws_end(line)..]) {
+        return false;
+    }
+    // a setext underline anywhere in the first paragraph block makes it a
+    // heading, not a paragraph
+    let mut i2 = if le < content.len() { le + 1 } else { return true };
+    while i2 < content.len() {
+        let le2 = line_end(content, i2);
+        let l2 = &content[i2..le2];
+        i2 = if le2 < content.len() { le2 + 1 } else { le2 };
+        if is_blank(l2) {
+            break;
+        }
+        let ind2 = vis_indent(l2);
+        if ind2 >= 4 {
+            continue; // indented: still paragraph text, keep scanning
+        }
+        let r2 = &l2[ws_end(l2)..];
+        if is_setext_underline(r2) {
+            return false;
+        }
+        if starts_block(r2) {
+            break;
+        }
+    }
+    true
+}
+
+fn skip_blank_lines(content: &[u8], mut i: usize) -> usize {
+    while i < content.len() {
+        let le = line_end(content, i);
+        if !is_blank(&content[i..le]) {
+            break;
+        }
+        i = if le < content.len() { le + 1 } else { le };
+    }
+    i
+}
+
+trait ParseU32 {
+    fn parse_u32_lossy(&self) -> Option<u32>;
+}
+impl ParseU32 for [u8] {
+    fn parse_u32_lossy(&self) -> Option<u32> {
+        let mut v: u32 = 0;
+        for &b in self {
+            v = v.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+        }
+        Some(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_html;
+
+    #[track_caller]
+    fn check(md: &str, want: &str) {
+        assert_eq!(to_html(md).trim(), want.trim());
+    }
+
+    #[test]
+    fn paragraphs() {
+        check("hello world", "<p>hello world</p>");
+        check("one\n\ntwo", "<p>one</p>\n<p>two</p>");
+        check("a & b < c", "<p>a &amp; b &lt; c</p>");
+    }
+
+    #[test]
+    fn headings() {
+        check("# Hi", "<h1>Hi</h1>");
+        check("### Deep **bold** ##", "<h3>Deep <strong>bold</strong></h3>");
+    }
+
+    #[test]
+    fn code() {
+        check("```\nlet x = 1 < 2;\n```", "<pre><code>let x = 1 &lt; 2;\n</code></pre>");
+        check("```rust\nfn main() {}\n```",
+              "<pre><code class=\"language-rust\">fn main() {}\n</code></pre>");
+        check("    indented", "<pre><code>indented\n</code></pre>");
+        check("use `code` here", "<p>use <code>code</code> here</p>");
+    }
+
+    #[test]
+    fn emphasis() {
+        check("*em*", "<p><em>em</em></p>");
+        check("**strong**", "<p><strong>strong</strong></p>");
+        check("***both***", "<p><em><strong>both</strong></em></p>");
+        check("a * b * c", "<p>a * b * c</p>");
+        check("snake_case_word", "<p>snake_case_word</p>");
+    }
+
+    #[test]
+    fn links() {
+        check("[text](url)", "<p><a href=\"url\">text</a></p>");
+        check("![alt](img.png)", "<p><img src=\"img.png\" alt=\"alt\" /></p>");
+        check("[t](u \"title\")", "<p><a href=\"u\" title=\"title\">t</a></p>");
+        check("<https://x.com>", "<p><a href=\"https://x.com\">https://x.com</a></p>");
+    }
+
+    #[test]
+    fn lists() {
+        check("- a\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
+        check("1. a\n2. b", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>");
+        check("3. a", "<ol start=\"3\">\n<li>a</li>\n</ol>");
+        check("- a\n  - b", "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>");
+        check(
+            "- **x**\n\n- y",
+            "<ul>\n<li>\n<p><strong>x</strong></p>\n</li>\n<li>\n<p>y</p>\n</li>\n</ul>",
+        );
+    }
+
+    #[test]
+    fn quotes_and_rules() {
+        check("> quoted\n> more", "<blockquote>\n<p>quoted\nmore</p>\n</blockquote>");
+        check("---", "<hr />");
+        check("* * *", "<hr />");
+    }
+
+    #[test]
+    fn hard_breaks_and_escapes() {
+        check("a  \nb", "<p>a<br />\nb</p>");
+        check(r"\*not em\*", "<p>*not em*</p>");
+    }
+}

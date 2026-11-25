@@ -1,0 +1,19 @@
+[package]
+name = "fastmd"
+version = "0.1.0"
+edition = "2021"
+description = "Fast pragmatic markdown to html converter"
+
+[dependencies]
+
+[dev-dependencies]
+criterion = "0.5"
+pulldown-cmark = "0.13"
+
+[[bench]]
+name = "convert"
+harness = false
+
+[profile.release]
+lto = true
+codegen-units = 1
