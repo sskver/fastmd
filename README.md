@@ -61,3 +61,24 @@ dense, html block dense); real world documents run closer to 2x.
 for another ~14% across the board, build with profile guided
 optimization: `scripts/pgo.sh` (needs llvm-profdata matching
 `rustc --version --verbose`'s LLVM).
+
+### why not AVX2/AVX-512?
+
+measured on a Ryzen 7 7800X3D (Zen 4, full AVX-512):
+
+| simd_find variant          | spec   | posts  |
+|----------------------------|--------|--------|
+| SSE2, hand written (shipped) | 512us | 27.5us |
+| AVX2 (`-Ctarget-cpu=x86-64-v3`) | 533us | 28.3us |
+| AVX-512 (`-Ctarget-cpu=znver4`) | 519us | 25.7us |
+| AVX-512 runtime dispatch   | 566us | 31.8us |
+
+the scans are not instruction bound: most slices are under 64 bytes
+(paragraph text, individual lines), so a 64-byte block loop rarely runs
+more than once, while the per call cost goes up (zmm splat setup, feature
+check, and a `#[target_feature]` function that cannot inline into the
+caller). the remaining work per hit byte is branches and small copies,
+which no vector width helps. SSE2 is the x86-64 baseline, so the shipped
+path needs no runtime detection at all and stays portable; on machines
+where `-Ctarget-cpu=native` is acceptable it buys a few percent on real
+world documents and costs the same on the spec corpus.
