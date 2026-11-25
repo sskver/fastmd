@@ -21,9 +21,9 @@ pub(crate) fn normalize_into<'a>(label: &[u8], out: &'a mut Vec<u8>) -> &'a [u8]
     out.clear();
     let mut in_ws = false;
     let s = match std::str::from_utf8(label) {
-        Ok(s) => s,
-        Err(_) => {
-            // not UTF-8 (shouldn't happen): fall back to byte lowering
+        Ok(s) if !label.is_ascii() => s,
+        // overwhelmingly common case: plain ASCII, byte lowering suffices
+        _ => {
             for &b in label {
                 if b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' {
                     in_ws = true;

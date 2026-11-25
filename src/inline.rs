@@ -15,10 +15,84 @@ pub fn escape_html(s: &str) -> String {
     out
 }
 
+/// index of the first byte equal to any of `needles` at or after `from`,
+/// or `s.len()`; SSE2 on x86_64 (baseline there, no runtime detection),
+/// scalar elsewhere
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
+    use std::arch::x86_64::*;
+    debug_assert!(N > 0);
+    let n = s.len();
+    let mut i = from;
+    unsafe {
+        let vs: [__m128i; N] = std::array::from_fn(|k| _mm_set1_epi8(needles[k] as i8));
+        while i + 16 <= n {
+            let ch = _mm_loadu_si128(s.as_ptr().add(i) as *const __m128i);
+            let mut m = _mm_cmpeq_epi8(ch, vs[0]);
+            let mut k = 1;
+            while k < N {
+                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, vs[k]));
+                k += 1;
+            }
+            let bits = _mm_movemask_epi8(m) as u32;
+            if bits != 0 {
+                return i + bits.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+    }
+    while i < n {
+        let b = s[i];
+        let mut k = 0;
+        while k < N {
+            if b == needles[k] {
+                return i;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
+    let mut i = from;
+    while i < s.len() {
+        if needles.contains(&s[i]) {
+            return i;
+        }
+        i += 1;
+    }
+    s.len()
+}
+
+const ESC_SET: [u8; 4] = [b'&', b'<', b'>', b'"'];
+const NL: [u8; 1] = [b'\n'];
+
+/// bytes that force the full inline scanner
+const INLINE_SET: [u8; 9] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'<'];
+/// INLINE_SET plus newline: every byte the scanner itself must visit
+const SCAN_SET: [u8; 10] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'<', b'\n'];
+
+/// a newline preceded by two spaces: a trailing-spaces hard line break
+fn has_hard_break(t: &[u8]) -> bool {
+    let mut i = simd_find(t, 0, NL);
+    while i < t.len() {
+        if i >= 2 && t[i - 1] == b' ' && t[i - 2] == b' ' {
+            return true;
+        }
+        i = simd_find(t, i + 1, NL);
+    }
+    false
+}
+
 pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
     let decode = mask & ESC_DECODE != 0;
     let mut start = 0;
-    let mut i = 0;
+    let mut i = simd_find(s, 0, ESC_SET);
     while i < s.len() {
         if s[i] == b'&' && decode {
             if let Some((consumed, decoded)) = try_entity(&s[i..]) {
@@ -35,8 +109,8 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
                         c => out.push(c),
                     }
                 }
-                i += consumed;
-                start = i;
+                start = i + consumed;
+                i = simd_find(s, start, ESC_SET);
                 continue;
             }
         }
@@ -44,19 +118,15 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
             b'&' => "&amp;",
             b'<' => "&lt;",
             b'>' => "&gt;",
-            b'"' => "&quot;",
-            _ => {
-                i += 1;
-                continue;
-            }
+            _ => "&quot;", // only & < > " are ever scanned
         };
         // SAFETY: `s` comes from a &str (or a recursion buffer built from
         // &str content) and we only split at ASCII bytes, so every slice
         // here is valid UTF-8.
         out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
         out.push_str(entity);
-        i += 1;
-        start = i;
+        start = i + 1;
+        i = simd_find(s, start, ESC_SET);
     }
     if start < s.len() {
         out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..]) });
@@ -197,21 +267,7 @@ fn recycle(nodes: &mut Vec<N>, pool: &mut Vec<Box<Pay>>) {
 impl Converter {
     pub(crate) fn inline(&mut self, t: &[u8]) {
         // fast path: no inline syntax at all -> straight escape+decode
-        let mut plain = true;
-        let mut w2 = false; // saw a space (for two-space hard breaks)
-        let mut w1 = false;
-        for &b in t {
-            if matches!(b, b'\\' | b'`' | b'*' | b'_' | b'~' | b'[' | b']' | b'!' | b'<') {
-                plain = false;
-                break;
-            }
-            if b == b'\n' && w1 && w2 {
-                plain = false;
-                break;
-            }
-            w2 = w1;
-            w1 = b == b' ';
-        }
+        let plain = simd_find(t, 0, INLINE_SET) == t.len() && !has_hard_break(t);
         if plain {
             escape_html_to(t, &mut self.out, ESC_INLINE);
             return;
@@ -236,7 +292,7 @@ impl Converter {
         let mut brackets = std::mem::take(&mut self.bracketbuf);
         brackets.clear();
         let mut ts = 0; // text run start
-        let mut i = 0;
+        let mut i = simd_find(t, 0, SCAN_SET);
         let mut saw_emph = false; // any */_ delimiter seen
 
         while i < n {
@@ -282,6 +338,7 @@ impl Converter {
                     let k = run_len(t, i, c);
                     if c == b'~' && k < 2 {
                         i += 1;
+                        i = simd_find(t, i, SCAN_SET);
                         continue;
                     }
                     if i > ts {
@@ -323,6 +380,7 @@ impl Converter {
                 b'!' if t.get(i + 1) == Some(&b'[') => {
                     if i > 0 && t[i - 1] == b'\\' {
                         i += 1; // escaped '!' stays literal text
+                        i = simd_find(t, i, SCAN_SET);
                         continue;
                     }
                     // image opener: the '!' belongs to the link node
@@ -394,8 +452,9 @@ impl Converter {
                     }
                     ts = i;
                 }
-                _ => i += 1,
+                _ => i += 1, // stray '\', '!', '<': literal text
             }
+            i = simd_find(t, i, SCAN_SET);
         }
         if n > ts {
             out.push(N::new(Kind::Text, ts, n));

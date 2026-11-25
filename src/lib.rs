@@ -77,12 +77,13 @@ impl Converter {
             pos = if le < n { le + 1 } else { le };
             let line = &src[ls..le];
 
-            if is_blank(line) {
-                continue;
+            // one pass over the leading whitespace: blank test, visual
+            // indent, and content start all come from the same walk
+            let (indent, k) = lead(line);
+            if k >= line.len() {
+                continue; // blank
             }
-
-            let indent = vis_indent(line);
-            let rest = &line[ws_end(line)..];
+            let rest = &line[k..];
 
             // indented code block
             if indent >= 4 {
@@ -578,7 +579,7 @@ impl Converter {
     fn paragraph(&mut self, src: &[u8], pos: &mut usize, first_line: &[u8]) {
         let n = src.len();
         let mark = self.scratch.len();
-        self.scratch.extend_from_slice(first_line.trim_ascii_start());
+        self.scratch.extend_from_slice(&first_line[ws_end(first_line)..]);
         let mut setext = 0u8; // '=' for h1, '-' for h2 when a setext underline ends us
         loop {
             if *pos >= n {
@@ -616,7 +617,7 @@ impl Converter {
                     // a list that would start here may not interrupt:
                     // empty items and non-1 ordered starts stay paragraph text
                     self.scratch.push(b'\n');
-                    self.scratch.extend_from_slice(line.trim_ascii_start());
+                    self.scratch.extend_from_slice(&line[ws_end(line)..]);
                     *pos = if le < n { le + 1 } else { le };
                     continue;
                 }
@@ -625,7 +626,7 @@ impl Converter {
                 }
             }
             self.scratch.push(b'\n');
-            self.scratch.extend_from_slice(line.trim_ascii_start());
+            self.scratch.extend_from_slice(&line[ws_end(line)..]);
             *pos = if le < n { le + 1 } else { le };
         }
         // trailing whitespace at the very end of a paragraph is dropped
@@ -670,12 +671,9 @@ pub(crate) const ESC_TEXT: u8 = 0b000; // escape & < > "
 pub(crate) const ESC_ATTR: u8 = 0b111; // same (quotes are escaped unconditionally)
 pub(crate) const ESC_DECODE: u8 = 0b1000; // additionally decode char references
 
+#[inline]
 fn line_end(src: &[u8], from: usize) -> usize {
-    let mut i = from;
-    while i < src.len() && src[i] != b'\n' {
-        i += 1;
-    }
-    i
+    inline::simd_find(src, from, [b'\n'; 1])
 }
 
 fn is_blank(line: &[u8]) -> bool {
@@ -689,6 +687,27 @@ fn leading_spaces(line: &[u8]) -> usize {
         i += 1;
     }
     i
+}
+
+/// (visual indent column, byte index of the first non-whitespace byte);
+/// if the index is the line length the line is blank
+fn lead(line: &[u8]) -> (usize, usize) {
+    let mut col = 0;
+    let mut i = 0;
+    while i < line.len() {
+        match line[i] {
+            b' ' | b'\r' => {
+                col += 1;
+                i += 1;
+            }
+            b'\t' => {
+                col = (col / 4 + 1) * 4;
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    (col, i)
 }
 
 /// visual column reached by the leading whitespace run (tabs: 4-col stops)
