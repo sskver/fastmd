@@ -17,7 +17,7 @@ pub fn to_html(src: &str) -> String {
     let bytes = src.as_bytes();
     // the definition pre-pass is only needed if the document can contain
     // a `]:` sequence at all
-    let refs = if may_have_defs(bytes) { refs::scan(bytes) } else { refs::Map::new() };
+    let refs = if may_have_defs(bytes) { refs::scan(bytes) } else { refs::Map::default() };
     let mut c = Converter::new(src.len() + src.len() / 2, refs);
     c.blocks(bytes);
     c.out
@@ -35,7 +35,7 @@ fn may_have_defs(src: &[u8]) -> bool {
     false
 }
 
-struct Converter {
+pub struct Converter {
     out: String,
     /// scratch buffer reused for paragraph/blockquote accumulation
     scratch: Vec<u8>,
@@ -1185,4 +1185,12 @@ mod tests {
         check("a  \nb", "<p>a<br />\nb</p>");
         check(r"\*not em\*", "<p>*not em*</p>");
     }
+}
+
+// TEMP: phase timing hooks
+pub fn refs_pub_scan(b: &[u8]) -> refs::Map { refs::scan(b) }
+pub fn to_html_with(bytes: &[u8], refs: refs::Map) -> String {
+    let mut c = Converter::new(bytes.len() + bytes.len() / 2, refs);
+    c.blocks(bytes);
+    c.out
 }

@@ -5,6 +5,24 @@ use std::borrow::Cow;
 
 include!("entities_table.rs");
 
+/// first index into NAMED_ENTITIES whose name starts with each byte value
+/// (table is sorted); FIRST_IDX[c+1] - FIRST_IDX[c] = count for byte c
+static FIRST_IDX: [u16; 257] = build_index();
+
+const fn build_index() -> [u16; 257] {
+    let mut tbl = [0u16; 257];
+    let mut i = 0usize;
+    let mut c = 0usize;
+    while c < 257 {
+        while i < NAMED_ENTITIES.len() && (NAMED_ENTITIES[i].0.as_bytes()[0] as usize) < c {
+            i += 1;
+        }
+        tbl[c] = i as u16;
+        c += 1;
+    }
+    tbl
+}
+
 /// Try to parse a character reference at the start of `s` (s[0] == '&').
 /// Returns (bytes consumed, decoded text).
 pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Cow<'static, str>)> {
@@ -32,6 +50,11 @@ pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Cow<'static, str>)> {
         };
         Some((i + 1, Cow::Owned(ch.to_string())))
     } else if s[1].is_ascii_alphabetic() {
+        let lo = FIRST_IDX[s[1] as usize] as usize;
+        let hi = FIRST_IDX[s[1] as usize + 1] as usize;
+        if lo == hi {
+            return None; // no entity starts with this letter
+        }
         let mut i = 1;
         while i < s.len() && i < 33 && s[i].is_ascii_alphanumeric() {
             i += 1;
@@ -39,11 +62,12 @@ pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Cow<'static, str>)> {
         if i >= s.len() || s[i] != b';' {
             return None;
         }
-        let name = std::str::from_utf8(&s[1..i]).ok()?;
-        let idx = NAMED_ENTITIES
+        // SAFETY: the loop above guarantees every byte of the name is ASCII
+        let name = unsafe { std::str::from_utf8_unchecked(&s[1..i]) };
+        let rel = NAMED_ENTITIES[lo..hi]
             .binary_search_by(|(n, _)| n.as_bytes().cmp(name.as_bytes()))
             .ok()?;
-        Some((i + 1, Cow::Borrowed(NAMED_ENTITIES[idx].1)))
+        Some((i + 1, Cow::Borrowed(NAMED_ENTITIES[lo + rel].1)))
     } else {
         None
     }

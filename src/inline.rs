@@ -96,8 +96,10 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
     while i < s.len() {
         if s[i] == b'&' && decode {
             if let Some((consumed, decoded)) = try_entity(&s[i..]) {
-                // SAFETY: split at ASCII '&' as above
-                out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
+                if start < i {
+                    // SAFETY: split at ASCII '&' as above
+                    out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
+                }
                 // decoded text is content again: HTML-special results
                 // (&lt;, &amp, &#60;) must go back escaped
                 for c in decoded.chars() {
@@ -123,7 +125,9 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
         // SAFETY: `s` comes from a &str (or a recursion buffer built from
         // &str content) and we only split at ASCII bytes, so every slice
         // here is valid UTF-8.
-        out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
+        if start < i {
+            out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
+        }
         out.push_str(entity);
         start = i + 1;
         i = simd_find(s, start, ESC_SET);
@@ -946,15 +950,15 @@ fn code_span(t: &[u8], i: usize) -> Option<(usize, usize)> {
     let k = run_len(t, i, b'`');
     let mut j = i + k;
     while j < t.len() {
-        if t[j] == b'`' {
-            let r = run_len(t, j, b'`');
-            if r == k {
-                return Some((j, j + k));
-            }
-            j += r;
-            continue;
+        j = simd_find(t, j, [b'`'; 1]);
+        if j >= t.len() {
+            return None;
         }
-        j += 1;
+        let r = run_len(t, j, b'`');
+        if r == k {
+            return Some((j, j + k));
+        }
+        j += r;
     }
     None
 }
@@ -973,6 +977,16 @@ fn code_bounds(t: &[u8], i: usize, close: usize) -> (usize, usize) {
 }
 
 fn match_bracket(t: &[u8], i: usize, open: u8, close: u8) -> Option<usize> {
+    // fast path: the common case has no nesting, no escapes and no other
+    // bracket type between - the first `close` byte found is the match
+    let j = simd_find(t, i, [close; 1]);
+    if j < t.len()
+        && !t[i + 1..j].contains(&open)
+        && !t[i + 1..j].contains(&b'\\')
+        && (j == 0 || t[j - 1] != b'\\')
+    {
+        return Some(j);
+    }
     let mut depth = 0usize;
     let mut j = i;
     while j < t.len() {

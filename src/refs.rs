@@ -5,15 +5,58 @@
 //! the label, and the title may start on either line and wrap further.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 #[derive(Clone)]
-pub(crate) struct Def {
+pub struct Def {
     pub dest: Vec<u8>,
     pub title: Option<Vec<u8>>,
 }
 
-pub(crate) type Map = HashMap<Vec<u8>, Rc<Def>>;
+/// fx-style multiply-rotate hasher: label lookups happen for every `]`
+/// in the text, and SipHash's per-byte cost shows up in profiles
+#[derive(Default)]
+pub struct FxHasher {
+    hash: u64,
+}
+
+const FXK: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+
+#[inline]
+fn fxmix(h: u64, w: u64) -> u64 {
+    (h.rotate_left(5) ^ w).wrapping_mul(FXK)
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.hash;
+        let mut c = bytes.chunks_exact(8);
+        for chunk in &mut c {
+            h = fxmix(h, u64::from_le_bytes(chunk.try_into().unwrap()));
+        }
+        let mut last = 0u64;
+        for &b in c.remainder() {
+            last = (last << 8) | b as u64;
+        }
+        self.hash = fxmix(h, last);
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.hash = fxmix(self.hash, i as u64);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.hash = fxmix(self.hash, i as u64);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+}
+
+pub type Map = HashMap<Vec<u8>, Rc<Def>, BuildHasherDefault<FxHasher>>;
 
 /// normalize a label: Unicode-case-folded, whitespace runs collapsed to
 /// one space
@@ -74,7 +117,7 @@ pub(crate) fn normalize(label: &[u8]) -> Vec<u8> {
 /// pre-pass: collect all definitions in document order (first wins),
 /// skipping fenced code blocks and paragraph continuation lines.
 pub(crate) fn scan(src: &[u8]) -> Map {
-    let mut map = Map::new();
+    let mut map = Map::default();
     let n = src.len();
     let mut pos = 0;
     let mut fence: Option<(u8, usize)> = None;
@@ -91,8 +134,8 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             pos = after;
             continue;
         }
-        let ind = super::vis_indent(line);
-        let mut rest = &line[super::ws_end(line)..];
+        let (ind, k0) = super::lead(line);
+        let mut rest = &line[k0..];
         if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
             let r = super::byte_run(rest, rest[0]);
             if r >= 3 {
@@ -150,8 +193,14 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             }
         }
         // track paragraph state: a non-blank line that doesn't start a block
-        // continues a paragraph, and definitions can't interrupt one
-        if super::is_blank(line) || stripped || super::starts_block(rest) {
+        // continues a paragraph, and definitions can't interrupt one. the
+        // first byte filters out ordinary prose lines before the full test
+        let blockish = matches!(
+            rest.first(),
+            Some(b'#') | Some(b'>') | Some(b'`') | Some(b'~') | Some(b'<')
+                | Some(b'-') | Some(b'*') | Some(b'+') | Some(b'_') | Some(b'0'..=b'9')
+        );
+        if k0 >= line.len() || stripped || (blockish && super::starts_block(rest)) {
             in_paragraph = false;
         } else {
             in_paragraph = true;
