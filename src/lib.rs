@@ -82,6 +82,8 @@ struct Converter {
     scratch: Vec<u8>,
     /// shared buffer holding gathered list item contents (ranges in items)
     itembuf: Vec<u8>,
+    /// item ranges into itembuf, reused across (nested) lists
+    itemspans: Vec<(u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
     /// recycled payload boxes from the node tree
@@ -109,6 +111,7 @@ impl Converter {
             out: String::with_capacity(cap),
             scratch: Vec::new(),
             itembuf: Vec::new(),
+            itemspans: Vec::new(),
             nodebuf: Vec::new(),
             paypool: Vec::new(),
             bracketbuf: Vec::new(),
@@ -389,7 +392,7 @@ impl Converter {
         // loose, and that must be known before the first item is rendered
         let mut loose = false;
         let mark = self.itembuf.len();
-        let mut items: Vec<(u32, u32)> = Vec::new();
+        let imark = self.itemspans.len();
         let mut rest_line: &[u8] = first_rest;
 
         let list_col = marker_indent; // this list container's column
@@ -577,7 +580,7 @@ impl Converter {
                 break;
             }
 
-            items.push((istart as u32, self.itembuf.len() as u32));
+            self.itemspans.push((istart as u32, self.itembuf.len() as u32));
 
             // sibling item? blank lines between items make the list loose
             let mut scan = *pos;
@@ -618,9 +621,12 @@ impl Converter {
         // render: take the buffer so list_item can borrow self mutably;
         // nested lists append to the (now empty) field and restore it
         let buf = std::mem::take(&mut self.itembuf);
-        for (s, e) in &items {
-            self.list_item(&buf[*s as usize..*e as usize], loose);
+        let end = self.itemspans.len();
+        for i in imark..end {
+            let (s, e) = self.itemspans[i]; // copy: nested lists push more spans
+            self.list_item(&buf[s as usize..e as usize], loose);
         }
+        self.itemspans.truncate(imark);
         self.itembuf = buf;
         self.itembuf.truncate(mark);
         self.out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
