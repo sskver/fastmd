@@ -598,8 +598,21 @@ impl Converter {
 
     fn lookup_ref(&mut self, label: &[u8]) -> Option<std::rc::Rc<refs::Def>> {
         let key = refs::normalize_into(label, &mut self.normbuf);
-        let def = self.refs.get(key).cloned()?;
-        Some(def)
+        if let Some(def) = self.refs.get(key) {
+            return Some(def.clone());
+        }
+        if !self.scanned {
+            // first unresolved reference: its definition may still be
+            // ahead of us (forward reference) - scan the rest of the
+            // document now. definitions behind us were already collected
+            // by blocks() as it consumed them
+            self.scanned = true;
+            for (k, v) in refs::scan(&self.doc[self.consumed..]) {
+                self.refs.entry(k).or_insert(v);
+            }
+            return self.refs.get(key).cloned();
+        }
+        None
     }
 
     /// autolink `<https://...>` or `<foo@bar.baz>`; returns index past `>`.

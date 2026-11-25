@@ -32,10 +32,13 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     } else {
         bytes
     };
-    // the definition pre-pass is only needed if the document can contain
-    // a `]:` sequence at all
-    let refs = if may_have_defs(body) { refs::scan(body) } else { refs::Map::default() };
-    let mut c = Converter::new(src.len() + src.len() / 2, refs);
+    // SAFETY: `body` borrows `src`, which outlives the converter and the
+    // owned output, so extending the lifetime to 'static is sound here
+    let doc: &'static [u8] = unsafe { std::mem::transmute(body) };
+    let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), doc);
+    // the full definition scan is lazy: it only runs if blocks() meets a
+    // reference it cannot resolve from definitions it has already consumed
+    c.scanned = !may_have_defs(body);
     c.blocks(body);
     c.out
 }
@@ -73,7 +76,7 @@ fn may_have_defs(src: &[u8]) -> bool {
     false
 }
 
-pub struct Converter {
+struct Converter {
     out: String,
     /// scratch buffer reused for paragraph/blockquote accumulation
     scratch: Vec<u8>,
@@ -89,12 +92,19 @@ pub struct Converter {
     normbuf: Vec<u8>,
     /// inside a tight list item: paragraphs render without <p> wrappers
     in_tight: bool,
-    /// link reference definitions, collected by a pre-pass
+    /// link reference definitions, collected as they are consumed;
+    /// refilled by a full scan on the first unresolved reference
     refs: refs::Map,
+    /// whole document (for the lazy definition scan)
+    doc: &'static [u8],
+    /// bytes of `doc` fully processed at the top level so far
+    consumed: usize,
+    /// true when no full scan is needed or already done
+    scanned: bool,
 }
 
 impl Converter {
-    fn new(cap: usize, refs: refs::Map) -> Self {
+    fn new(cap: usize, refs: refs::Map, doc: &'static [u8]) -> Self {
         Converter {
             out: String::with_capacity(cap),
             scratch: Vec::new(),
@@ -105,6 +115,9 @@ impl Converter {
             normbuf: Vec::new(),
             in_tight: false,
             refs,
+            doc,
+            consumed: 0,
+            scanned: false,
         }
     }
 
@@ -123,8 +136,14 @@ impl Converter {
     fn blocks(&mut self, src: &[u8]) {
         let n = src.len();
         let mut pos = 0;
+        // the lazy definition scan needs our position within the original
+        // document; nested calls work on synthesized buffers instead
+        let top = std::ptr::eq(src, self.doc);
         while pos < n {
             let ls = pos;
+            if top {
+                self.consumed = ls;
+            }
             let le = line_end(src, pos);
             pos = if le < n { le + 1 } else { le };
             let line = &src[ls..le];
@@ -323,9 +342,12 @@ impl Converter {
                 continue;
             }
 
-            // link reference definition: consumed, renders as nothing
+            // link reference definition: consumed, renders as nothing,
+            // and feeds the reference map for any later use
             if indent < 4 && rest[0] == b'[' {
-                if let Some((_, _, end)) = refs::parse_def_at(src, ls) {
+                if let Some((label, def, end)) = refs::parse_def_at(src, ls) {
+                    let key = refs::normalize(&label);
+                    self.refs.entry(key).or_insert(std::rc::Rc::new(def));
                     pos = end;
                     continue;
                 }
@@ -1223,12 +1245,4 @@ mod tests {
         check("a  \nb", "<p>a<br />\nb</p>");
         check(r"\*not em\*", "<p>*not em*</p>");
     }
-}
-
-// TEMP: phase timing hooks
-pub fn refs_pub_scan(b: &[u8]) -> refs::Map { refs::scan(b) }
-pub fn to_html_with(bytes: &[u8], refs: refs::Map) -> String {
-    let mut c = Converter::new(bytes.len() + bytes.len() / 2, refs);
-    c.blocks(bytes);
-    c.out
 }

@@ -9,7 +9,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 #[derive(Clone)]
-pub struct Def {
+pub(crate) struct Def {
     pub dest: Vec<u8>,
     pub title: Option<Vec<u8>>,
 }
@@ -17,7 +17,7 @@ pub struct Def {
 /// fx-style multiply-rotate hasher: label lookups happen for every `]`
 /// in the text, and SipHash's per-byte cost shows up in profiles
 #[derive(Default)]
-pub struct FxHasher {
+pub(crate) struct FxHasher {
     hash: u64,
 }
 
@@ -56,7 +56,7 @@ impl Hasher for FxHasher {
     }
 }
 
-pub type Map = HashMap<Vec<u8>, Rc<Def>, BuildHasherDefault<FxHasher>>;
+pub(crate) type Map = HashMap<Vec<u8>, Rc<Def>, BuildHasherDefault<FxHasher>>;
 
 /// normalize a label: Unicode-case-folded, whitespace runs collapsed to
 /// one space
