@@ -210,7 +210,31 @@ fn is_ws_or_gt(b: u8) -> bool {
     b == b' ' || b == b'\t' || b == b'\n' || b == b'>'
 }
 
+/// bit per first letter (a=0) of the block tag names: `<span..>`, `<div..>`
+/// etc. skip the 56-name scan entirely when the byte cannot start one
+const BT_FIRST: u32 = {
+    let mut m = 0u32;
+    let mut i = 0;
+    while i < BLOCK_TAG_NAMES.len() {
+        let c = BLOCK_TAG_NAMES[i][0];
+        let letter = if c.is_ascii_uppercase() { c + 32 } else { c };
+        if letter.is_ascii_alphabetic() {
+            m |= 1 << (letter - b'a');
+        }
+        i += 1;
+    }
+    m
+};
+
 fn block_tagname_at(s: &[u8], j: usize) -> Option<usize> {
+    let b0 = match s.get(j) {
+        Some(&c) if c.is_ascii_alphabetic() => c,
+        _ => return None,
+    };
+    let letter = if b0.is_ascii_uppercase() { b0 + 32 } else { b0 };
+    if (BT_FIRST >> (letter - b'a')) & 1 == 0 {
+        return None;
+    }
     // longest match wins: `<param x>` is `param`, not `p` + junk
     BLOCK_TAG_NAMES
         .iter()

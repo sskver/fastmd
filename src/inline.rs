@@ -25,6 +25,20 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     debug_assert!(N > 0);
     let n = s.len();
     let mut i = from;
+    // bitmap for the sub-16-byte tail (constant-folded at literal call sites)
+    let (mut lo, mut hi) = (0u64, 0u64);
+    {
+        let mut k = 0;
+        while k < N {
+            let b = needles[k];
+            if b < 64 {
+                lo |= 1 << b;
+            } else if b < 128 {
+                hi |= 1 << (b - 64);
+            }
+            k += 1;
+        }
+    }
     unsafe {
         let vs: [__m128i; N] = std::array::from_fn(|k| _mm_set1_epi8(needles[k] as i8));
         while i + 16 <= n {
@@ -44,12 +58,15 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     }
     while i < n {
         let b = s[i];
-        let mut k = 0;
-        while k < N {
-            if b == needles[k] {
-                return i;
-            }
-            k += 1;
+        let hit = if b < 64 {
+            (lo >> b) & 1
+        } else if b < 128 {
+            (hi >> (b - 64)) & 1
+        } else {
+            0 // non-ASCII bytes are never in any of our sets
+        };
+        if hit != 0 {
+            return i;
         }
         i += 1;
     }

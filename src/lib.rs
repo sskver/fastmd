@@ -14,13 +14,51 @@ pub use inline::escape_html;
 
 /// Convert markdown to html.
 pub fn to_html(src: &str) -> String {
+    to_html_opt(src, &Options::default())
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Options {
+    /// strip a leading `---` YAML front matter block (not CommonMark, but
+    /// every static site generator uses it)
+    pub front_matter: bool,
+}
+
+/// Convert markdown to html with options.
+pub fn to_html_opt(src: &str, opt: &Options) -> String {
     let bytes = src.as_bytes();
+    let body = if opt.front_matter {
+        skip_front_matter(bytes).unwrap_or(bytes)
+    } else {
+        bytes
+    };
     // the definition pre-pass is only needed if the document can contain
     // a `]:` sequence at all
-    let refs = if may_have_defs(bytes) { refs::scan(bytes) } else { refs::Map::default() };
+    let refs = if may_have_defs(body) { refs::scan(body) } else { refs::Map::default() };
     let mut c = Converter::new(src.len() + src.len() / 2, refs);
-    c.blocks(bytes);
+    c.blocks(body);
     c.out
+}
+
+/// if the document opens with a `---` line that is later closed by another
+/// `---` (or `...`), return the bytes past the closing line
+fn skip_front_matter(src: &[u8]) -> Option<&[u8]> {
+    if !src.starts_with(b"---\n") && !src.starts_with(b"---\r\n") && src != b"---" {
+        return None;
+    }
+    let mut pos = line_end(src, 0);
+    if pos < src.len() {
+        pos += 1;
+    }
+    while pos < src.len() {
+        let le = line_end(src, pos);
+        let line = src[pos..le].trim_ascii_end();
+        if line == b"---" || line == b"..." {
+            return Some(if le < src.len() { &src[le + 1..] } else { &src[le..] });
+        }
+        pos = if le < src.len() { le + 1 } else { le };
+    }
+    None // unterminated: not front matter
 }
 
 /// is there a `]` followed by `:` anywhere?
