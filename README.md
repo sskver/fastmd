@@ -73,6 +73,15 @@ measured on a Ryzen 7 7800X3D (Zen 4, full AVX-512):
 | AVX-512 (`-Ctarget-cpu=znver4`) | 519us | 25.7us |
 | AVX-512 runtime dispatch   | 566us | 31.8us |
 
+to reproduce the last row (that variant was reverted, never committed):
+add a `#[target_feature(enable = "avx512f,avx512bw")] unsafe fn
+avx512_find<const N>(s, &mut i, &[u8; N]) -> bool` that loops 64-byte
+blocks with `_mm512_cmpeq_epi8_mask` OR-ed into a `__mmask64`, call it
+from `simd_find` behind `n - i >= 64 &&
+is_x86_feature_detected!("avx512bw")`, keep the SSE2 loop as the tail.
+all rows: `taskset -c 2-5 cargo bench` (medians), plain build except the
+`-Ctarget-cpu` rows.
+
 the scans are not instruction bound: most slices are under 64 bytes
 (paragraph text, individual lines), so a 64-byte block loop rarely runs
 more than once, while the per call cost goes up (zmm splat setup, feature
