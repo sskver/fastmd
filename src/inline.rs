@@ -929,6 +929,10 @@ fn char_before(t: &[u8], i: usize) -> Option<char> {
     if i == 0 {
         return None;
     }
+    let b = t[i - 1];
+    if b.is_ascii() {
+        return Some(b as char);
+    }
     let mut s = i - 1;
     while s > 0 && (t[s] & 0xC0) == 0x80 {
         s -= 1;
@@ -938,14 +942,23 @@ fn char_before(t: &[u8], i: usize) -> Option<char> {
 
 /// decode the codepoint starting at byte index j
 fn char_after(t: &[u8], j: usize) -> Option<char> {
-    if j >= t.len() {
+    let b = *t.get(j)?;
+    if b.is_ascii() {
+        return Some(b as char);
+    }
+    let n: usize = if b >= 0xF0 {
+        4
+    } else if b >= 0xE0 {
+        3
+    } else if b >= 0xC0 {
+        2
+    } else {
+        return None; // stray continuation byte
+    };
+    if j + n > t.len() {
         return None;
     }
-    let mut e = j + 1;
-    while e < t.len() && (t[e] & 0xC0) == 0x80 {
-        e += 1;
-    }
-    std::str::from_utf8(&t[j..e]).ok().and_then(|st| st.chars().next())
+    std::str::from_utf8(&t[j..j + n]).ok().and_then(|st| st.chars().next())
 }
 
 fn c_ws(c: Option<char>) -> bool {
