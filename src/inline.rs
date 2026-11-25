@@ -89,6 +89,20 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
 const ESC_SET: [u8; 4] = [b'&', b'<', b'>', b'"'];
 const NL: [u8; 1] = [b'\n'];
 
+/// push a verified-ASCII run: short runs copy byte-wise inlined, long runs
+/// go through one memcpy call where the overhead amortizes
+#[inline]
+fn push_run(out: &mut String, s: &[u8]) {
+    if s.len() > 12 {
+        // SAFETY: caller guarantees s is valid UTF-8 (split at ASCII)
+        out.push_str(unsafe { std::str::from_utf8_unchecked(s) });
+    } else {
+        for &b in s {
+            out.push(b as char);
+        }
+    }
+}
+
 /// bytes that force the full inline scanner
 const INLINE_SET: [u8; 9] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'<'];
 /// INLINE_SET plus newline: every byte the scanner itself must visit
@@ -115,7 +129,7 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
             if let Some((consumed, decoded)) = try_entity(&s[i..]) {
                 if start < i {
                     // SAFETY: split at ASCII '&' as above
-                    out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
+                    push_run(out, &s[start..i]);
                 }
                 // decoded text is content again: HTML-special results
                 // (&lt;, &amp, &#60;) must go back escaped
@@ -143,7 +157,7 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
         // &str content) and we only split at ASCII bytes, so every slice
         // here is valid UTF-8.
         if start < i {
-            out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..i]) });
+            push_run(out, &s[start..i]);
         }
         out.push_str(entity);
         start = i + 1;

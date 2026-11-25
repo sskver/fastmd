@@ -63,10 +63,17 @@ pub(crate) type Map = HashMap<Vec<u8>, Rc<Def>, BuildHasherDefault<FxHasher>>;
 pub(crate) fn normalize_into<'a>(label: &[u8], out: &'a mut Vec<u8>) -> &'a [u8] {
     out.clear();
     let mut in_ws = false;
-    let s = match std::str::from_utf8(label) {
-        Ok(s) if !label.is_ascii() => s,
+    let s = if label.is_ascii() {
         // overwhelmingly common case: plain ASCII, byte lowering suffices
-        _ => {
+        None
+    } else {
+        match std::str::from_utf8(label) {
+            Ok(s) => Some(s),
+            Err(_) => None,
+        }
+    };
+    let s = match s {
+        None => {
             for &b in label {
                 if b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' {
                     in_ws = true;
@@ -83,6 +90,7 @@ pub(crate) fn normalize_into<'a>(label: &[u8], out: &'a mut Vec<u8>) -> &'a [u8]
             }
             return out;
         }
+        Some(s) => s,
     };
     for ch in s.chars() {
         if ch.is_whitespace() {
