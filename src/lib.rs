@@ -199,8 +199,6 @@ struct Converter {
     bracketbuf: Vec<usize>,
     /// emphasis matches for the current inline pass
     matchbuf: Vec<inline::M>,
-    /// (delimiter node index, previous delimiter at its level)
-    dlbuf: Vec<(u32, u32)>,
     /// scratch for normalized reference labels
     normbuf: Vec<u8>,
     /// inside a tight list item: paragraphs render without <p> wrappers
@@ -239,7 +237,6 @@ impl Converter {
             paypool: Vec::new(),
             bracketbuf: Vec::new(),
             matchbuf: Vec::new(),
-            dlbuf: Vec::new(),
             normbuf: Vec::new(),
             in_tight: false,
             refs,
