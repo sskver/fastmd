@@ -59,13 +59,10 @@ fn parse_cases(spec: &str) -> Vec<Case> {
 }
 
 fn norm(s: &str) -> String {
-    // compare ignoring trailing blank lines and trailing spaces per line
-    s.lines()
-        .map(|l| l.trim_end())
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string()
+    // the official harness compares exact strings; keep that, but allow a
+    // missing single trailing newline at the very end of the document
+    let t = s.trim_end_matches('\n');
+    format!("{}\n", t)
 }
 
 #[test]

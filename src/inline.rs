@@ -101,11 +101,12 @@ const INLINE_SET: [u8; 9] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'
 /// INLINE_SET plus newline: every byte the scanner itself must visit
 const SCAN_SET: [u8; 10] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'<', b'\n'];
 
-/// a newline preceded by two spaces: a trailing-spaces hard line break
-fn has_hard_break(t: &[u8]) -> bool {
+/// a newline preceded by a space: the soft/hard break handling must trim
+/// it, so the plain fast path cannot be used
+fn has_trailing_space_nl(t: &[u8]) -> bool {
     let mut i = simd_find(t, 0, NL);
     while i < t.len() {
-        if i >= 2 && t[i - 1] == b' ' && t[i - 2] == b' ' {
+        if i > 0 && t[i - 1] == b' ' {
             return true;
         }
         i = simd_find(t, i + 1, NL);
@@ -295,7 +296,8 @@ fn recycle(nodes: &mut Vec<N>, pool: &mut Vec<Box<Pay>>) {
 impl Converter {
     pub(crate) fn inline(&mut self, t: &[u8]) {
         // fast path: no inline syntax at all -> straight escape+decode
-        let plain = simd_find(t, 0, INLINE_SET) == t.len() && !has_hard_break(t);
+        let plain =
+            simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
         if plain {
             escape_html_to(t, &mut self.out, ESC_INLINE);
             return;

@@ -26,7 +26,31 @@ pub struct Options {
 
 /// Convert markdown to html with options.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
-    let bytes = src.as_bytes();
+    // CommonMark counts both \r\n and a lone \r as line endings; normalize
+    // to \n once so every later stage sees plain newlines (skipped entirely
+    // for the overwhelmingly common LF-only input)
+    let owned;
+    let bytes = if inline::simd_find(src.as_bytes(), 0, [b'\r'; 1]) < src.len() {
+        let mut v = Vec::with_capacity(src.len());
+        let b = src.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\r' {
+                v.push(b'\n');
+                i += 1;
+                if i < b.len() && b[i] == b'\n' {
+                    i += 1;
+                }
+            } else {
+                v.push(b[i]);
+                i += 1;
+            }
+        }
+        owned = v;
+        &owned[..]
+    } else {
+        src.as_bytes()
+    };
     let body = if opt.front_matter {
         skip_front_matter(bytes).unwrap_or(bytes)
     } else {
@@ -163,7 +187,7 @@ impl Converter {
             if indent >= 4 {
                 self.cr();
                 self.out.push_str("<pre><code>");
-                let mut pending_blanks = 0usize;
+                let floor = self.out.len();
                 emit_code_line(&mut self.out, line, 4);
                 while pos < n {
                     let le2 = line_end(src, pos);
@@ -171,19 +195,35 @@ impl Converter {
                     let after = if le2 < n { le2 + 1 } else { le2 };
                     let (i2, k2) = lead(l2);
                     if k2 >= l2.len() {
-                        pending_blanks += 1;
+                        // blank line: whitespace past the code indent is
+                        // content, anything less renders as an empty line
+                        if i2 >= 4 {
+                            emit_code_line(&mut self.out, l2, 4);
+                        } else {
+                            self.out.push('\n');
+                        }
                         pos = after;
                         continue;
                     }
                     if i2 < 4 {
                         break;
                     }
-                    for _ in 0..pending_blanks {
-                        self.out.push('\n');
-                    }
-                    pending_blanks = 0;
                     emit_code_line(&mut self.out, l2, 4);
                     pos = after;
+                }
+                // trailing blank lines are stripped from code content
+                while self.out.len() > floor && self.out.ends_with('\n') {
+                    let body = &self.out[floor..self.out.len() - 1];
+                    match body.rfind('\n') {
+                        Some(i) if body[i + 1..].bytes().all(|b| b == b' ' || b == b'\t') => {
+                            let t = floor + i + 1;
+                            self.out.truncate(t);
+                        }
+                        None if body.bytes().all(|b| b == b' ' || b == b'\t') => {
+                            self.out.truncate(floor);
+                        }
+                        _ => break,
+                    }
                 }
                 self.out.push_str("</code></pre>\n");
                 continue;
