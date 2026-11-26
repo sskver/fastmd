@@ -136,6 +136,9 @@ pub(crate) fn scan(src: &[u8]) -> Map {
     // deeper opens a container whose content starts a fresh block, while a
     // line at the same depth or shallower continues what is already open
     let mut prev_q = 0usize;
+    // content column of the innermost container the scan has seen: 0 at the
+    // root, the column after a list marker or `>` inside one
+    let mut col = 0usize;
     while pos < n {
         let le = super::line_end(src, pos);
         let line = &src[pos..le];
@@ -158,6 +161,15 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         }
         let (ind, k0) = super::lead(line);
         let mut rest = &line[k0..];
+        if k0 < col && (!in_paragraph || k0 >= line.len()) {
+            // this line is outdented past the container and starts a block
+            // of its own, so it belongs to an enclosing one: its column is
+            // the nearest guess we have. a line that merely continues an
+            // open paragraph does not leave the container (a lazy line
+            // cannot start a block), so it must not move `col`, or the
+            // properly indented marker line under it reads as lazy too
+            col = k0;
+        }
         if ind < 4 {
             if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
                 let r = super::byte_run(rest, rest[0]);
@@ -170,12 +182,33 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             }
             if rest.first() == Some(&b'<') {
                 if let Some(end) = html::html_block_opens(rest) {
-                    html = Some(end);
+                    // the terminator may sit on the opening line itself:
+                    // `<!-- links -->` is a complete html block, and the
+                    // definitions under it are definitions. keeping the
+                    // block open swallowed every one of them, which is the
+                    // README pattern `See [docs].` + `<!-- links -->` +
+                    // `[docs]: /u` (R5-1, missed since round 2)
+                    if !html::block_end_hit(&end, line) {
+                        html = Some(end);
+                    }
                     in_paragraph = false;
                     pos = after;
                     continue;
                 }
             }
+        }
+        // a line indented four past the *container it sits in* cannot
+        // interrupt an open paragraph (spec: an indented code block cannot
+        // interrupt a paragraph): it is a lazy continuation line, and its
+        // `>` or `-` is text rather than a marker. the indent is measured
+        // against `col`, the content column of the innermost container the
+        // previous marker line opened, because four spaces inside a list
+        // item whose content starts at column 2 is still item content
+        if in_paragraph && k0 < line.len() && k0 >= col + 4 {
+            // (a whitespace-only line is not a continuation: it ends the
+            // paragraph, which is what the state at the bottom says)
+            pos = after;
+            continue;
         }
         // top-level (possibly multi-line) definition
         if ind < 4 && rest.first() == Some(&b'[') && !in_paragraph {
@@ -192,6 +225,9 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         let mut stripped = false;
         let mut q = 0usize;
         let mut cind = 0usize;
+        // the column the content starts at, so the container's content
+        // column can be recorded from it
+        let mut off = k0;
         while rest.first() == Some(&b'>') {
             let step = if rest.get(1) == Some(&b' ') || rest.get(1) == Some(&b'\t') {
                 2
@@ -199,8 +235,10 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                 1
             };
             rest = &rest[step..];
+            off += step;
             cind = super::ws_end(rest);
             rest = &rest[cind..];
+            off += cind;
             q += 1;
             stripped = true;
         }
@@ -220,6 +258,7 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                     let nxt = &inner[coff.min(inner.len())..];
                     iind = super::ws_end(nxt);
                     inner = &nxt[iind..];
+                    off += coff.min(inner.len()) + iind;
                     lstripped = true;
                 }
                 None => break,
@@ -232,6 +271,8 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         let fresh = q > prev_q || lstripped;
         if fresh {
             in_paragraph = false;
+            // the content column the lines under this one belong to
+            col = off;
         }
         prev_q = q;
         if stripped {
@@ -246,7 +287,12 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             }
             if rest.first() == Some(&b'<') {
                 if let Some(end) = html::html_block_opens(rest) {
-                    html = Some(end);
+                    if !html::block_end_hit(&end, line) {
+                        html = Some(end);
+                    }
+                    // an html block interrupts the paragraph above it, in a
+                    // container as much as at the top level
+                    in_paragraph = false;
                     pos = after;
                     continue;
                 }
@@ -538,6 +584,15 @@ pub(crate) fn parse_dest(s: &[u8]) -> Option<&[u8]> {
                 b'\\' if i + 1 < s.len() && super::inline::is_ascii_punct(s[i + 1]) => i += 2,
                 b'(' => {
                     depth += 1;
+                    // cmark gives up once the destination nests more than
+                    // 32 unbalanced `(` (manual_scan_link_url_2's nb_p
+                    // bound). without it a link tail in text whose parens
+                    // never balance walks the whole rest of the span per
+                    // candidate, which is quadratic on "(](u)[x]" * n:
+                    // 1.37s against cmark's 20ms (R5-2)
+                    if depth > 32 {
+                        return None;
+                    }
                     i += 1;
                 }
                 b')' => {

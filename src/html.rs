@@ -51,16 +51,20 @@ pub(crate) fn html_block_opens(rest: &[u8]) -> Option<BlockEnd> {
     if starts_with_ci(rest, b"<!--") {
         return Some(BlockEnd::Seq(b"-->"));
     }
-    if rest.first() == Some(&b'?') {
+    // every caller hands in the line content *with* its `<` (type1_tag
+    // reads rest[1..] for the same reason), so these tests carry the `<`
+    // too. they used to read `rest.first() == b'?'` and `== b'!'`, which
+    // can never match, so the reference scan saw no PI, CDATA or
+    // declaration block at all and collected the definitions inside them
+    // (R5-1: `[x]\n\n<?\n[x]: /u\n?>` resolved x, cmark keeps it literal)
+    if starts_with_ci(rest, b"<?") {
         return Some(BlockEnd::Seq(b"?>"));
     }
-    if rest.first() == Some(&b'!') {
-        if starts_with_ci(rest, b"<![CDATA[") {
-            return Some(BlockEnd::Seq(b"]]>"));
-        }
-        if rest.len() > 1 && rest[1].is_ascii_alphabetic() {
-            return Some(BlockEnd::Seq(b">"));
-        }
+    if starts_with_ci(rest, b"<![CDATA[") {
+        return Some(BlockEnd::Seq(b"]]>"));
+    }
+    if starts_with_ci(rest, b"<!") && rest.len() > 2 && rest[2].is_ascii_alphabetic() {
+        return Some(BlockEnd::Seq(b">"));
     }
     match html_block_type(rest, false) {
         6 => Some(BlockEnd::Blank),
