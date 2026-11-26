@@ -2075,12 +2075,17 @@ mod tests {
             // end of the span
             ("escaped backtick flood", |n| ")\\````".repeat(n), 3000, 5.5, 195000),
             // linear in size times linear in container depth: doubling the
-            // depth doubles the size as well, so 8x is the expected growth
+            // depth doubles the size as well, so 8x is the expected growth.
+            // the indented shape measures 7.9-8.7x and the marker shape
+            // 15.9-16.6x (its per-column markers cost more than the
+            // size x depth model predicts), and round 4's complaint about
+            // the old caps was that they sat on top of the measurement, so
+            // these two carry about 25% of slack rather than 10%
             ("indented nested list", |n| {
                 (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect()
-            }, 200, 9.5, 220000),
+            }, 200, 11.0, 220000),
             // same, with a marker per column instead of per level
-            ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 18.0, 500000),
+            ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 20.0, 500000),
         ];
         // every shape is measured even when one fails, and the whole table
         // prints with `cargo test --release -- --nocapture`, so a cap that
