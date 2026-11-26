@@ -121,6 +121,44 @@ pub(crate) fn normalize(label: &[u8]) -> Vec<u8> {
     normalize_into(label, &mut buf).to_vec()
 }
 
+/// the visual column of byte index `i` within `line`: every tab before it
+/// advances to the next four-column stop, so a marker strip that counted bytes
+/// can be compared against a container column
+fn col_at(line: &[u8], i: usize) -> usize {
+    let mut col = 0;
+    for &b in &line[..i.min(line.len())] {
+        col = match b {
+            b'\t' => (col / 4 + 1) * 4,
+            b'\r' => col,
+            _ => col + 1,
+        };
+    }
+    col
+}
+
+/// byte index just past a line's blockquote prefixes and the spaces that
+/// follow them: where its content starts once the containers it sits in are
+/// stripped. the scan compares this against the column an open fence or html
+/// block was opened at, so a prefixed line stays inside a block of its own
+/// container while an unmarked line leaves it
+fn quote_prefix_end(line: &[u8], k0: usize) -> usize {
+    let mut off = k0;
+    let mut rest = &line[k0..];
+    while rest.first() == Some(&b'>') {
+        let step = if rest.get(1) == Some(&b' ') || rest.get(1) == Some(&b'\t') {
+            2
+        } else {
+            1
+        };
+        rest = &rest[step..];
+        off += step;
+        let w = super::ws_end(rest);
+        rest = &rest[w..];
+        off += w;
+    }
+    off
+}
+
 /// pre-pass: collect all definitions in document order (first wins),
 /// skipping fenced code blocks, HTML blocks (so a def-looking line inside
 /// a `<div>`, a comment or a CDATA section is not a definition) and
@@ -129,8 +167,11 @@ pub(crate) fn scan(src: &[u8]) -> Map {
     let mut map = Map::default();
     let n = src.len();
     let mut pos = 0;
-    let mut fence: Option<(u8, usize)> = None;
-    let mut html: Option<html::BlockEnd> = None;
+    // an open fence or html block, with the container content column it was
+    // opened at: a non-blank line outdented past that column is back at the
+    // enclosing level and escapes the block (see the check in the loop)
+    let mut fence: Option<(u8, usize, usize)> = None;
+    let mut html: Option<(html::BlockEnd, usize)> = None;
     let mut in_paragraph = false;
     // how deep the previous line sat inside blockquotes: a line that goes
     // deeper opens a container whose content starts a fresh block, while a
@@ -143,7 +184,28 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         let le = super::line_end(src, pos);
         let line = &src[pos..le];
         let after = if le < n { le + 1 } else { le };
-        if let Some((fc, flen)) = fence {
+        let (ind, k0) = super::lead(line);
+        // a non-blank line outdented past the column a block was opened at is
+        // back at the enclosing level: only a *paragraph* pulls a lazy line
+        // down into a container, so an unmarked line after `> ``` ` or
+        // `> <!--` is top-level content again and may well be a definition.
+        // cmark agrees (`[d]\n> ```\n[d]: /u` and `[d]\n><![CDATA[\n[d]:-`
+        // both resolve d), where the scan kept the block open over the line
+        // and hid it (R5-1). the line's own level is measured with its
+        // blockquote prefixes off, so `> [foo]: /z` under `> ``` ` stays
+        // inside the fence that `> ``` ` opened
+        if k0 < line.len() && (fence.is_some() || html.is_some()) {
+            // the prefix walk only matters while a block is actually open,
+            // which is the minority of lines in a real document
+            let lvl = ind + (quote_prefix_end(line, k0) - k0);
+            if fence.is_some_and(|(_, _, c)| lvl < c) {
+                fence = None;
+            }
+            if html.as_ref().is_some_and(|t| lvl < t.1) {
+                html = None;
+            }
+        }
+        if let Some((fc, flen, _)) = fence {
             let t = line.trim_ascii();
             if t.len() >= flen && t[0] == fc && t.iter().all(|&b| b == fc) {
                 fence = None;
@@ -151,30 +213,40 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             pos = after;
             continue;
         }
-        if let Some(end) = html.take() {
+        if let Some((end, c)) = html.take() {
             if !html::block_end_hit(&end, line) {
-                html = Some(end);
+                html = Some((end, c));
             }
             in_paragraph = false;
             pos = after;
             continue;
         }
-        let (ind, k0) = super::lead(line);
         let mut rest = &line[k0..];
-        if ind < col && (!in_paragraph || k0 >= line.len()) {
+        // the container column *before* this line gets a chance to move it:
+        // the definition gate below needs to know whether this line is inside
+        // that container or out of it
+        let was_col = col;
+        if k0 < line.len() && ind < col && !in_paragraph {
             // this line is outdented past the container and starts a block
             // of its own, so it belongs to an enclosing one: its column is
             // the nearest guess we have. a line that merely continues an
             // open paragraph does not leave the container (a lazy line
             // cannot start a block), so it must not move `col`, or the
-            // properly indented marker line under it reads as lazy too
+            // properly indented marker line under it reads as lazy too. a
+            // blank line does not move it either: a blank under an open item
+            // leaves the item open, and the definition at the end of one
+            // (`- a`, blank, `    [d]: /u`) is still item content (R5-1).
+            // the next real line outdents itself if it has left
             col = ind;
         }
         if ind < 4 {
+            // a line that reaches here carries no container marker, so the
+            // block it opens sits at the root: nothing but its own terminator
+            // ends it, hence the open column 0
             if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
                 let r = super::byte_run(rest, rest[0]);
                 if r >= 3 {
-                    fence = Some((rest[0], r));
+                    fence = Some((rest[0], r, 0));
                     in_paragraph = false;
                     pos = after;
                     continue;
@@ -189,7 +261,7 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                     // README pattern `See [docs].` + `<!-- links -->` +
                     // `[docs]: /u` (R5-1, missed since round 2)
                     if !html::block_end_hit(&end, line) {
-                        html = Some(end);
+                        html = Some((end, 0));
                     }
                     in_paragraph = false;
                     pos = after;
@@ -210,9 +282,23 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             pos = after;
             continue;
         }
-        // top-level (possibly multi-line) definition
-        if ind < 4 && rest.first() == Some(&b'[') && !in_paragraph {
-            if let Some((label, def, end)) = parse_def_at(src, pos) {
+        // a (possibly multi-line) definition. four past the *container* the
+        // line sits in is indented code, not a definition, so the gate is that
+        // container's content column plus four - at the root the same four
+        // spaces it always was. a line outdented past the container is not
+        // container content at all: it is a lazy paragraph line or a block of
+        // an enclosing level, and for it the root rule still applies (R5-1:
+        // `- a`, blank, `    [d]: /u` is a definition two columns into the
+        // item, while `> 1. > a` + `\t[d]: /u` is a lazy line and cmark keeps
+        // it text). the parse starts at the line's first non-blank byte,
+        // because the container's own indent is not part of the definition
+        let def_ind = if ind >= was_col {
+            was_col + 4
+        } else {
+            4
+        };
+        if ind < def_ind && rest.first() == Some(&b'[') && !in_paragraph {
+            if let Some((label, def, end)) = parse_def_at(src, pos + k0) {
                 map.entry(normalize(&label)).or_insert(Rc::new(def));
                 pos = end;
                 continue;
@@ -252,13 +338,21 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         // that are really top-level definitions
         let (mut inner, mut iind) = (rest, cind);
         let mut lstripped = false;
+        // the column `inner` starts at. the quote loop above counted bytes,
+        // which is the same thing until a tab turns up, and a list marker's
+        // content offset is a byte count too: `- \t  x` is five bytes of
+        // separator but six columns. `item_col` is the block stage's own
+        // answer, and the scan needs the same one to tell an item's definition
+        // from indented code inside the item
+        let mut icol = ind + (off - k0);
         while iind < 4 && !inner.is_empty() {
             match super::list_marker(inner) {
-                Some((_, _, coff, _)) => {
+                Some((_, mlen, coff, _)) => {
+                    let (mrest, mcol) = (inner, icol);
                     let nxt = &inner[coff.min(inner.len())..];
                     iind = super::ws_end(nxt);
                     inner = &nxt[iind..];
-                    off += coff.min(inner.len()) + iind;
+                    icol = super::item_col(mcol, mrest, mlen, coff);
                     lstripped = true;
                 }
                 None => break,
@@ -271,26 +365,45 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         let fresh = q > prev_q || lstripped;
         if fresh {
             in_paragraph = false;
-            // the content column the lines under this one belong to: the
-            // line's own visual indent plus the marker bytes stripped past
-            // it (a tab inside that stretch is rare enough to ignore)
-            col = ind + (off - k0);
+            // the content column the lines under this one belong to - but only
+            // if this line has content. an empty container line (`> ` or `1. `
+            // with nothing after the marker) opens nothing: there is no
+            // paragraph for a later unmarked line to be lazy about, so that
+            // line is at the root, and taking the column from the empty marker
+            // made indented code four columns in read as item content
+            if !inner.is_empty() {
+                col = icol;
+            }
         }
         prev_q = q;
-        if stripped {
-            // fences and html blocks inside containers hide definitions too
-            if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
-                let r = super::byte_run(rest, rest[0]);
+        // fences and html blocks inside containers hide definitions too. a
+        // blockquote prefix leaves the content in `rest`, a list marker one
+        // level deeper leaves it in `inner`, so `- <!--` opens a comment whose
+        // lines are not definitions (R5-1). the escape check at the top of the
+        // loop is what makes this safe for the other direction: a line with no
+        // marker at all is outdented past the block and back out of it, so a
+        // top-level definition under an item's open block is still collected
+        let btext = if stripped {
+            rest
+        } else if lstripped {
+            inner
+        } else {
+            &b""[..]
+        };
+        if !btext.is_empty() {
+            if btext.len() >= 3 && (btext[0] == b'`' || btext[0] == b'~') {
+                let r = super::byte_run(btext, btext[0]);
                 if r >= 3 {
-                    fence = Some((rest[0], r));
+                    fence = Some((btext[0], r, col));
+                    in_paragraph = false;
                     pos = after;
                     continue;
                 }
             }
-            if rest.first() == Some(&b'<') {
-                if let Some(end) = html::html_block_opens(rest) {
+            if btext.first() == Some(&b'<') {
+                if let Some(end) = html::html_block_opens(btext) {
                     if !html::block_end_hit(&end, line) {
-                        html = Some(end);
+                        html = Some((end, col));
                     }
                     // an html block interrupts the paragraph above it, in a
                     // container as much as at the top level
@@ -300,8 +413,42 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                 }
             }
         }
-        if !rest.is_empty() && rest[0] == b'[' && !in_paragraph && (ind < 4 || stripped) {
-            if let Some((label, mut def)) = parse_def(rest) {
+        // the text a definition is collected from: the line with its
+        // blockquote prefixes off, or with the list markers off as well when
+        // this line opened the item. `- [d]: /u` is a definition *and* an
+        // empty item, so the reference above it resolves (R6-5); round 3 made
+        // blocks() consume such a definition and the scan never collected it,
+        // which is why the forward reference stayed text
+        let in_item = rest.first() != Some(&b'[') && lstripped && inner.first() == Some(&b'[');
+        let defsrc = if in_item { inner } else { rest };
+        // the same indent gate as the top-level path: the line has to be
+        // content of its container rather than four columns past it, or the
+        // definition is really indented code (`\t1. [d]: /u` under an open
+        // paragraph at the root is a code block, not an item holding a
+        // definition)
+        if !defsrc.is_empty()
+            && defsrc[0] == b'['
+            && !in_paragraph
+            && (ind < 4 || stripped || (in_item && ind < def_ind))
+        {
+            // an item's definition may wrap onto the next line the same way a
+            // top-level one does (`- [d]:` + `  /u`), so the list case goes
+            // through the whole-form parser rather than the single-line one
+            if in_item {
+                let at = inner.as_ptr() as usize - src.as_ptr() as usize;
+                // the item's content column is counted in bytes by the marker
+                // strip above, which is only the same as the column when no
+                // tab is involved: `- ` + tab + two spaces puts the content
+                // four columns past the item, where it is indented code and
+                // not a definition (cmark agrees)
+                if col_at(line, at - pos) < col + 4 {
+                    if let Some((label, def, end)) = parse_def_at(src, at) {
+                        map.entry(normalize(&label)).or_insert(Rc::new(def));
+                        pos = end;
+                        continue;
+                    }
+                }
+            } else if let Some((label, mut def)) = parse_def(defsrc) {
                 // title may live on the following line
                 if def.title.is_none() && after < n {
                     let le2 = super::line_end(src, after);

@@ -311,19 +311,17 @@ enum Kind {
     Open, // literal '[' or '![', n = is_image
 }
 
-/// one resolved emphasis pair: opener node index, closer node index, and
-/// which wrapper to emit (0=em, 1=strong, 2=del). matches are recorded in
+/// one resolved emphasis pair: the closer node index and which wrapper to
+/// emit (0=em, 1=strong, 2=del). matches are recorded in
 /// match order, which is closer order (closers are scanned left to right),
 /// and are always properly nested, so each container range owns a
-/// contiguous block of the array.
+/// contiguous block of the array: a link or image child range sits between
+/// its own matches, and a matched pair's interior was resolved before the
+/// pair was recorded (see process_emphasis).
 #[derive(Clone, Copy)]
 pub(crate) struct M {
-    oi: u32,
-    ci: u32,
+    ci: u32, // the opener needs no field: this entry is hung on it in nodes[oi].e
     tag: u8,
-    /// recursion level that produced this match: the captured-range
-    /// post-pass at each level only walks its own entries
-    depth: u32,
     /// previous entry in the opener's chain (nodes[oi].e is the head).
     /// matches are recorded inner-first, so the chain walks outer-first,
     /// which is exactly the order the open tags must be emitted in
@@ -431,23 +429,55 @@ impl N {
     }
 }
 
-/// return every Pay box in the node range (a link's children) to the pool
+/// return every Pay box in the node range (a link's children) to the pool.
+/// one flat walk with an explicit stack of resume points: the recursive form
+/// used one call frame per nesting level, and a chain of nested images is
+/// exactly that - `"!["*n + "a" + "](u)"*n` aborted the process at 50000
+/// levels on a 2 MB thread and 150000 on the 8 MB main one, because a stack
+/// overflow is not a panic and cannot be caught (R6-1). the walk order, and
+/// so the order boxes reach the pool, is outer-first now instead of inner-
+/// first; the pool is a capacity cache, not a queue, so nothing reads that
+/// back
 #[allow(clippy::vec_box)] // the pool recycles the boxes themselves
-fn recycle(nodes: &mut [N], lo: usize, hi: usize, pool: &mut Vec<Box<Pay>>) {
-    let mut i = lo;
-    while i < hi {
-        if matches!(nodes[i].k, Kind::Link | Kind::Image) {
-            let ce = nodes[i].e as usize;
-            if let Some(mut p) = nodes[i].pay.take() {
-                recycle(nodes, i + 1, ce, pool);
-                p.dest.clear();
-                p.title = None;
-                pool.push(p);
+fn recycle(
+    nodes: &mut [N],
+    lo: usize,
+    hi: usize,
+    pool: &mut Vec<Box<Pay>>,
+    stack: &mut Vec<(usize, usize)>,
+) {
+    // (index to resume at, end of the enclosing range). the walk drains this
+    // on the way out, so it is empty on entry and on exit and one buffer can
+    // be reused across every image of a document
+    stack.clear();
+    let (mut i, mut hi) = (lo, hi);
+    loop {
+        while i < hi {
+            if matches!(nodes[i].k, Kind::Link | Kind::Image) {
+                let ce = nodes[i].e as usize;
+                if let Some(mut p) = nodes[i].pay.take() {
+                    p.dest.clear();
+                    p.title = None;
+                    pool.push(p);
+                    // descend into the children, and resume at `ce` (the node
+                    // past them) once they are done
+                    stack.push((ce, hi));
+                    i += 1;
+                    hi = ce;
+                    continue;
+                }
+                i = ce; // no payload left here: its children were emitted
+                continue;
             }
-            i = ce;
-            continue; // the node at ce is outside the children
+            i += 1;
         }
-        i += 1;
+        match stack.pop() {
+            Some((ni, nhi)) => {
+                i = ni;
+                hi = nhi;
+            }
+            None => return,
+        }
     }
 }
 
@@ -1008,7 +1038,7 @@ impl Converter {
                         self.emit_title(ti);
                     }
                     self.out.push_str(" />");
-                    recycle(nodes, i + 1, ce, &mut self.paypool);
+                    recycle(nodes, i + 1, ce, &mut self.paypool, &mut self.spanstack);
                     self.reclaim(p);
                     i = ce;
                     continue;
@@ -1146,6 +1176,19 @@ fn delim_class(nd: &N) -> usize {
 /// `emit` at the opener/closer positions. link/image children form their
 /// own ranges and get their own opener stack, exactly like cmark's
 /// per-container recursion.
+///
+/// one left-to-right pass settles the whole range, with no second pass over
+/// the inside of a matched pair. every closer in the range is visited by the
+/// walk, and a closer that has already matched keeps its hop target, so a
+/// later closer can only reach an opener outside the pairs to its left -
+/// which is cmark's flat delimiter stack with the matched nodes moved into
+/// the emphasis node. an opener left over inside a pair cannot pair with a
+/// closer outside it either (that would cross), so the interior is settled
+/// by the time the pair is recorded. the flat arena (dc31e96) kept a
+/// post-pass that recursed into every matched range anyway: it changed no
+/// output in 216000 fuzz documents, and it made a chain of n nested pairs
+/// cost O(n^2), 3.7s at 300 KB and 58s at 1.2 MB for
+/// `"*a "*n + "b" + " a*"*n` (R6-2).
 fn process_emphasis(
     nodes: &mut [N],
     lo: usize,
@@ -1157,7 +1200,6 @@ fn process_emphasis(
         return; // deeper delimiters stay literal rather than overflow
     }
     let mut bottom = [-1isize; 18];
-    let mstart = ms.len(); // this level's entries start here
     let mut ci = lo;
     // link/image ranges this walk has passed, in increasing order: their
     // delimiters belong to the child, never to a closer outside (the old
@@ -1291,28 +1333,14 @@ fn process_emphasis(
         // a later closer reach inside the captured range and misnest
         let head = nodes[oi].e;
         nodes[oi].e = ms.len() as u32;
-        ms.push(M { oi: oi as u32, ci: ci as u32, tag, depth, next: head });
+        ms.push(M { ci: ci as u32, tag, next: head });
         // a closer with characters left can match again immediately
         if nodes[ci].n == 0 {
             ci += 1;
         }
     }
-
-    // resolve delimiters captured inside each matched pair, outer pairs
-    // first: those nodes are still in the array, hidden from this range's
-    // searches by the hop above. entries written by deeper levels (link
-    // ranges during the walk, pairs below) carry a larger depth and are
-    // skipped here, so nothing is processed twice
-    let mend = ms.len();
-    for k in (mstart..mend).rev() {
-        if ms[k].depth != depth {
-            continue;
-        }
-        let (a, b) = (ms[k].oi as usize, ms[k].ci as usize);
-        if b - a > 1 {
-            process_emphasis(nodes, a + 1, b, ms, depth + 1);
-        }
-    }
+    // and that is the whole pass: no walk back into the ranges that matched
+    // (see the doc comment above for why the interior is already settled)
 }
 
 

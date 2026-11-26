@@ -203,6 +203,10 @@ struct Converter {
     /// the resource: reusing them avoids an allocation per link)
     #[allow(clippy::vec_box)]
     paypool: Vec<Box<inline::Pay>>,
+    /// resume points for the payload-collecting walk over a link's children
+    /// (inline::recycle), reused across images so the walk allocates once
+    /// per document at worst rather than once per image
+    spanstack: Vec<(usize, usize)>,
     /// bracket-opener index stack, reused across inline scans
     bracketbuf: Vec<usize>,
     /// stack index below which every *link* opener is already deactivated
@@ -247,6 +251,7 @@ impl Converter {
             nodebuf: Vec::new(),
             c3buf: html::Cursor3::new(),
             paypool: Vec::new(),
+            spanstack: Vec::new(),
             bracketbuf: Vec::new(),
             dead_upto: 0,
             matchbuf: Vec::new(),
@@ -492,8 +497,9 @@ impl Converter {
 
             // lists (at the depth cap the marker is just text)
             if self.depth < MAX_DEPTH {
-                if let Some((ordered, _marker_len, content_off, delim)) = list_marker(rest) {
-                    self.list(src, &mut pos, indent, rest, ordered, delim, indent + content_off);
+                if let Some((ordered, marker_len, content_off, delim)) = list_marker(rest) {
+                    let ci = item_col(indent, rest, marker_len, content_off);
+                    self.list(src, &mut pos, indent, rest, ordered, delim, ci);
                     continue;
                 }
             }
@@ -584,7 +590,13 @@ impl Converter {
                     item.push(b' ');
                 }
                 item.extend_from_slice(&rest_line[i..]);
-                first_para = opens_paragraph(&rest_line[i..]);
+                // the content is a paragraph only if the re-indent above did
+                // not push it past four columns: `-     code` is an item whose
+                // first block is indented code, and a code block takes no lazy
+                // continuation line, so the unindented line under it ends the
+                // item (cmark agrees; testing `opens_paragraph` on the raw
+                // content missed the indent and absorbed the line)
+                first_para = rel < 4 && opens_paragraph(&rest_line[i..]);
                 item.push(b'\n');
             }
             let mut fence: Option<(u8, usize)> = None;
@@ -1160,6 +1172,52 @@ fn list_marker(rest: &[u8]) -> Option<(bool, usize, usize, u8)> {
     Some((ordered, w, w + ns, delim))
 }
 
+/// the visual column an item's content starts at. `list_marker`'s content
+/// offset is a *byte* count, and the two part company when the separator
+/// after the marker is a tab: `-\t` is two bytes but the tab advances to
+/// column 4. passing the byte count as the column re-indented the item's
+/// first line by the difference, so every block inside such an item rendered
+/// two spaces deeper than cmark (R5-1's `-\t<!-- x -->` came out as
+/// `  <!-- x -->`), and a definition at the end of one was not recognized
+/// because it sat two columns past where the item said its content begins.
+/// the marker width and content offset come from the caller's own
+/// `list_marker` call: this runs once per marker line, and parsing the marker
+/// a second time here cost 1% on the spec corpus
+pub(crate) fn item_col(markcol: usize, rest: &[u8], w: usize, content_off: usize) -> usize {
+    // the separator run, walked once and stopping at the first content byte:
+    // looking at the whole rest of the line instead costs a line scan per
+    // marker, which is quadratic on a line that packs its markers eight hundred
+    // deep (the `marker nested list` row of the scaling guard measured 12x
+    // growth for a 2x input the first time this was written)
+    let mut i = w;
+    let mut col = markcol + w;
+    let mut tabs = false;
+    while i < rest.len() && matches!(rest[i], b' ' | b'\t' | b'\r') {
+        if rest[i] == b'\t' {
+            col = (col / 4 + 1) * 4;
+            tabs = true;
+        } else if rest[i] != b'\r' {
+            col += 1;
+        }
+        i += 1;
+    }
+    // an empty item, and a separator with no tab in it, both take the column
+    // list_marker already worked out (its content offset is the column when
+    // only spaces are involved)
+    if i >= rest.len() || !tabs {
+        return markcol + content_off;
+    }
+    // more than four columns past the marker is not separation but content,
+    // and the content column is then one past the marker - the same rule
+    // list_marker applies to a run of five or more spaces (spec example 7:
+    // `-\t\tfoo` is an item holding indented code, not an item at column 8)
+    if col - (markcol + w) > 4 {
+        markcol + w + 1
+    } else {
+        col
+    }
+}
+
 fn byte_run_digits(s: &[u8]) -> usize {
     let mut i = 0;
     while i < s.len() && s[i].is_ascii_digit() {
@@ -1271,7 +1329,16 @@ fn starts_block(rest: &[u8]) -> bool {
         }
         Some(b'>') => true,
         Some(b'<') => html::is_html_block_start_1_6(rest),
-        Some(c @ (b'`' | b'~')) => byte_run(rest, *c) >= 3,
+        Some(c @ (b'`' | b'~')) => {
+            let run = byte_run(rest, *c);
+            // a backtick fence's info string may not contain a backtick, so
+            // "``` t`" is paragraph text and not a block start. blocks() and
+            // fence_transition() already apply that; this is the same rule
+            // seen from the "could a block start here" side, and without it a
+            // list item opening with such a line took the block path and
+            // rendered `<li>\n` where cmark keeps the item tight
+            run >= 3 && (*c == b'~' || !rest[run..].contains(&b'`'))
+        }
         Some(b'-' | b'*' | b'+' | b'_') => is_thematic(rest) || list_marker(rest).is_some(),
         Some(b'0'..=b'9') => list_marker(rest).is_some(),
         _ => false,
@@ -2032,6 +2099,126 @@ mod tests {
     }
 
     #[test]
+    fn custom_element_names_still_open_html_blocks() {
+        // R6-4: the type-6 check returned 0 as soon as a block-tag *prefix*
+        // (header, table, li, p) was not followed by a delimiter, and never
+        // tried type 7 - so every custom element whose name begins with a block
+        // tag name rendered as paragraph text. `<custom-el>` worked from the
+        // start, and `<table-of-contents>` is a name real documents use
+        check("<header-nav>\nx", "<header-nav>\nx");
+        check("<table-of-contents>\n\nx", "<table-of-contents>\n<p>x</p>");
+        check("<pe>\nx", "<pe>\nx");
+        check("<p->\nx", "<p->\nx");
+        // a type-7 block still cannot interrupt an open paragraph
+        check("a\n<header-nav>\nb", "<p>a\n<header-nav>\nb</p>");
+        // and cmark's type-1 start condition takes a space, a tab, `>` or end
+        // of line after the tag name - never a `/`. `<pre/>` is a self-closing
+        // tag, which makes it type 7: a block with no paragraph open, plain
+        // text inside one, while `<pre/` and `<pre/ >` are no block at all
+        check("<pre/>\nx", "<pre/>\nx");
+        check("a\n<pre/>\nb", "<p>a\n<pre/>\nb</p>");
+        check("<pre/\nx", "<p>&lt;pre/\nx</p>");
+        check("<pre/ >\nx", "<p>&lt;pre/ &gt;\nx</p>");
+    }
+
+    #[test]
+    fn fence_info_strings_may_not_hold_backticks() {
+        // spec 4.5: a backtick fence's info string may not contain a backtick,
+        // so "``` t`" is paragraph text. blocks() and the fence closer already
+        // knew that; starts_block() did not, and a list item opening with such
+        // a line took the block path and rendered `<li>\n` where cmark keeps
+        // the item tight - the shape that made this file's own round-6 review
+        // text differ from cmark
+        check("- ``` t`", "<ul>\n<li>``` t`</li>\n</ul>");
+        check("``` t`\nx", "<p>``` t`\nx</p>");
+        // a tilde fence's info string may hold backticks, and a real fence
+        // still opens
+        check(
+            "- ~~~ a`\nx",
+            "<ul>\n<li>\n<pre><code class=\"language-a`\"></code></pre>\n</li>\n</ul>\n<p>x</p>",
+        );
+    }
+
+    #[test]
+    fn reference_definitions_in_containers_match_cmark() {
+        // R6-5: a definition that is an item's whole content. round 3 made
+        // blocks() consume it and left the pre-scan blind to it, so the
+        // forward reference above stayed text
+        check("[d]\n- [d]: /u", "<p><a href=\"/u\">d</a></p>\n<ul>\n<li></li>\n</ul>");
+        check("[d]\n\n1. [d]: /u", "<p><a href=\"/u\">d</a></p>\n<ol>\n<li></li>\n</ol>");
+        // the wrapped form, whose destination is on the next line
+        check("[d]\n- [d]:\n  /u", "<p><a href=\"/u\">d</a></p>\n<ul>\n<li></li>\n</ul>");
+        // R5-1's remaining gaps. a definition inside a comment inside an item
+        // is inside the comment, and the scan used to collect it
+        check(
+            "[d]\n- <!--\n  [d]: /u\n  -->",
+            "<p>[d]</p>\n<ul>\n<li>\n<!--\n[d]: /u\n-->\n</li>\n</ul>",
+        );
+        // the other direction: an unmarked line has left the container, so the
+        // block opened inside it no longer hides the definition - only a
+        // paragraph pulls a lazy line down into a container
+        check(
+            "[d]\n> ```\n[d]: /u",
+            "<p><a href=\"/u\">d</a></p>\n<blockquote>\n<pre><code></code></pre>\n</blockquote>",
+        );
+        check(
+            "[d]\n><![CDATA[\n[d]:-",
+            "<p><a href=\"-\">d</a></p>\n<blockquote>\n<![CDATA[\n</blockquote>",
+        );
+        // and a definition two columns into an item is item content, not the
+        // four-space indented code the scan used to assume
+        check("[d]\n- a\n\n    [d]: /u", "<p><a href=\"/u\">d</a></p>\n<ul>\n<li>a</li>\n</ul>");
+        check(
+            "[d]\n- a\n\n      [d]: /u",
+            "<p>[d]</p>\n<ul>\n<li>\n<p>a</p>\n<pre><code>[d]: /u\n</code></pre>\n</li>\n</ul>",
+        );
+    }
+
+    #[test]
+    fn an_item_ending_in_indented_code_takes_no_lazy_line() {
+        // `-     code` is an item whose first block is indented code - the
+        // five spaces are content, not separation - and a code block takes no
+        // lazy continuation line, so the unindented line under it closes the
+        // item. the paragraph test was run on the raw content instead of the
+        // re-indented one, so it saw a paragraph and absorbed the line
+        check(
+            "-     code\nx",
+            "<ul>\n<li>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n<p>x</p>",
+        );
+        // an empty container line (`>` or `1. ` with nothing after the marker)
+        // opens no content either, so the next unmarked line is at the root and
+        // its definition resolves
+        check(">\n[d]: /u\n\n[d]", "<blockquote>\n</blockquote>\n<p><a href=\"/u\">d</a></p>");
+        check("1. \n[d]: /u\n\n[d]", "<ol>\n<li></li>\n</ol>\n<p><a href=\"/u\">d</a></p>");
+    }
+
+    #[test]
+    fn tab_after_a_list_marker_counts_as_columns() {
+        // the separator run between a list marker and its content is measured
+        // in columns, with a tab advancing to the next four-column stop. the
+        // block stage used list_marker's *byte* offset as the column, so every
+        // block inside such an item rendered two spaces deeper than cmark, and
+        // a definition at the end of one was not recognized
+        check("-\ta\n\tb", "<ul>\n<li>a\nb</li>\n</ul>");
+        check("-\t<!-- x -->", "<ul>\n<li>\n<!-- x -->\n</li>\n</ul>");
+        check("[d]\n-\t[d]: /u", "<p><a href=\"/u\">d</a></p>\n<ul>\n<li></li>\n</ul>");
+        // more than four columns of separator is content, not separation: the
+        // content column is one past the marker (spec example 7)
+        check("-\t\tfoo", "<ul>\n<li>\n<pre><code>  foo\n</code></pre>\n</li>\n</ul>");
+        check(
+            "<!-- x -->\n- \t  [d]: /u\n\t[d]<div>",
+            "<!-- x -->\n<ul>\n<li>\n<pre><code>[d]: /u\n</code></pre>\n[d]<div></li>\n</ul>",
+        );
+        // still open, and pinned as open: one tab shared by two container
+        // levels (`-\t- a` with `\t\tb` under it) keeps two spaces of indent
+        // where cmark spends the same tab on both levels and drops them
+        check(
+            "-\t- a\n\t\tb",
+            "<ul>\n<li>\n<ul>\n<li>a\n  b</li>\n</ul>\n</li>\n</ul>",
+        );
+    }
+
+    #[test]
     fn pathological_inputs_terminate() {
         // each of these was quadratic-to-cubic (seconds) or overflowed
         let cases = [
@@ -2045,6 +2232,17 @@ mod tests {
             ("> - ".repeat(10000) + "a"),
             ("*".repeat(10000) + "a" + &"*".repeat(10000)),
             ("![".repeat(5000) + "a" + &"](i)".repeat(5000)),
+            // R6-1: this aborted the process (a stack overflow, not a panic)
+            // past ~50000 levels on a 2 MB thread and ~150000 on the main one
+            ("![".repeat(150000) + "a" + &"](u)".repeat(150000)),
+            // R6-2: the shapes round 6 found quadratic. the first two were
+            // 3.7s at 300 KB and 2.8s at 160 KB, and the badge flood had been
+            // quadratic and unpinned since round 2 (5.3s at 260 KB here)
+            ("*a ".repeat(50000) + "b" + &" a*".repeat(50000)),
+            ("_".repeat(32001) + "a" + &"*\\(_".repeat(32001)),
+            ("**".repeat(36000) + "a" + &"!`***".repeat(36000)),
+            ("***".repeat(29000) + "a" + &"]<a@b.c*".repeat(29000)),
+            ("*[_a".repeat(26000) + &"_](u)*".repeat(26000)),
             // the two shapes round 3 found by sweeping 600 patterns: both
             // are harmless below ~10000 tokens and quadratic above
             (")\\````".repeat(13000)),
@@ -2079,15 +2277,84 @@ mod tests {
         }
     }
 
+    /// R6-1, the availability blocker: no input may need more stack than a
+    /// plain conversion does. The payload walk (inline::recycle) took one call
+    /// frame per nesting level of a link/image chain, so
+    /// `"!["*n + "a" + "](u)"*n` aborted the process at 50000 levels on a 2 MB
+    /// thread and at 150000 on the 8 MB main one. An abort is not a panic:
+    /// `catch_unwind` cannot recover a stack overflow, so one comment-sized
+    /// payload took down every request sharing the process. The walk is
+    /// iterative now and every recursion left in the crate is bounded by
+    /// MAX_DEPTH, so these chains run on a 64 KB stack - a 400000-level chain
+    /// fits in less stack than a paragraph of prose needs.
+    #[test]
+    fn deep_inline_nesting_needs_no_stack() {
+        for n in [50_000usize, 150_000, 400_000] {
+            let shapes = [
+                ("image chain", "![".repeat(n) + "a" + &"](u)".repeat(n)),
+                ("link/image chain", "[![".repeat(n) + "a" + &"](u)".repeat(n)),
+            ];
+            for (label, src) in shapes {
+                let out = std::thread::Builder::new()
+                    .stack_size(64 << 10)
+                    .spawn(move || to_html(&src))
+                    .expect("spawn")
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e));
+                if label == "image chain" {
+                    assert_eq!(out, "<p><img src=\"u\" alt=\"a\" /></p>\n", "{label} n={n}");
+                } else {
+                    // only the innermost image survives: the link it closes
+                    // deactivates every `[` before it, so the rest is text
+                    assert_eq!(out.matches("<img").count(), 1, "{label} n={n}");
+                    assert_eq!(out.matches("<a href").count(), 0, "{label} n={n}");
+                    assert!(
+                        out.starts_with("<p>[![") && out.ends_with("](u)</p>\n"),
+                        "{label} n={n}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// what the inline depth cap actually costs: past MAX_DEPTH the emphasis
+    /// pass stops descending into a container's children, so delimiters at the
+    /// bottom of a deeper chain stay literal where cmark resolves them. the
+    /// nesting itself is exact at any depth (see the test above); this is the
+    /// one place inline depth and cmark part company, and it is 1000 levels
+    /// deep, so it is pinned rather than fixed
+    #[test]
+    fn inline_depth_cap_keeps_deep_delimiters_literal() {
+        let chain = |n: usize, inner: &str| {
+            "![".repeat(n) + inner + &"](u)".repeat(n) + "\n"
+        };
+        // 999 levels of image around an emphasis pair still resolves it
+        assert_eq!(
+            to_html(&chain(999, "*a*")),
+            "<p><img src=\"u\" alt=\"a\" /></p>\n"
+        );
+        // 1000 is one level past the cap: the pair stays literal
+        assert_eq!(
+            to_html(&chain(1000, "*a*")),
+            "<p><img src=\"u\" alt=\"*a*\" /></p>\n"
+        );
+        // and a chain with nothing to resolve inside it is exact at any depth
+        assert_eq!(
+            to_html(&chain(100_000, "a")),
+            "<p><img src=\"u\" alt=\"a\" /></p>\n"
+        );
+    }
+
     /// the best (shortest) of `reps` conversions of `s`, in nanoseconds.
     /// a timing guard runs on a busy machine, and scheduler interference
     /// only ever *adds* time to a run, so the shortest sample is the
     /// stable estimate; a median still carries the noise of the worst half
     /// the reps run on a thread with room for the deep-nesting shapes: the
     /// test harness thread's stack is smaller than a process main thread's,
-    /// and a 20000-deep image chain recurses into it far enough to overflow
-    /// there while the same input is fine from the CLI. the spawn is outside
-    /// the timed region, so it costs the measurement nothing
+    /// and while no input needs much of it any more (R6-1), the block-stage
+    /// recursion still wants more than a page for a 1000-level container
+    /// chain. the spawn is outside the timed region, so it costs the
+    /// measurement nothing
     fn best(s: &str, reps: usize) -> u128 {
         timed(s, reps).0
     }
@@ -2120,6 +2387,67 @@ mod tests {
         })
     }
 
+    /// the run lengths the machine reference is timed at, in copies of a 4 MB
+    /// buffer: 0.5, 1, 2, 4, 8 and 16ms on the box these bounds were set on,
+    /// which is the whole range the shapes in the table live in
+    const RUNGS: [usize; 6] = [1, 2, 4, 8, 16, 32];
+
+    /// the machine reference: `passes` copies of a 4 MB buffer, each followed
+    /// by a checksum over the copy, timed at every rung above. no fastmd code
+    /// runs here, so no build of this crate can make it faster or slower: it
+    /// measures the machine and nothing else. returns (best, median) per rung.
+    ///
+    /// round 5 used prose as the reference and round 6 found two holes in that
+    /// (R6-3). prose is the thing under test, so scaling every bound by its
+    /// time hides a uniform slowdown, and past 2.2x turns one into a skip
+    /// instead of a failure. and one run length cannot see the other hole:
+    /// contention inflates a run in proportion to how long it is exposed, so
+    /// on a busy box a 1ms sample still finds a gap while the 2ms sample next
+    /// to it does not, and the guard reads that as 3.5x growth on a linear
+    /// shape. measured with four busy loops on four pinned cores: `emphasis
+    /// pairs` reported 1048us -> 3718us while a single 12ms reference measured
+    /// spread 1.01 and growth 1.99, perfectly clean, because both of its runs
+    /// were long enough to be inflated *equally*. a ladder of doubling rungs
+    /// sees it: each rung is exactly twice the work of the one before, so a
+    /// ratio over ~2.6 says runs of that length are losing time the shorter
+    /// ones are not, which is the machine talking, not the shape.
+    fn machine(reps: usize) -> Vec<(u128, u128)> {
+        let mut buf = vec![0u8; 4 << 20];
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = (i.wrapping_mul(7) ^ (i >> 9)) as u8;
+        }
+        let mut dst = vec![0u8; 4 << 20];
+        let mut out = Vec::with_capacity(RUNGS.len());
+        for &p in RUNGS.iter() {
+            let mut v = Vec::with_capacity(reps);
+            for _ in 0..reps {
+                let t0 = std::time::Instant::now();
+                for _ in 0..p {
+                    dst.copy_from_slice(&buf);
+                    let mut sum: u64 = 0;
+                    for x in dst.iter() {
+                        sum = sum.wrapping_add(*x as u64);
+                    }
+                    std::hint::black_box(sum);
+                }
+                v.push(t0.elapsed().as_nanos());
+            }
+            v.sort_unstable();
+            out.push((v[0], v[v.len() / 2]));
+        }
+        out
+    }
+
+    /// the largest n -> 2n ratio across the ladder: the load signal. 2.0 means
+    /// every rung doubled its time when it doubled its work, which is what a
+    /// machine with the scheduler out of the way does
+    fn ladder_growth(rungs: &[(u128, u128)]) -> f64 {
+        rungs
+            .windows(2)
+            .map(|w| w[1].0 as f64 / w[0].0 as f64)
+            .fold(0.0f64, f64::max)
+    }
+
     #[test]
     fn shapes_scale_linearly() {
         // timing guard. what round 3 caught this test doing wrong, fixed:
@@ -2138,8 +2466,8 @@ mod tests {
         // alone cannot see a constant factor, so round 2's badge-flood
         // slowdown (131ms -> 472ms on an already quadratic shape) sailed
         // through - hence the absolute bound per shape. absolute bounds
-        // are machine dependent, so they are scaled by the time a control
-        // shape takes in the same run.
+        // are machine dependent, so they are scaled by a machine reference
+        // measured in the same run.
         //
         // what the bounds are *not*: they are calibrated to this build, so
         // they catch a constant factor that appears from here on, not one
@@ -2149,55 +2477,49 @@ mod tests {
         // too. the bound is a ratchet, not a memory.
         //
         // and on a fully loaded machine the guard can still report failures
-        // it cannot attribute: contention makes individual short timings
-        // inflate unevenly, so a row can trip twice in a row on a busy core.
-        // the printed control spread and median growth are the tell - if
-        // several unrelated shapes move at once and the spread is over 1.5,
-        // re-run pinned to an idle core before believing it.
+        // it cannot attribute: contention makes individual timings inflate
+        // unevenly, so a row can trip twice in a row on a busy core. the
+        // printed reference spread and growth are the tell - if several
+        // unrelated shapes move at once and either is over its bound, re-run
+        // pinned to an idle core before believing it.
         if cfg!(debug_assertions) {
             return; // debug timings are dominated by unoptimized scanning
         }
-        // the control, which round 5 also had to fix. it was `*a` repeated,
-        // measured at n and 2n, and its *growth* decided whether the guard
-        // ran at all - but a control that can go superlinear turns the guard
-        // into "the machine looks noisy, skip" exactly when a real
-        // regression is present, and that shape is quadratic on the round-1
-        // build, so the guard skipped the build with the most regressions.
-        // the control now is plain prose (linear in any converter: one scan
-        // and one copy per byte, and measured build-independent to within
-        // 10% across all five builds) timed at one size, and its *absolute*
-        // time says how fast this machine is. no ratio, so no shape can
-        // distort it.
-        //
-        // what the control still cannot do is notice a *uniform* slowdown:
-        // every absolute bound is scaled by its time, so a build that is 2x
-        // slower everywhere keeps passing. that is what the corpus numbers
-        // in the README and `cargo run --release --example ab` are for;
-        // this guard is the shape-complexity check.
-        let control = || {
-            timed(
-                &"the quick brown fox jumps over the lazy dog ".repeat(40000),
-                9,
-            )
-        };
-        // the control measured 468us on the machine these bounds were set
-        // on; twice that time doubles every bound here
-        const CTL: f64 = 468_000.0;
-        let (c1, cmed) = control();
-        let scale = c1 as f64 / CTL;
-        // spread over the minimum: idle this is ~1.05, under four busy
-        // loops it was 1.6-2.2. 1.5 skips the run rather than reporting
-        // failures the machine caused
+        // the machine reference (see `machine`): its best sample says how fast
+        // this box is, and its spread and its growth for a doubled pass count
+        // say whether anything measured here can be trusted at all. prose,
+        // which used to do this job, is a row in the table instead - so a
+        // constant factor on the most common path fails the guard rather than
+        // rescaling every other bound out of sight (R6-3)
+        // the longest rung took 15.5ms on the box these bounds were set on;
+        // twice that time doubles every bound here, and half of it halves them
+        const MREF: f64 = 15_700_000.0;
+        // the reference's own samples: idle they agree to ~1.05, and 1.5 skips
+        // the run rather than reporting failures the machine caused
         const SPREAD: f64 = 1.5;
-        let spread = cmed as f64 / c1 as f64;
-        if scale > 2.2 || spread > SPREAD {
+        // each rung is exactly twice the work of the one before, so growth past
+        // this is runs of that length losing time to the scheduler that the
+        // shorter ones are not
+        const MGROW: f64 = 2.6;
+        let rungs = machine(9);
+        let (m1, mmed) = rungs[rungs.len() - 1];
+        let scale = m1 as f64 / MREF;
+        let spread = mmed as f64 / m1 as f64;
+        let mgrowth = ladder_growth(&rungs);
+        if scale > 2.2 || spread > SPREAD || mgrowth > MGROW {
             println!(
-                "shape scaling: SKIPPED, the control took {}us at its best and \
-                 {}us at its median against a {CTL:.0}us reference (scale \
-                 {scale:.2}x, spread {spread:.2}x), so this machine is too \
+                "shape scaling: SKIPPED, the machine reference took {}us at its \
+                 best and {}us at its median on its longest rung against a \
+                 {MREF:.0}us reference (scale {scale:.2}x, spread {spread:.2}x, \
+                 worst rung growth {mgrowth:.2}x: {}), so this machine is too \
                  busy to time anything",
-                c1 / 1000,
-                cmed / 1000
+                m1 / 1000,
+                mmed / 1000,
+                rungs
+                    .windows(2)
+                    .map(|w| format!("{:.2}", w[1].0 as f64 / w[0].0 as f64))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             );
             return;
         }
@@ -2247,17 +2569,40 @@ mod tests {
             ("deep blockquote chain", |n| "> ".repeat(n) + "a", 4000, 3.8, 85000),
             ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 3.5, 150000),
             ("ordered chain (one line)", |n| "1. ".repeat(n), 2000, 3.8, 75000),
-            // known superlinear, pinned so a fix shows up here and a worse
-            // shape cannot silently return. these two carry a 3x absolute
-            // bound rather than the 4x used elsewhere, because the thing
-            // they are held against is a constant factor on top of a
+            // the two shapes that were quadratic and unpinned until round 6
+            // fixed the cause: a chain of nested emphasis pairs, and the
+            // `_`/`*\(` shape whose cost switched on at particular n. both
+            // were the captured-range post-pass in process_emphasis re-walking
+            // every matched pair's interior, O(n) per level
+            ("nested emphasis chain", |n| {
+                "*a ".repeat(n) + "b" + &" a*".repeat(n)
+            }, 25000, 3.0, 10000),
+            ("underscore paren flood", |n| {
+                "_".repeat(n) + "a" + &"*\\(_".repeat(n)
+            }, 32001, 3.0, 14000),
+            // the R6-1 shape: a chain of nested images. it is in the table so
+            // its cost cannot creep back up, and in
+            // `deep_inline_nesting_needs_no_stack` so its stack cannot
+            ("deep image chain", |n| {
+                "![".repeat(n) + "a" + &"](u)".repeat(n)
+            }, 25000, 3.0, 12000),
+            // plain prose, the shape the bounds used to be scaled by. it is a
+            // row now (R6-3): scaling every bound by prose time meant a
+            // constant factor on the most common path in the world could not
+            // fail the guard, it just moved the goalposts
+            ("prose", |n| "the quick brown fox jumps over the lazy dog ".repeat(n), 50000, 3.0, 5000),
+            // the two shapes still superlinear, pinned so a fix shows up here
+            // and a worse shape cannot silently return. they carry about 3x
+            // absolute slack rather than the 4x of the linear rows because the
+            // thing they are held against is a constant factor on top of a
             // growth that already passes: round 2's badge slowdown was
             // 131ms -> 472ms, a 3.6x that no growth cap can see
-            // badge flood: each opener level rescans its own closer range
-            ("badge emphasis flood", |n| "*[_a".repeat(n) + &"_](u)*".repeat(n), 1000, 5.5, 90000),
-            // an escaped backtick leaves an unmatched run of 3 behind, and
-            // every later run is 4 long, so each closer search walks to the
-            // end of the span
+            // an escaped backtick leaves an unmatched run of 2 behind, and
+            // every later run is 3 long, so each code span search walks to the
+            // end of the span for a closer that never comes. cmark gives up on
+            // a run once and steps past it, so it is linear here and we are
+            // not; this is the shape that was quadratic from round 2 through
+            // round 6 and still is
             ("escaped backtick flood", |n| ")\\````".repeat(n), 3000, 5.5, 195000),
             // linear in size times linear in container depth: doubling the
             // depth doubles the size as well, so 8x is the expected growth.
@@ -2296,34 +2641,42 @@ mod tests {
                 "([x]".repeat(n) + "a" + &"<!-- c -->\n](u)<".repeat(n)
             }, 10000, 3.0, 15000),
             ("autolink bracket flood", |n| "<http://](u)[[".repeat(n), 10000, 3.0, 8000),
-            // three shapes from the same sweep that are *not* in that
-            // family: emphasis runs either side of a marker, quadratic for
-            // the same reason the badge and escaped-backtick floods are
-            // (each opener level re-searches its own closer range). they
-            // were 1.42s, 1.17s and 0.97s at 312 KB before round 5 and are
-            // ~1.1s, 0.92s and 0.82s now: a little cheaper, same exponent
+            // three shapes from round 5's sweep that were *not* in the
+            // link-tail family: emphasis runs either side of a marker,
+            // quadratic for the same reason the badge flood was. round 6's
+            // post-pass removal made two of them linear (0.67s -> 1.0ms and
+            // 0.87s -> 1.8ms at ~300 KB) and left the third at 3.7x
             ("star backtick tail flood", |n| {
                 "**".repeat(n) + "a" + &"!`***".repeat(n)
-            }, 3000, 5.5, 55000),
+            }, 20000, 3.0, 6000),
             ("autolink star flood", |n| {
                 "***".repeat(n) + "a" + &"]<a@b.c*".repeat(n)
-            }, 3000, 5.5, 115000),
+            }, 20000, 3.0, 10000),
             ("quote-list star flood", |n| {
                 "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
             }, 3000, 5.5, 190000),
+            // the badge flood (`*[_a` + `_](u)*` repeated) had been quadratic
+            // since round 2, unpinned by a 5.5x cap because a growth cap on a
+            // known-quadratic shape cannot see a constant factor. it is
+            // linear now - the same post-pass was the cause - so it moves
+            // under the linear cap at 20x the size, where a constant factor
+            // has nowhere to hide either
+            ("badge emphasis flood", |n| {
+                "*[_a".repeat(n) + &"_](u)*".repeat(n)
+            }, 20000, 3.0, 20000),
         ];
         // every shape is measured even when one fails, and the whole table
         // prints with `cargo test --release -- --nocapture`, so a cap that
         // is too tight (or a fix that made room to tighten one) is visible
         let mut rows = Vec::with_capacity(cases.len());
         let mut fails = Vec::new();
-        // the growth of the rows that must be linear, kept to decide on
-        // load afterwards: their median is the load signal, because a
-        // single regressed shape cannot move a median of fifteen, while a
-        // busy machine inflates all of them at once (round 4 measured the
-        // flat floods at 3-4x with four cores loaded, 15/15 runs failed).
-        // the prose control cannot detect load: it is memory-bound and
-        // measured 479us under the same load against 468us idle
+        // the growth of the rows that must be linear, printed as the reader's
+        // own tell: a single regressed shape cannot move a median of
+        // twenty-odd, while a busy machine inflates all of them at once. the
+        // guard no longer *decides* on it (the machine reference above does),
+        // because on the round-1 build most of these shapes are quadratic, so
+        // the median sits at 4x and a median-based skip would skip the build
+        // with the most regressions
         let mut linear = Vec::new();
         // what a row failed on, so a second timing can confirm it
         let mut tripped: Vec<usize> = Vec::new();
@@ -2352,9 +2705,16 @@ mod tests {
                 ratio,
                 (budget / 1000.0) as u128
             ));
-            let bad = if t1 <= 300_000 {
-                Some(format!("{what}: n={n} is too small to time ({t1}ns)"))
-            } else if ratio > *cap {
+            if t1 <= 300_000 {
+                // not a load question, and a re-timing cannot fix it: the row
+                // is mis-sized, so it counts at once rather than going through
+                // the retry below (round 6 saw a row that was too small to
+                // time come back as "clean on a re-timing")
+                fails.push(format!("{what}: n={n} is too small to time ({t1}ns)"));
+                verdict.push(None);
+                continue;
+            }
+            let bad = if ratio > *cap {
                 Some(format!(
                     "{what}: {}us -> {}us is {:.1}x growth for a 2x input, over the {:.1}x cap",
                     t1 / 1000,
@@ -2410,54 +2770,59 @@ mod tests {
                 rows[k] = format!("{}  [tripped once, clean on a re-timing]", rows[k]);
             }
         }
-        // the control again now the table is measured: contention that
+        // the reference again now the table is measured: contention that
         // starts partway through, or that happened to miss the first
-        // window, still shows up as samples spreading out
-        let (d1, dmed) = control();
+        // window, still shows up as samples spreading out or as the longer
+        // run losing more time to the scheduler than the shorter one
+        let rungs2 = machine(9);
+        let (d1, dmed) = rungs2[rungs2.len() - 1];
         let spread2 = dmed as f64 / d1 as f64;
+        let mgrowth2 = ladder_growth(&rungs2);
         linear.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let median = linear[linear.len() / 2];
         println!(
-            "shape scaling (control {}us best / {}us median against a \
-             {CTL:.0}us reference, scale {scale:.2}x, spread {spread:.2}x; \
-             median growth of the {} linear rows {median:.2}x):\n{}",
-            c1 / 1000,
-            cmed / 1000,
+            "shape scaling (machine reference {}us best / {}us median on its \
+             longest rung against a {MREF:.0}us reference, scale {scale:.2}x, \
+             spread {spread:.2}x, worst rung growth {mgrowth:.2}x; median \
+             growth of the {} linear rows {median:.2}x):\n{}",
+            m1 / 1000,
+            mmed / 1000,
             linear.len(),
             rows.join("\n")
         );
-        if spread2 > SPREAD {
+        if spread2 > SPREAD || mgrowth2 > MGROW {
             println!(
-                "control after the table: {}us best, {}us median (spread \
-                 {spread2:.2}x), too busy to time anything, ignoring the \
-                 rows above",
+                "reference after the table: {}us best, {}us median (spread \
+                 {spread2:.2}x, worst rung growth {mgrowth2:.2}x: {}), too \
+                 busy to time anything, ignoring the rows above",
                 d1 / 1000,
-                dmed / 1000
+                dmed / 1000,
+                rungs2
+                    .windows(2)
+                    .map(|w| format!("{:.2}", w[1].0 as f64 / w[0].0 as f64))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             );
             return;
         }
-        // the median growth is printed, not acted on. skipping on it looked
-        // attractive (a busy machine moves the whole population) but it
-        // has the same flaw as the old control ratio in reverse: on the
-        // round-1 build most of these shapes are quadratic, so the median
-        // sits at 4x and the guard would skip the build with the most
-        // regressions instead of failing it. load is handled by timing
-        // both sizes with equal reps and by re-timing any row that trips
-        // under *sustained* load the guard cannot tell a busy machine from
-        // a slower shape: both look like one row tripping twice. what it
-        // can do is show its working, so the reader can: the median of the
-        // linear rows is the tell. a real regression leaves it at ~2.0 and
-        // names one or two shapes; contention that is heavy enough to
-        // matter either moves the median (skipped above) or shows up as
-        // several unrelated shapes tripping at once
+        // the median growth is printed, not acted on (see the note on `linear`
+        // above). what the guard does about load is read the machine reference
+        // twice, before the table and after it, and re-time any row that trips.
+        // under *sustained* load a busy machine and a slower shape still look
+        // alike for a single row, so the guard shows its working and the reader
+        // decides: a real regression leaves the median at ~2.0 and names one or
+        // two shapes; contention that is heavy enough to matter moves the
+        // reference's spread or growth (skipped above) or shows up as several
+        // unrelated shapes tripping at once
         assert!(
             fails.is_empty(),
-            "{} failures:\n{}\n(control {}us against a {CTL:.0}us reference, \
-             scale {scale:.2}x, median linear growth {median:.2}x - if the \
-             machine was busy, re-run pinned to an idle core)",
+            "{} failures:\n{}\n(machine reference {}us against a {MREF:.0}us \
+             reference, scale {scale:.2}x, spread {spread:.2}x, growth \
+             {mgrowth:.2}x, median linear growth {median:.2}x - if the machine \
+             was busy, re-run pinned to an idle core)",
             fails.len(),
             fails.join("\n"),
-            c1 / 1000,
+            m1 / 1000,
         );
     }
 

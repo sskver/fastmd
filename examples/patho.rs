@@ -106,6 +106,12 @@ fn main() {
         ("[x]: /u ( then -->[x]", "[x]: /u\n([".repeat(20000) + "a" + &"-->[x]".repeat(20000), 1),
         ("** then !`***", "**".repeat(29000) + "a" + &"!`***".repeat(29000), 1),
         ("*** then ]<a@b.c*", "***".repeat(29000) + "a" + &"]<a@b.c*".repeat(29000), 1),
+        // round 6's two: a chain of nested emphasis pairs, and the `_`/`*\(`
+        // shape whose cost switched on at particular n
+        ("nested emphasis 300KB", "*a ".repeat(50000) + "b" + &" a*".repeat(50000), 3),
+        ("_ then *\\(_ 160KB", "_".repeat(32001) + "a" + &"*\\(_".repeat(32001), 3),
+        // the R6-1 abort shapes: 40000 and 150000 levels of image nesting
+        ("image chain 150k levels", "![".repeat(150000) + "a" + &"](u)".repeat(150000), 3),
         ("__1. <http:// then __", "__1. <http://".repeat(20000) + "a" + &"__".repeat(20000), 1),
         ("- a then blank lines", "- ".repeat(80000) + "a" + &"\n".repeat(80000), 1),
         ("> a then backticks", ">".repeat(100000) + "a" + &"<`".repeat(100000), 1),
@@ -181,6 +187,17 @@ fn main() {
     scale("quote-list star", |n| {
         "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
     }, 3000, 3);
+    // round 6: the nested-pair chain and the `_`/`*\(` shape, both quadratic
+    // under the per-pair post-pass over captured ranges and linear without it
+    scale("nested emphasis", |n| {
+        "*a ".repeat(n) + "b" + &" a*".repeat(n)
+    }, 25000, 3);
+    scale("underscore paren", |n| {
+        "_".repeat(n) + "a" + &"*\\(_".repeat(n)
+    }, 32001, 3);
+    scale("image chain", |n| {
+        "![".repeat(n) + "a" + &"](u)".repeat(n)
+    }, 25000, 3);
     // linear but a slow constant: 30-40x pulldown at the same size
     scale("list plus blank lines", |n| "- ".repeat(n) + "a" + &"\n".repeat(n), 20000, 3);
     scale("quote plus backticks", |n| ">".repeat(n) + "a" + &"<`".repeat(n), 20000, 3);

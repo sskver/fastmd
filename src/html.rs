@@ -112,8 +112,14 @@ fn type1_tag(rest: &[u8]) -> Option<&'static [u8]> {
         .find(|tag| {
             rest.len() > tag.len()
                 && eq_ci(&rest[1..1 + tag.len()], tag)
+                // spec type-1 start condition: space, tab, end of line or
+                // `>` after the tag name. no `/`: `<pre/>` is a *self-closing*
+                // tag, which makes it a type-7 block (so it starts one with no
+                // paragraph open, but cannot interrupt a paragraph), while
+                // `<pre/` and `<pre/ >` are no block at all. accepting `/` here
+                // made all three type 1 (round 6's fuzz minimized `<pre/`)
                 && (rest.len() == tag.len() + 1
-                    || matches!(rest[1 + tag.len()], b' ' | b'\t' | b'\n' | b'>' | b'/'))
+                    || matches!(rest[1 + tag.len()], b' ' | b'\t' | b'\n' | b'>'))
         })
         .copied()
 }
@@ -153,7 +159,16 @@ fn html_block_type(rest: &[u8], complete: bool) -> u8 {
         {
             return 6;
         }
-        if !complete {
+        // the name started with a block tag but is longer than it, so this is
+        // no type-6 start: `<header-nav>`, `<table-of-contents>`, `<pe>`.
+        // those are generic block tags, and a complete one on its own line is
+        // a type-7 start. returning 0 here instead of falling through made
+        // every custom element whose name begins with a block tag name render
+        // as paragraph text (R6-4), which is a shape real documents hit: web
+        // components are named like that. `complete` is the "may interrupt a
+        // paragraph" flag and type 7 may not, so the fall-through is only for
+        // the callers that also accept type 7
+        if complete {
             return 0;
         }
     }
