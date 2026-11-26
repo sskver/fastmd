@@ -444,7 +444,7 @@ impl Converter {
             // blockquote (at the depth cap the marker is just text)
             if rest[0] == b'>' && self.depth < MAX_DEPTH {
                 let mark = self.scratch.len();
-                bq_strip(line, indent, &mut self.scratch);
+                bq_strip(line, indent, self.base, &mut self.scratch);
                 self.scratch.push(b'\n');
                 let mut last_was_para = {
                     let content = &self.scratch[mark..self.scratch.len() - 1];
@@ -466,7 +466,7 @@ impl Converter {
                     if i2 < 4 && l2.get(k2) == Some(&b'>') {
                         pos = after;
                         let m2 = self.scratch.len();
-                        bq_strip(l2, i2, &mut self.scratch);
+                        bq_strip(l2, i2, self.base, &mut self.scratch);
                         self.scratch.push(b'\n');
                         let content = &self.scratch[m2..self.scratch.len() - 1];
                         last_was_para = opens_paragraph(content, last_was_para);
@@ -591,25 +591,15 @@ impl Converter {
                 // expanded relative to content_indent (a tab right after the
                 // marker counts as one separator column but stays as content)
                 let (_, w, ci_rel, _) = list_marker(rest_line).unwrap();
-                let (mut i, mut col) = if rest_line.get(w) == Some(&b'\t') {
+                let (mut i, col) = if rest_line.get(w) == Some(&b'\t') {
                     (w, marker_indent + w)
                 } else {
                     (ci_rel.min(rest_line.len()), marker_indent + ci_rel)
                 };
-                let base = self.base;
-                while i < rest_line.len() && matches!(rest_line[i], b' ' | b'\t' | b'\r') {
-                    if rest_line[i] == b'\t' {
-                        col = ((base + col) / 4 + 1) * 4 - base;
-                    } else {
-                        col += 1;
-                    }
-                    i += 1;
-                }
-                first_empty = i >= rest_line.len();
-                let rel = col.saturating_sub(content_indent);
-                for _ in 0..rel {
-                    item.push(b' ');
-                }
+                let mark_len = item.len();
+                i = norm_ws(rest_line, i, col, content_indent, self.base, item);
+                let rel = item.len() - mark_len;
+                first_empty = rest_line[i..].iter().all(|b| matches!(b, b' ' | b'\t' | b'\r'));
                 item.extend_from_slice(&rest_line[i..]);
                 // the content is a paragraph only if the re-indent above did
                 // not push it past four columns: `-     code` is an item whose
@@ -706,7 +696,7 @@ impl Converter {
                         inner_ci = None; // back at this item's own level
                     }
                     let ls = self.itembuf.len();
-                    dedented(line, content_indent, &mut self.itembuf);
+                    dedented(line, content_indent, self.base, &mut self.itembuf);
                     self.itembuf.push(b'\n');
                     let content = &self.itembuf[ls..self.itembuf.len() - 1];
                     fence_transition(&mut fence, content);
@@ -739,7 +729,7 @@ impl Converter {
                             *pos = after;
                             let n_ci = ind + ci2;
                             inner_ci = Some(n_ci);
-                            dedented(line, ind, &mut self.itembuf);
+                            dedented(line, ind, self.base, &mut self.itembuf);
                             self.itembuf.push(b'\n');
                             while *pos < n {
                                 let le3 = line_end(src, *pos);
@@ -773,7 +763,7 @@ impl Converter {
                                 if vis_indent(l3) < ind {
                                     break;
                                 }
-                                dedented(l3, ind, &mut self.itembuf);
+                                dedented(l3, ind, self.base, &mut self.itembuf);
                                 self.itembuf.push(b'\n');
                                 *pos = after3;
                             }
@@ -1065,48 +1055,40 @@ fn dedent(line: &[u8], start_col: usize, cols: usize) -> (usize, usize) {
     (i, 0)
 }
 
+/// walk the whitespace at `line[i..]`, which starts at relative column `col`
+/// (tab stops are absolute, `base` is the column the buffer itself starts at),
+/// and write the part of it that lies past column `target` into `out` as
+/// spaces. whitespace more than four columns past `target` is indented code
+/// content: cmark keeps it as written, so the walk stops there and the caller
+/// copies the rest of the line verbatim, tabs and all. returns the index of
+/// the first byte left to the caller
+fn norm_ws(line: &[u8], mut i: usize, mut col: usize, target: usize, base: usize, out: &mut Vec<u8>) -> usize {
+    let bound = target + 4;
+    while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') && col < bound {
+        col = if line[i] == b'\t' { ((base + col) / 4 + 1) * 4 - base } else { col + 1 };
+        i += 1;
+    }
+    for _ in 0..col.saturating_sub(target) {
+        out.push(b' ');
+    }
+    i
+}
+
 /// consume `cols` visual columns of leading whitespace from `line`,
 /// expanding tabs so the result's column-0 base matches the container:
 /// returns the dedented content (spaces + rest) appended to `out`
-fn dedented(line: &[u8], cols: usize, out: &mut Vec<u8>) {
-    let mut col: usize = 0;
-    let mut i = 0;
-    while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') {
-        if line[i] == b'\t' {
-            col = (col / 4 + 1) * 4;
-        } else {
-            col += 1;
-        }
-        i += 1;
-    }
-    let rel = col.saturating_sub(cols);
-    for _ in 0..rel {
-        out.push(b' ');
-    }
+fn dedented(line: &[u8], cols: usize, base: usize, out: &mut Vec<u8>) {
+    let i = norm_ws(line, 0, 0, cols, base, out);
     out.extend_from_slice(&line[i..]);
 }
 
 /// strip a blockquote marker (up to 3 spaces + '>' + one optional space),
 /// expanding leading tabs relative to the content column
-fn bq_strip(line: &[u8], indent: usize, out: &mut Vec<u8>) {
+fn bq_strip(line: &[u8], indent: usize, base: usize, out: &mut Vec<u8>) {
     let (b1, _) = dedent(line, 0, indent + 1); // through the '>'
-    let rest = &line[b1..];
-    let base = indent + 2; // content column if one space follows '>'
-    let mut col = indent + 1;
-    let mut i = 0;
-    while i < rest.len() && matches!(rest[i], b' ' | b'\t' | b'\r') {
-        if rest[i] == b'\t' {
-            col = (col / 4 + 1) * 4;
-        } else {
-            col += 1;
-        }
-        i += 1;
-    }
-    let rel = col.saturating_sub(base);
-    for _ in 0..rel {
-        out.push(b' ');
-    }
-    out.extend_from_slice(&rest[i..]);
+    // content column if one space follows '>'
+    let i = norm_ws(line, b1, indent + 1, indent + 2, base, out);
+    out.extend_from_slice(&line[i..]);
 }
 
 fn byte_run(s: &[u8], b: u8) -> usize {
@@ -2285,6 +2267,28 @@ mod tests {
         // whatever the item held
         check("-\n\n    - a", "<ul>\n<li></li>\n</ul>\n<pre><code>- a\n</code></pre>");
         check("-\n\n  x", "<ul>\n<li></li>\n</ul>\n<p>x</p>");
+    }
+
+    #[test]
+    fn tabs_after_the_code_indent_inside_a_container_stay_tabs() {
+        // cmark keeps whatever whitespace follows the four columns of code
+        // indent as written, so a tab there survives into the code content;
+        // the container strippers used to rewrite all of it as spaces, and
+        // counted tab stops from the stripped copy instead of the line
+        // (round 8: the tab columns in `> > \t]` and `1. >\t ]` are what make
+        // them code)
+        check(">     \t]", "<blockquote>\n<pre><code>\t]\n</code></pre>\n</blockquote>");
+        check("-     \ty", "<ul>\n<li>\n<pre><code>\ty\n</code></pre>\n</li>\n</ul>");
+        check(
+            "> > \t]",
+            "<blockquote>\n<blockquote>\n<pre><code>]\n</code></pre>\n</blockquote>\n</blockquote>",
+        );
+        check(
+            "1. >\t ]",
+            "<ol>\n<li>\n<blockquote>\n<pre><code>]\n</code></pre>\n</blockquote>\n</li>\n</ol>",
+        );
+        // a tab that ends inside the four columns is consumed, as at the top
+        check("-\t  \tx", "<ul>\n<li>\n<pre><code>\tx\n</code></pre>\n</li>\n</ul>");
     }
 
     #[test]
