@@ -38,20 +38,46 @@ pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
 
 /// how an opened HTML block terminates (mirrors html_block's End)
 pub(crate) enum BlockEnd {
-    /// a line containing `</tag` case-insensitively (type 1)
-    Ci(&'static [u8]),
+    /// a line containing `</` plus any of the four type-1 tag names,
+    /// case-insensitively (type 1). not just the name that opened the block:
+    /// see `type1_end_hit`
+    Type1,
     /// a line containing this sequence (types 2-5)
     Seq(&'static [u8]),
     /// a blank line (types 6-7)
     Blank,
 }
 
+/// cmark's type-1 end condition: a line holding `</` followed by *any* of the
+/// four type-1 names, not only the one that opened the block. `<style` opened
+/// and `</pre>` closes it, and `<pre </script>` is a complete type-1 block on
+/// its own opening line - which is what made us render a trailing blank line
+/// after it where cmark renders none (round 7). the spec's "line contains an
+/// identical string" is ambiguous between the two readings; the reference
+/// implementation takes the any-of-them one, and so do we
+fn type1_end_hit(line: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 2 <= line.len() {
+        if line[i] == b'<' && line[i + 1] == b'/' {
+            let s = i + 2;
+            for tag in BLOCK_TAGS {
+                let e = s + tag.len();
+                if e <= line.len() && eq_ci(&line[s..e], tag) {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// does this line open an HTML block, and of what kind? unlike
 /// is_html_block_start_1_6 this includes type 7 with its full condition
 /// (complete tag, then only spaces to end of line).
 pub(crate) fn html_block_opens(rest: &[u8]) -> Option<BlockEnd> {
-    if let Some(tag) = type1_tag(rest) {
-        return Some(BlockEnd::Ci(tag));
+    if type1_tag(rest).is_some() {
+        return Some(BlockEnd::Type1);
     }
     if starts_with_ci(rest, b"<!--") {
         return Some(BlockEnd::Seq(b"-->"));
@@ -96,14 +122,7 @@ pub(crate) fn block_end_hit(end: &BlockEnd, line: &[u8]) -> bool {
     match end {
         BlockEnd::Blank => line.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'),
         BlockEnd::Seq(s) => line.windows(s.len()).any(|w| w == &s[..]),
-        BlockEnd::Ci(tag) => {
-            // "</name" case-insensitively, no allocation: names are short
-            let mut pat = [0u8; 16];
-            let l = 2 + tag.len().min(12);
-            pat[..2].copy_from_slice(b"</");
-            pat[2..l].copy_from_slice(&tag[..l - 2]);
-            contains_ci(line, &pat[..l])
-        }
+        BlockEnd::Type1 => type1_end_hit(line),
     }
 }
 
@@ -360,23 +379,17 @@ pub(crate) fn html_block(
 
     enum End {
         Contains(&'static str),
-        CiTags,
+        Type1,
         Blank,
     }
     let end = match ty {
-        1 => End::CiTags,
+        1 => End::Type1,
         2 => End::Contains("-->"),
         3 => End::Contains("?>"),
         4 => End::Contains(">"),
         5 => End::Contains("]]>"),
         _ => End::Blank,
     };
-    let close_tag: &[u8] = if ty == 1 { type1_tag(rest).unwrap() } else { b"" };
-    // built once, not per line: "</" + the type-1 tag name to watch for
-    let mut close_buf = [0u8; 16];
-    close_buf[..2].copy_from_slice(b"</");
-    close_buf[2..2 + close_tag.len()].copy_from_slice(close_tag);
-    let close_pat: &[u8] = &close_buf[..2 + close_tag.len()];
 
     let mut l = Some(line);
     loop {
@@ -391,7 +404,7 @@ pub(crate) fn html_block(
         c.out.push('\n');
         let done = match &end {
             End::Contains(seq) => std::str::from_utf8(cur).is_ok_and(|s| s.contains(seq)),
-            End::CiTags => contains_ci(cur, close_pat),
+            End::Type1 => type1_end_hit(cur),
             End::Blank => false,
         };
         if done || *pos >= n {
@@ -588,9 +601,4 @@ fn starts_with_ci(s: &[u8], prefix: &[u8]) -> bool {
 
 fn eq_ci(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(|(&x, &y)| x.eq_ignore_ascii_case(&y))
-}
-
-fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
-    hay.len() >= needle.len()
-        && (0..=hay.len() - needle.len()).any(|k| eq_ci(&hay[k..k + needle.len()], needle))
 }

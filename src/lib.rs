@@ -804,8 +804,12 @@ impl Converter {
             let (ind, k) = lead(line);
             // a sibling marker must stay within 3 columns of the list's own
             // column (else it is code/lazy text) and be shallower than this
-            // item's content (else it nests inside it)
-            if ind.saturating_sub(list_col) >= 4 || ind >= content_indent {
+            // item's content (else it nests inside it). the second half does
+            // not apply to an item that was empty: it holds no content for
+            // anything to nest in, so a marker at its content column is the
+            // next item of this list - `-\n\n  -` is one list with two empty
+            // items in cmark, not two lists (round 7)
+            if ind.saturating_sub(list_col) >= 4 || (!first_empty && ind >= content_indent) {
                 break;
             }
             let r = &line[k..];
@@ -2244,6 +2248,43 @@ mod tests {
             "[d]\n- a\n\n      [d]: /u",
             "<p>[d]</p>\n<ul>\n<li>\n<p>a</p>\n<pre><code>[d]: /u\n</code></pre>\n</li>\n</ul>",
         );
+    }
+
+    #[test]
+    fn type1_block_ends_at_any_of_the_four_closing_tags() {
+        // cmark's type-1 end condition is `</` plus *any* of script, pre,
+        // textarea or style - not only the name that opened the block, which
+        // is what we required. `<style` opened and `</pre>` closes it, and the
+        // shape round 7 hit was `<pre </script>`: the block ends on its own
+        // opening line, so the blank line after it renders as nothing, while
+        // holding the block open past the line emitted an extra newline
+        check("<pre </script>", "<pre </script>");
+        check("<pre\n</script>\nx", "<pre\n</script>\n<p>x</p>");
+        check("<style\n</pre>\nx", "<style\n</pre>\n<p>x</p>");
+        // with none of the four present the block still runs to the end of the
+        // document
+        check("<pre\nzzz", "<pre\nzzz");
+    }
+
+    #[test]
+    fn an_empty_item_takes_an_indented_marker_as_a_sibling() {
+        // an item whose marker line was empty holds no content, so nothing can
+        // nest inside it and a marker at its content column is the next item
+        // of the same list. we closed the list there and started a second one
+        // (round 7: `-\n\n  -` is one list with two empty items)
+        check("-\n\n  -", "<ul>\n<li></li>\n<li></li>\n</ul>");
+        // the blank line between them makes the list loose, as for any
+        // multi-block list
+        check("-\n\n  - a", "<ul>\n<li></li>\n<li>\n<p>a</p>\n</li>\n</ul>");
+        // a non-empty item keeps that column for a nested list instead
+        check(
+            "- a\n\n  - b",
+            "<ul>\n<li>\n<p>a</p>\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>",
+        );
+        // and four columns past the list's own column is out of the list
+        // whatever the item held
+        check("-\n\n    - a", "<ul>\n<li></li>\n</ul>\n<pre><code>- a\n</code></pre>");
+        check("-\n\n  x", "<ul>\n<li></li>\n</ul>\n<p>x</p>");
     }
 
     #[test]
