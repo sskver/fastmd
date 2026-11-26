@@ -27,15 +27,13 @@ pub struct Options {
 /// Convert markdown to html with options.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // one pass over the input fixes up everything the rest of the pipeline
-    // refuses to special-case (skipped entirely when none of it is present,
-    // which is the overwhelmingly common case):
+    // refuses to special-case (skipped entirely when none of it is present):
     // - CommonMark counts both \r\n and a lone \r as line endings, so
-    //   normalize to \n
-    // - spec 2.3 "insecure characters": NUL becomes U+FFFD
+    //   normalize to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD
     // - the control bytes used for internal line markers are escaped: a
-    //   literal \x01 becomes \x01\x02, a literal \x02 \x01\x03, so the
-    //   two-byte lazy-continuation marker \x01\x00 (NUL is gone by now,
-    //   mapped to U+FFFD above) can never be confused with text
+    //   literal \x01 becomes \x01\x02 and a literal \x02 \x01\x03, so the
+    //   two-byte lazy-continuation marker \x01\x00 can never be text (NUL is
+    //   gone by then, mapped to U+FFFD above)
     let b0 = src.as_bytes();
     let needs = inline::any_cr_or_low(b0);
     // the escape bytes are a rarer subset of those, so only look for them
@@ -89,12 +87,11 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // reference it cannot resolve from definitions it has already consumed
     c.scanned = !may_have_defs(body);
     c.blocks(body);
-    // the fold-back pass runs when the input carried bytes that need it,
-    // or when a lazy marker leaked into the output (an item that is one
-    // tight paragraph renders its buffer straight to inline(), markers
-    // and all). finding the second case costs one SSE2 pass over the
-    // output, and only when the first case did not already force the pass
-    // a lazy marker can only be in the output if blocks() wrote one
+    // the fold-back pass runs when the input carried bytes that need it, or
+    // when a lazy marker leaked into the output (an item that is one tight
+    // paragraph renders its buffer straight to inline(), markers and all). the
+    // second case costs one SSE2 pass over the output, so it is only looked
+    // for when the first did not fire, and only if blocks() wrote a marker
     if esc || (c.lazy_marked && inline::simd_find(c.out.as_bytes(), 0, [1u8; 1]) < c.out.len()) {
         unmark(&mut c.out);
     }
@@ -102,10 +99,9 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
 }
 
 /// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02, and a
-/// \x01\x00 lazy marker that reached the output is dropped. destinations
-/// are the one place these bytes get percent-encoded before this pass
-/// runs, so refs::unescape_into folds the pairs back at encoding time
-/// instead - output text only ever carries the raw pairs
+/// \x01\x00 lazy marker that reached the output is dropped. destinations are
+/// the one place these bytes get percent-encoded before this pass runs, so
+/// refs::unescape_into folds the pairs back at encoding time instead
 fn unmark(out: &mut String) {
     let bytes = std::mem::take(out).into_bytes();
     let mut v = Vec::with_capacity(bytes.len());
@@ -203,9 +199,9 @@ struct Converter<'a> {
     /// the resource: reusing them avoids an allocation per link)
     #[allow(clippy::vec_box)]
     paypool: Vec<Box<inline::Pay>>,
-    /// resume points for the payload-collecting walk over a link's children
-    /// (inline::recycle), reused across images so the walk allocates once
-    /// per document at worst rather than once per image
+    /// resume points for the payload walk over a link's children
+    /// (inline::recycle), reused across images so it allocates once per
+    /// document at worst rather than once per image
     spanstack: Vec<(usize, usize)>,
     /// bracket-opener index stack, reused across inline scans
     bracketbuf: Vec<usize>,
@@ -289,16 +285,15 @@ impl<'a> Converter<'a> {
     fn blocks(&mut self, src: &[u8]) {
         let n = src.len();
         let mut pos = 0;
-        // only the document itself maps line positions to document
-        // positions: every nested call works on a synthesized buffer
-        // (a blockquote's stripped lines, a list item's dedented copy),
-        // whose offsets mean nothing to the lazy definition scan. it
-        // keeps the watermark from the enclosing document line, so the
-        // scan it triggers covers a superset of what is left to parse
+        // only the document itself maps line positions to document positions:
+        // nested calls work on a synthesized buffer (a blockquote's stripped
+        // lines, a list item's dedented copy) whose offsets mean nothing to the
+        // lazy definition scan, so it keeps the enclosing watermark and covers
+        // a superset of what is left to parse
         let top = std::ptr::eq(src, self.doc);
         // where the definition just consumed ended: the paragraph it came from
         // was still open when the next line was read, so a line that cannot
-        // interrupt a paragraph continues it as text (R7-4)
+        // interrupt a paragraph continues it as text
         let mut def_end = usize::MAX;
         while pos < n {
             let ls = pos;
@@ -479,9 +474,8 @@ impl<'a> Converter<'a> {
                     {
                         // lazy continuation: plain text keeps the quote open
                         // (an open paragraph beats indented code); \x01\x00
-                        // marks it - lazy lines can't be setext underlines.
-                        // a line already marked at a deeper level keeps one
-                        // marker
+                        // marks it - lazy lines can't be setext underlines. a
+                        // line already marked deeper keeps one marker
                         pos = after;
                         let (ltext, _) = strip_lazy_marker(&l2[k2..]);
                         self.scratch.extend_from_slice(b"\x01\x00");
@@ -608,10 +602,8 @@ impl<'a> Converter<'a> {
                 item.extend_from_slice(&rest_line[i..]);
                 // the content is a paragraph only if the re-indent above did
                 // not push it past four columns: `-     code` is an item whose
-                // first block is indented code, and a code block takes no lazy
-                // continuation line, so the unindented line under it ends the
-                // item (cmark agrees; testing `opens_paragraph` on the raw
-                // content missed the indent and absorbed the line)
+                // first block is indented code, which takes no lazy
+                // continuation, so the unindented line under it ends the item
                 first_para = rel < 4 && opens_paragraph(&rest_line[i..], false);
                 item.push(b'\n');
             }
@@ -670,17 +662,13 @@ impl<'a> Converter<'a> {
                             continue 'cont;
                         }
                         if ind2 >= content_indent {
-                            // a blank line before a link reference
-                            // definition that is the item's last block does
-                            // not make the list loose: the definition is
-                            // consumed and renders as nothing, so the item
-                            // still holds one block (cmark agrees). a
-                            // definition with more item content after it
-                            // does loosen it. the blank lines and the
-                            // definition still belong to the item buffer:
-                            // dedented they are a definition, and at the
-                            // enclosing level a 4-space indent would make
-                            // them code.
+                            // a blank before a definition that is the item's
+                            // last block does not loosen the list: the
+                            // definition renders as nothing, so the item still
+                            // holds one block (cmark agrees); one with more
+                            // content after it does. the blanks and the
+                            // definition still go in the item buffer, since
+                            // dedented they are a definition rather than code
                             if !def_ends_item(src, scan2, content_indent) {
                                 loose = true;
                             }
@@ -800,11 +788,9 @@ impl<'a> Converter<'a> {
             let (ind, k) = lead(line);
             // a sibling marker must stay within 3 columns of the list's own
             // column (else it is code/lazy text) and be shallower than this
-            // item's content (else it nests inside it). the second half does
-            // not apply to an item that was empty: it holds no content for
-            // anything to nest in, so a marker at its content column is the
-            // next item of this list - `-\n\n  -` is one list with two empty
-            // items in cmark, not two lists (round 7)
+            // item's content (else it nests inside it) - except for an empty
+            // item, which holds no content to nest in, so `-\n\n  -` is one
+            // list with two empty items in cmark, not two lists
             if ind.saturating_sub(list_col) >= 4 || (!first_empty && ind >= content_indent) {
                 break;
             }
@@ -858,11 +844,9 @@ impl<'a> Converter<'a> {
             self.depth += 1;
             let base = self.base;
             self.base = base + content_indent;
-            // the forward-reference scan needs no suppression here: it
-            // latches `scanned`, so it runs at most once per document and
-            // cannot restart at every level of a deep list. `consumed` is
-            // the enclosing document line, which is behind everything this
-            // item (and its whole subtree) holds
+            // the forward-reference scan needs no suppression here: it latches
+            // `scanned`, so it runs once per document, and `consumed` is the
+            // enclosing document line, behind everything this item holds
             self.blocks(content);
             self.base = base;
             self.depth -= 1;
@@ -1063,11 +1047,9 @@ fn dedent(line: &[u8], start_col: usize, cols: usize) -> (usize, usize) {
 
 /// walk the whitespace at `line[i..]`, which starts at relative column `col`
 /// (tab stops are absolute, `base` is the column the buffer itself starts at),
-/// and write the part of it that lies past column `target` into `out` as
-/// spaces. whitespace more than four columns past `target` is indented code
-/// content: cmark keeps it as written, so the walk stops there and the caller
-/// copies the rest of the line verbatim, tabs and all. returns the index of
-/// the first byte left to the caller
+/// and write the part past column `target` into `out` as spaces. whitespace
+/// more than four columns past `target` is indented code content, which cmark
+/// keeps as written: the walk stops there and the caller copies the rest
 fn norm_ws(line: &[u8], mut i: usize, mut col: usize, target: usize, base: usize, out: &mut Vec<u8>) -> usize {
     let bound = target + 4;
     while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') && col < bound {
@@ -1189,22 +1171,15 @@ fn list_marker(rest: &[u8]) -> Option<(bool, usize, usize, u8)> {
 }
 
 /// the visual column an item's content starts at. `list_marker`'s content
-/// offset is a *byte* count, and the two part company when the separator
-/// after the marker is a tab: `-\t` is two bytes but the tab advances to
-/// column 4. passing the byte count as the column re-indented the item's
-/// first line by the difference, so every block inside such an item rendered
-/// two spaces deeper than cmark (R5-1's `-\t<!-- x -->` came out as
-/// `  <!-- x -->`), and a definition at the end of one was not recognized
-/// because it sat two columns past where the item said its content begins.
-/// the marker width and content offset come from the caller's own
-/// `list_marker` call: this runs once per marker line, and parsing the marker
-/// a second time here cost 1% on the spec corpus
+/// offset is a *byte* count and the two part company when the separator is a
+/// tab: `-\t` is two bytes but the tab advances to column 4, so passing the
+/// byte count as the column re-indents the item's first line and every block
+/// in it renders two spaces deeper than cmark. the caller passes its own
+/// `list_marker` width and offset: re-parsing here cost 1% on the spec corpus
 pub(crate) fn item_col(markcol: usize, base: usize, rest: &[u8], w: usize, content_off: usize) -> usize {
     // the separator run, walked once and stopping at the first content byte:
-    // looking at the whole rest of the line instead costs a line scan per
-    // marker, which is quadratic on a line that packs its markers eight hundred
-    // deep (the `marker nested list` row of the scaling guard measured 12x
-    // growth for a 2x input the first time this was written)
+    // scanning the whole line per marker is quadratic on a line that packs its
+    // markers hundreds deep
     let mut i = w;
     // tab stops are absolute: `base` is the column the buffer starts at
     let mut col = base + markcol + w;
@@ -1285,10 +1260,9 @@ fn opens_paragraph(line: &[u8], open: bool) -> bool {
             };
             continue;
         }
-        // cheap container-marker strip: full list_marker() would re-run
-        // the thematic scan over the whole remainder at every level,
-        // turning deeply nested lists quadratic; a thematic line simply
-        // is not a container prefix, so skipping that test is safe here
+        // cheap container-marker strip: full list_marker() would re-run the
+        // thematic scan at every level, turning deeply nested lists quadratic;
+        // a thematic line is not a container prefix, so skipping it is safe
         if matches!(t.first(), Some(b'-') | Some(b'*') | Some(b'+'))
             && matches!(t.get(1), Some(b' ') | Some(b'\t') | None)
         {
@@ -1306,12 +1280,10 @@ fn opens_paragraph(line: &[u8], open: bool) -> bool {
                 continue;
             }
         }
-        // starts_block only knows the paragraph-interrupting html types;
-        // a complete type-7 tag on its own line is still a block (an html
-        // block), so it cannot open a paragraph either
-        // `open`: a paragraph was already open above this line, and a type-7
-        // tag cannot interrupt one, so the line is more paragraph text and
-        // the lazy continuation under it stays valid (R7-4)
+        // starts_block only knows the paragraph-interrupting html types; a
+        // complete type-7 tag on its own line is still a block. with `open`
+        // set, that tag cannot interrupt the paragraph above, so this line is
+        // more paragraph text and the lazy continuation under it stays valid
         return !t.is_empty()
             && !starts_block(t)
             && (open || !(t[0] == b'<' && html::starts_html_block(t)));
@@ -1378,11 +1350,10 @@ fn starts_block(rest: &[u8]) -> bool {
         Some(c @ (b'`' | b'~')) => {
             let run = byte_run(rest, *c);
             // a backtick fence's info string may not contain a backtick, so
-            // "``` t`" is paragraph text and not a block start. blocks() and
-            // fence_transition() already apply that; this is the same rule
-            // seen from the "could a block start here" side, and without it a
-            // list item opening with such a line took the block path and
-            // rendered `<li>\n` where cmark keeps the item tight
+            // "``` t`" is paragraph text, not a block start. blocks() and
+            // fence_transition() apply that already; this is the same rule
+            // from the "could a block start here" side, and without it an item
+            // opening with such a line took the block path and went loose
             run >= 3 && (*c == b'~' || !rest[run..].contains(&b'`'))
         }
         Some(b'-' | b'*' | b'+' | b'_') => is_thematic(rest) || list_marker(rest).is_some(),
@@ -1409,7 +1380,6 @@ fn ws_end(line: &[u8]) -> usize {
     i
 }
 
-/// is the item content exactly one paragraph (leading/trailing blanks ok)?
 /// is the block at `pos` a link reference definition with nothing but
 /// blank lines after it within this item? when the item is parsed the
 /// definition is consumed and renders as nothing, so the item is left
@@ -1477,6 +1447,7 @@ fn opens_with_def(content: &[u8]) -> bool {
     content.get(i) == Some(&b'[') && refs::parse_def_at(content, i).is_some()
 }
 
+/// is the item content exactly one paragraph (leading/trailing blanks ok)?
 fn is_single_paragraph(content: &[u8]) -> bool {
     let mut i = skip_blank_lines(content, 0);
     while i < content.len() {
