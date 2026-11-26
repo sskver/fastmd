@@ -1610,6 +1610,70 @@ mod tests {
     }
 
     #[test]
+    fn definitions_on_continuation_lines_are_not_definitions() {
+        // a definition cannot interrupt a paragraph, and the line under a
+        // list marker or a blockquote marker continues the paragraph the
+        // marker opened. the lazy reference scan used to reset its
+        // paragraph state every time it stripped a container prefix, so it
+        // registered these and resolved a later `[y]` that cmark leaves
+        // literal (R4-4)
+        check(
+            "- a\n  [y]: /u\n\n[y]",
+            "<ul>\n<li>a\n[y]: /u</li>\n</ul>\n<p>[y]</p>",
+        );
+        check(
+            "- a\n[y]: /u\n\n[y]",
+            "<ul>\n<li>a\n[y]: /u</li>\n</ul>\n<p>[y]</p>",
+        );
+        check(
+            "1. a\n   [y]: /u\n\n[y]",
+            "<ol>\n<li>a\n[y]: /u</li>\n</ol>\n<p>[y]</p>",
+        );
+        check(
+            "> a\n> [y]: /u\n\n[y]",
+            "<blockquote>\n<p>a\n[y]: /u</p>\n</blockquote>\n<p>[y]</p>",
+        );
+        check(
+            "> > a\n> > [y]: /u\n\n[y]",
+            "<blockquote>\n<blockquote>\n<p>a\n[y]: /u</p>\n</blockquote>\n\
+             </blockquote>\n<p>[y]</p>",
+        );
+        check(
+            "- - a\n  [y]: /u\n\n[y]",
+            "<ul>\n<li>\n<ul>\n<li>a\n[y]: /u</li>\n</ul>\n</li>\n</ul>\n<p>[y]</p>",
+        );
+        check(
+            "- a\n  [y]: /u\n  [z]: /v\n\n[y][z]",
+            "<ul>\n<li>a\n[y]: /u\n[z]: /v</li>\n</ul>\n<p>[y][z]</p>",
+        );
+        // three levels deep, where a missed forward reference is most
+        // visible: the definition is a lazy continuation of the innermost
+        // item's paragraph, so `[x]` never resolves
+        check(
+            "- * - c\n[x]:]",
+            "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>c\n[x]:]</li>\n</ul>\n</li>\n\
+             </ul>\n</li>\n</ul>",
+        );
+        // and the lines that really are definitions still are
+        check(
+            "- a\n\n  [y]: /u\n\n[y]",
+            "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        // a quote whose only content is a definition renders as an empty
+        // blockquote, which is what cmark does with it too
+        check(
+            "> a\n\n> [y]: /u\n\n[y]",
+            "<blockquote>\n<p>a</p>\n</blockquote>\n<blockquote>\n</blockquote>\n\
+             <p><a href=\"/u\">y</a></p>",
+        );
+        check(
+            "> - a\n>\n>   [y]: /u\n\n[y]",
+            "<blockquote>\n<ul>\n<li>a</li>\n</ul>\n</blockquote>\n\
+             <p><a href=\"/u\">y</a></p>",
+        );
+    }
+
+    #[test]
     fn emphasis_across_image_boundaries_in_links() {
         // badge syntax: an image inside a link is opaque to the link's
         // emphasis pass; delimiters inside its alt never pair with
@@ -1620,6 +1684,30 @@ mod tests {
         check(
             "> [![badge *beta](b.svg) docs*](u)",
             "<blockquote>\n<p><a href=\"u\"><img src=\"b.svg\" alt=\"badge *beta\" /> docs*</a></p>\n</blockquote>",
+        );
+        // the same opacity, for the case round 4 found: it only held for the
+        // first closer that searched back past the child. the child-range
+        // pointer was shared between searches and the first walk popped it,
+        // so the next closer reached inside the image and paired across the
+        // boundary - eating alt text and closing an <em> that never opened
+        check(
+            "[![_a](i) b*_](u)",
+            "<p><a href=\"u\"><img src=\"i\" alt=\"_a\" /> b*_</a></p>",
+        );
+        check(
+            "[*![*]()***]()",
+            "<p><a href=\"\"><em><img src=\"\" alt=\"*\" /></em>**</a></p>",
+        );
+        check("![[*]()_*]()", "<p><img src=\"\" alt=\"*_*\" /></p>");
+        // a mixed `*_` run is what made the stray tag show up: the closer
+        // has to be one character type while the alt holds the other
+        check(
+            "[![a_](i) b*_](u)",
+            "<p><a href=\"u\"><img src=\"i\" alt=\"a_\" /> b*_</a></p>",
+        );
+        check(
+            "[*[_a](i)* b_](u)",
+            "<p>[<em><a href=\"i\">_a</a></em> b_](u)</p>",
         );
     }
 
@@ -1748,6 +1836,16 @@ mod tests {
             "<p>a <!-- one --> b --&gt; c &lt;!-- two</p>",
         );
         check("a <?x?> b ?> c <?y", "<p>a <?x?> b ?&gt; c &lt;?y</p>");
+        // a declaration's terminator is the first `>` in the span and a
+        // line break is just another character before it: an earlier round
+        // rejected a declaration whose `>` sat on a later line, which
+        // cmark and the spec both accept (R4-3)
+        check("a <!X b\nc>", "<p>a <!X b\nc></p>");
+        check("a <!X \nb>", "<p>a <!X \nb></p>");
+        check("a <!X \nb\nc> d", "<p>a <!X \nb\nc> d</p>");
+        check("_*<!X \n?>", "<p>_*<!X \n?></p>");
+        // the blank line still ends the span, so nothing reaches the `>`
+        check("a <!X b\n\nc > d", "<p>a &lt;!X b</p>\n<p>c &gt; d</p>");
         check(
             "a<![CDATA[x]]>y]]>b<![CDATA[",
             "<p>a<![CDATA[x]]>y]]&gt;b&lt;![CDATA[</p>",
@@ -1878,74 +1976,128 @@ mod tests {
 
     #[test]
     fn shapes_scale_linearly() {
-        // timing guard. the three things round 3 caught this test doing
-        // wrong, fixed: every size comes from the shape's own generator
-        // (small.repeat(2) doubles the *text* of a nested shape, not its
-        // depth, so it timed a linear thing and called that a pass), each
-        // timing is the best of several runs (interference only ever adds
-        // time, so the shortest sample is the stable one), and n is big
-        // enough that the smaller input costs milliseconds rather than
-        // timer noise. the cap is the growth a shape may show when its
-        // parameter doubles: 3.0 for anything that should be linear
-        // (quadratic would be 4.0), higher for the shapes that are
-        // knowingly not linear, with why they are not noted next to them.
+        // timing guard. what round 3 caught this test doing wrong, fixed:
+        // every size comes from the shape's own generator (small.repeat(2)
+        // doubles the *text* of a nested shape, not its depth, so it timed
+        // a linear thing and called that a pass), each timing is the best
+        // of several runs (interference only ever adds time, so the
+        // shortest sample is the stable one), and n is big enough that the
+        // smaller input costs milliseconds rather than timer noise. the
+        // growth cap is what a shape may show when its parameter doubles:
+        // 3.0 for anything that should be linear (quadratic would be 4.0),
+        // higher for the shapes that are knowingly not linear, with why
+        // they are not noted next to them.
+        //
+        // what round 4 caught still missing, also fixed now: a growth cap
+        // alone cannot see a constant factor, so round 2's badge-flood
+        // slowdown (131ms -> 472ms on an already quadratic shape) sailed
+        // through - hence the absolute bound per shape. absolute bounds
+        // are machine dependent, so they are scaled by the time a control
+        // shape takes in the same run. and the ratios are meaningless on a
+        // loaded machine (round 4: all four cores busy, every flat flood
+        // measured 3-4x, 30/30 runs failed), so the control also says when
+        // to skip rather than to fail.
         if cfg!(debug_assertions) {
             return; // debug timings are dominated by unoptimized scanning
         }
-        // (what it is, how to make it, n to time at, allowed growth at 2n)
-        type Case = (&'static str, fn(usize) -> String, usize, f64);
+        // the control: plain unmatched openers, linear, no scanning trick
+        // involved, and the same node-building work as most rows here
+        let control = || {
+            (
+                best(&"*a".repeat(25000), 5),
+                best(&"*a".repeat(50000), 3),
+            )
+        };
+        let (c1, c2) = control();
+        let ctrl = c2 as f64 / c1 as f64;
+        if ctrl > 3.0 {
+            println!(
+                "shape scaling: SKIPPED, the control grew {ctrl:.2}x for a 2x \
+                 input ({}us -> {}us), so this machine is too busy to time \
+                 anything",
+                c1 / 1000,
+                c2 / 1000
+            );
+            return;
+        }
+        // the control at 2n measured 1658us on the machine these bounds
+        // were set on; twice the control time doubles every bound here
+        let scale = c2 as f64 / 1_658_000.0;
+        // (what it is, how to make it, n to time at, allowed growth at 2n,
+        //  allowed time at 2n in microseconds)
+        type Case = (&'static str, fn(usize) -> String, usize, f64, u128);
         let cases: &[Case] = &[
             // the raw-HTML floods: one unclosed construct per token, so a
             // span-local terminator cache is what keeps these linear
-            ("unclosed comment flood", |n| "a <!-- ".repeat(n), 20000, 3.0),
-            ("unclosed PI flood", |n| "a <?".repeat(n), 25000, 3.0),
-            ("unclosed CDATA flood", |n| "a <![CDATA[".repeat(n), 12500, 3.0),
-            ("unclosed declaration flood", |n| "a <!X ".repeat(n), 25000, 3.0),
+            ("unclosed comment flood", |n| "a <!-- ".repeat(n), 20000, 3.0, 5000),
+            ("unclosed PI flood", |n| "a <?".repeat(n), 25000, 3.0, 4000),
+            ("unclosed CDATA flood", |n| "a <![CDATA[".repeat(n), 12500, 3.0, 7000),
+            ("unclosed declaration flood", |n| "a <!X ".repeat(n), 25000, 3.0, 4000),
             // inline floods that used to be quadratic before the arena
-            ("emphasis pairs", |n| "*a* ".repeat(n), 25000, 3.0),
-            ("emphasis openers", |n| "*a".repeat(n), 25000, 3.0),
-            ("link tail flood", |n| "[](".repeat(n), 25000, 3.0),
-            ("autolink flood", |n| "<http://".repeat(n), 25000, 3.0),
-            ("bracket flood", |n| "[".to_string() + &"][[".repeat(n), 12500, 3.0),
+            ("emphasis pairs", |n| "*a* ".repeat(n), 25000, 3.0, 11000),
+            ("emphasis openers", |n| "*a".repeat(n), 25000, 3.0, 7000),
+            ("link tail flood", |n| "[](".repeat(n), 25000, 3.0, 6000),
+            ("autolink flood", |n| "<http://".repeat(n), 25000, 3.0, 4000),
+            ("bracket flood", |n| "[".to_string() + &"][[".repeat(n), 12500, 3.0, 60000),
+            // emphasis runs broken by an escape: each `***` pairs with the
+            // run after it, so the closer search hops through the earlier
+            // pairs. it has to stop at the class floor on every hop, or the
+            // walk is O(n) per closer (R4-2, 1.36s -> 5ms at n=40000)
+            ("escaped-star emphasis flood", |n| "***\\".repeat(n), 20000, 3.0, 8000),
+            ("star-bracket emphasis flood", |n| "***]***".repeat(n), 10000, 3.0, 6000),
+            // `<` openers with a `>` far behind: each one is an autolink
+            // candidate that must die at the next `<` rather than after a
+            // full scan of the rest of the span (R4-6, 0.28s -> 10ms)
+            ("autolink candidate flood", |n| {
+                "__<?".repeat(n) + "a" + &"]]>".repeat(n)
+            }, 20000, 3.0, 16000),
             // container chains: past MAX_DEPTH the markers become text, so
             // the growth is linear in size again - but each level still
             // re-copies the rest of the buffer through the scratch, and
-            // that allocator-bound work measures closer to 3x than 2x in
-            // a shared test binary, so the cap has that much slack
-            ("deep list chain", |n| "- ".repeat(n) + "a", 2000, 4.0),
-            ("deep blockquote chain", |n| "> ".repeat(n) + "a", 4000, 4.0),
-            ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 4.0),
-            ("ordered chain (one line)", |n| "1. ".repeat(n), 2000, 4.0),
+            // that allocator-bound work measures 2.1-3.0x here. the cap
+            // sits under the quadratic 4.0 so a real quadratic growth in
+            // one of these still fails (round 4: a 4.0 cap is exactly the
+            // number it is supposed to catch)
+            ("deep list chain", |n| "- ".repeat(n) + "a", 2000, 3.5, 40000),
+            ("deep blockquote chain", |n| "> ".repeat(n) + "a", 4000, 3.5, 85000),
+            ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 3.5, 150000),
+            ("ordered chain (one line)", |n| "1. ".repeat(n), 2000, 3.5, 75000),
             // known superlinear, pinned so a fix shows up here and a worse
-            // shape cannot silently return:
+            // shape cannot silently return. these two carry a 3x absolute
+            // bound rather than the 4x used elsewhere, because the thing
+            // they are held against is a constant factor on top of a
+            // growth that already passes: round 2's badge slowdown was
+            // 131ms -> 472ms, a 3.6x that no growth cap can see
             // badge flood: each opener level rescans its own closer range
-            ("badge emphasis flood", |n| "*[_a".repeat(n) + &"_](u)*".repeat(n), 1000, 5.5),
+            ("badge emphasis flood", |n| "*[_a".repeat(n) + &"_](u)*".repeat(n), 1000, 5.5, 90000),
             // an escaped backtick leaves an unmatched run of 3 behind, and
             // every later run is 4 long, so each closer search walks to the
             // end of the span
-            ("escaped backtick flood", |n| ")\\````".repeat(n), 3000, 5.5),
+            ("escaped backtick flood", |n| ")\\````".repeat(n), 3000, 5.5, 195000),
             // linear in size times linear in container depth: doubling the
             // depth doubles the size as well, so 8x is the expected growth
             ("indented nested list", |n| {
                 (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect()
-            }, 200, 9.5),
+            }, 200, 9.5, 220000),
             // same, with a marker per column instead of per level
-            ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 18.0),
+            ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 18.0, 500000),
         ];
         // every shape is measured even when one fails, and the whole table
         // prints with `cargo test --release -- --nocapture`, so a cap that
         // is too tight (or a fix that made room to tighten one) is visible
         let mut rows = Vec::with_capacity(cases.len());
         let mut fails = Vec::new();
-        for (what, gen, n, cap) in cases {
+        for (what, gen, n, cap, abs_us) in cases {
             let (a, b) = (gen(*n), gen(n * 2));
             let (t1, t2) = (best(&a, 5), best(&b, 3));
             let ratio = t2 as f64 / t1 as f64;
+            let budget = *abs_us as f64 * 1000.0 * scale;
             rows.push(format!(
-                "  {what}: {}us -> {}us = {:.2}x (cap {cap:.1})",
+                "  {what}: {}us -> {}us = {:.2}x (cap {cap:.1}, abs {}us)",
                 t1 / 1000,
                 t2 / 1000,
-                ratio
+                ratio,
+                (budget / 1000.0) as u128
             ));
             if t1 <= 300_000 {
                 fails.push(format!("{what}: n={n} is too small to time ({t1}ns)"));
@@ -1957,9 +2109,42 @@ mod tests {
                     ratio,
                     cap
                 ));
+            } else if t2 as f64 > budget {
+                fails.push(format!(
+                    "{what}: {}us at 2n is over the {}us absolute bound: the \
+                     shape still grows {:.2}x, so this is a constant-factor \
+                     regression, not a complexity one",
+                    t2 / 1000,
+                    (budget / 1000.0) as u128,
+                    ratio
+                ));
             }
         }
-        println!("shape scaling:\n{}", rows.join("\n"));
+        // the control again now the table is measured: load that starts
+        // partway through inflates the later rows while the first reading
+        // still looked clean, and a ratio taken on a busy machine is noise
+        // whichever way it comes out
+        let (d1, d2) = control();
+        let after = d2 as f64 / d1 as f64;
+        println!(
+            "shape scaling (control {}us -> {}us = {:.2}x, bounds scaled \
+             {:.2}x):\n{}",
+            c1 / 1000,
+            c2 / 1000,
+            ctrl,
+            scale,
+            rows.join("\n")
+        );
+        if after > 3.0 {
+            println!(
+                "control after the table: {}us -> {}us = {:.2}x, too busy to \
+                 time anything, ignoring the rows above",
+                d1 / 1000,
+                d2 / 1000,
+                after
+            );
+            return;
+        }
         assert!(fails.is_empty(), "{}", fails.join("\n"));
     }
 

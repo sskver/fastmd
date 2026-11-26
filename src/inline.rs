@@ -157,6 +157,7 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
 const ESC_SET: [u8; 4] = *b"&<>\"";
 const NL: [u8; 1] = *b"\n";
 const RP: [u8; 1] = *b")";
+const LT: [u8; 1] = *b"<";
 
 /// first byte equal to `needle` or at or below 0x20, the terminator set
 /// of an autolink scan; a monotone cursor over this turns the scan from
@@ -856,6 +857,16 @@ impl Converter {
         if j >= t.len() || t[j] != b'>' {
             return None;
         }
+        // neither autolink form may contain a `<` (the stop scan above
+        // already broke on whitespace and control bytes), so the next `<`
+        // ends this candidate. asking that first keeps a `<` flood linear:
+        // the scan stops at the next `<`, so consecutive ones cover
+        // disjoint bytes, while the content checks below would otherwise
+        // re-examine the whole rest of the span per `<` (R4-6, quadratic
+        // on "__<?"*n + "a" + "]]>"*n)
+        if simd_find(t, i + 1, LT) < j {
+            return None;
+        }
         let inner = &t[i + 1..j];
         if inner.is_empty() {
             return None;
@@ -1140,14 +1151,12 @@ fn process_emphasis(
     // delimiters belong to the child, never to a closer outside (the old
     // drain made that physical; here the search hops over them)
     let mut spans: Vec<(u32, u32)> = Vec::new();
-    let mut si = 0;
     while ci < hi {
         let ck = nodes[ci].k;
         if ck == Kind::Link || ck == Kind::Image {
             let ce = (nodes[ci].e as usize).min(hi);
             process_emphasis(nodes, ci + 1, ce, ms, true, depth + 1);
             spans.push((ci as u32, ce as u32));
-            si = spans.len();
             ci = ce;
             continue;
         }
@@ -1165,6 +1174,16 @@ fn process_emphasis(
         let floor = bottom[cls];
         let mut found = None;
         let mut j = ci;
+        // the child-range pointer restarts for every closer: `j` only
+        // moves left within one search, so ranges behind it can be
+        // dropped as it goes, but a pointer popped by this closer's walk
+        // must not be there for the next one. it was shared, and once a
+        // search reached a link's opener node every later closer at this
+        // level stopped hopping over that child: it reached the
+        // delimiters inside it and matched across the boundary (R4-1,
+        // `[![_a](i) b*_](u)` ate the `_` out of the alt and closed an
+        // `<em>` that was never opened)
+        let mut si = spans.len();
         'search: while j > lo {
             j -= 1;
             if j as isize <= floor {
@@ -1179,6 +1198,9 @@ fn process_emphasis(
                     // land on the link node itself; openers before it are
                     // still reachable, so the class floor is not raised
                     j = spans[si - 1].0 as usize;
+                    if (j as isize) <= floor {
+                        break 'search;
+                    }
                     continue;
                 }
                 let od = &nodes[j];
@@ -1205,6 +1227,16 @@ fn process_emphasis(
                     let p = od.s as usize;
                     if p < j {
                         j = p;
+                        // the hop jumps left, past whatever the outer loop
+                        // would have stopped at. pairs nest, so following
+                        // these hops without re-checking the class floor
+                        // walks the whole chain of earlier pairs on every
+                        // closer: quadratic on "***\\" * n (R4-2). an opener
+                        // at or below the floor is dead for this class, so
+                        // the search is over here just as it is up top
+                        if (j as isize) <= floor {
+                            break 'search;
+                        }
                         continue;
                     }
                 }

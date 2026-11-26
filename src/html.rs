@@ -386,7 +386,7 @@ pub(crate) fn html_block(
 /// inline raw HTML tag/comment at `i`; returns the index just past it.
 /// the caller passes monotone cursors so an unclosed construct does not
 /// rescan to the end of the input at every `<` (quadratic on comment-
-/// dense text): `c3` caches the next `-->`, `]]>`, `?>`, `>` and newline
+/// dense text): `c3` caches the next `-->`, `]]>`, `?>` and `>`
 /// positions, and `cmt`/`pi` hold the `-->`/`?>` results the span scanner
 /// already asked for. a comment or PI body can hide `>`s, so those paths
 /// invalidate the caller's `gt` cursor when they consume past it.
@@ -444,13 +444,14 @@ pub(crate) fn inline_raw_bounds(
         return None;
     }
     if t[i + 1] == b'!' && t.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic()) {
-        // a declaration ends at the first `>` on the same line; a newline
-        // before it invalidates the construct. both searches are cursors
-        // like the others: an unclosed flood of `<!X` would otherwise scan
-        // the whole span twice per opener
+        // a declaration ends at the first `>` in the span. its content is
+        // "any characters except >", and line breaks are characters: an
+        // earlier round rejected a declaration whose `>` sat on a later
+        // line, which cmark and the spec both accept (R4-3). the search is
+        // a cursor like the others, so an unclosed flood of `<!X` stays
+        // linear instead of scanning the span once per opener
         let j = c3.gt_at(t, i + 2);
-        let nl = c3.nl_at(t, i + 2);
-        if j < n && j <= nl {
+        if j < n {
             return Some(j + 1);
         }
         return None;
@@ -459,12 +460,13 @@ pub(crate) fn inline_raw_bounds(
     tag_end(&t[i..], 1).map(|e| i + e)
 }
 
-/// cached positions of the next `-->`, `]]>` and `?>` within one text
-/// span (the raw-HTML forms with multi-byte terminators); the span's
-/// scanner keeps one and hands it to inline_raw_bounds. without a cache
-/// every unclosed `<!--` rescans to the end of the input, which is
-/// quadratic. the cache is per span: reset() clears it when the converter
-/// moves to the next one, or positions from the previous span leak in
+/// cached positions of the next `-->`, `]]>`, `?>` and `>` within one text
+/// span (the raw-HTML forms whose terminator is not the byte the scanner
+/// already stops on); the span's scanner keeps one and hands it to
+/// inline_raw_bounds. without a cache every unclosed `<!--` rescans to the
+/// end of the input, which is quadratic. the cache is per span: reset()
+/// clears it when the converter moves to the next one, or positions from
+/// the previous span leak in
 #[derive(Default)]
 pub(crate) struct Cursor3 {
     arrow: [u8; 3],
@@ -474,7 +476,6 @@ pub(crate) struct Cursor3 {
     pos_cdata: isize,
     pos_qmark: isize,
     pos_gt: isize,
-    pos_nl: isize,
 }
 
 /// "this span holds no further occurrence": the scan reached the end, so
@@ -522,7 +523,6 @@ impl Cursor3 {
         self.pos_cdata = UNKNOWN;
         self.pos_qmark = UNKNOWN;
         self.pos_gt = UNKNOWN;
-        self.pos_nl = UNKNOWN;
     }
 
     /// position of the first `seq` at or after `from`; t.len() if none
@@ -545,11 +545,6 @@ impl Cursor3 {
     /// position of the first `>` at or after `from`; t.len() if none
     pub(crate) fn gt_at(&mut self, t: &[u8], from: usize) -> usize {
         walk(t, &mut self.pos_gt, from, 1, |s| s[0] == b'>')
-    }
-
-    /// position of the first newline at or after `from`; t.len() if none
-    pub(crate) fn nl_at(&mut self, t: &[u8], from: usize) -> usize {
-        walk(t, &mut self.pos_nl, from, 1, |s| s[0] == b'\n')
     }
 
     /// record where the last successful scan ended (next search starts

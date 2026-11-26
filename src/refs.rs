@@ -132,6 +132,10 @@ pub(crate) fn scan(src: &[u8]) -> Map {
     let mut fence: Option<(u8, usize)> = None;
     let mut html: Option<html::BlockEnd> = None;
     let mut in_paragraph = false;
+    // how deep the previous line sat inside blockquotes: a line that goes
+    // deeper opens a container whose content starts a fresh block, while a
+    // line at the same depth or shallower continues what is already open
+    let mut prev_q = 0usize;
     while pos < n {
         let le = super::line_end(src, pos);
         let line = &src[pos..le];
@@ -181,22 +185,56 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                 continue;
             }
         }
-        // strip blockquote markers and list-content indentation so defs
-        // inside containers are still collected
+        // strip blockquote markers so defs inside containers are still
+        // collected. `cind` is the indent of the content once the prefixes
+        // are off: four spaces there is a code block inside the container,
+        // which ends any paragraph
         let mut stripped = false;
+        let mut q = 0usize;
+        let mut cind = 0usize;
         while rest.first() == Some(&b'>') {
-            rest = if rest.get(1) == Some(&b' ') || rest.get(1) == Some(&b'\t') {
-                &rest[2..]
+            let step = if rest.get(1) == Some(&b' ') || rest.get(1) == Some(&b'\t') {
+                2
             } else {
-                &rest[1..]
+                1
             };
+            rest = &rest[step..];
+            cind = super::ws_end(rest);
+            rest = &rest[cind..];
+            q += 1;
             stripped = true;
         }
-        if !rest.is_empty() {
-            rest = &rest[super::ws_end(rest)..];
+        // the same content with list markers off as well. only the
+        // paragraph state at the bottom uses this: `- a` opens the item's
+        // content paragraph, so the line under it continues that paragraph
+        // instead of starting a definition (R4-4). the block detection
+        // stays on `rest`, because a line that carries no container prefix
+        // escapes a container's html block or fence, so treating a list
+        // marker as a container level there makes the scan swallow lines
+        // that are really top-level definitions
+        let (mut inner, mut iind) = (rest, cind);
+        let mut lstripped = false;
+        while iind < 4 && !inner.is_empty() {
+            match super::list_marker(inner) {
+                Some((_, _, coff, _)) => {
+                    let nxt = &inner[coff.min(inner.len())..];
+                    iind = super::ws_end(nxt);
+                    inner = &nxt[iind..];
+                    lstripped = true;
+                }
+                None => break,
+            }
         }
+        // this line opens a container (a deeper quote, or a list item), so
+        // what follows its markers starts a fresh block: a definition there
+        // is a definition even where a paragraph was open outside, and a
+        // definition line leaves no paragraph behind it
+        let fresh = q > prev_q || lstripped;
+        if fresh {
+            in_paragraph = false;
+        }
+        prev_q = q;
         if stripped {
-            in_paragraph = false; // container markers reset paragraph state
             // fences and html blocks inside containers hide definitions too
             if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
                 let r = super::byte_run(rest, rest[0]);
@@ -240,11 +278,19 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         // continues a paragraph, and definitions can't interrupt one. the
         // first byte filters out ordinary prose lines before the full test
         let blockish = matches!(
-            rest.first(),
+            inner.first(),
             Some(b'#') | Some(b'>') | Some(b'`') | Some(b'~') | Some(b'<')
                 | Some(b'-') | Some(b'*') | Some(b'+') | Some(b'_') | Some(b'0'..=b'9')
         );
-        in_paragraph = !(k0 >= line.len() || stripped || (blockish && super::starts_block(rest)));
+        // a marker with no content of its own (`>` alone, `-` alone) ends
+        // the paragraph inside it, exactly like a blank line, and so does
+        // four spaces of indent: that content is a code block
+        let def_here = inner.first() == Some(&b'[') && parse_def(inner).is_some();
+        in_paragraph = !(k0 >= line.len()
+            || inner.is_empty()
+            || iind >= 4
+            || (blockish && super::starts_block(inner))
+            || (fresh && def_here));
         pos = after;
     }
     map

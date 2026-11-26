@@ -87,6 +87,11 @@ fn main() {
         ("cdata flood", "a <![CDATA[".repeat(12500), 1),
         ("decl flood", "a <!X ".repeat(50000), 1),
         ("escaped backtick 160KB", ")\\````".repeat(26664), 1),
+        // the two round-4 shapes: emphasis runs broken by an escape, and
+        // `<` openers with their `>` far behind
+        ("***\\ flood 160KB", "***\\".repeat(40000), 1),
+        ("***]*** flood 280KB", "***]***".repeat(40000), 1),
+        ("autolink cand 280KB", "__<?".repeat(40000) + "a" + &"]]>".repeat(40000), 1),
         ("**/backtick n=20001", "**".repeat(20001) + "a" + &"`**".repeat(20001), 1),
         ("indented list 800", (0..800).map(|i| " ".repeat(2 * i) + "- a\n").collect(), 3),
         ("marker list 800x800", format!("{}a", "  - ".repeat(800)).repeat(800), 1),
@@ -131,6 +136,9 @@ fn main() {
     scale("empty link flood", |n| "[](".repeat(n), 25000, 3);
     scale("autolink flood", |n| "<http://".repeat(n), 25000, 3);
     scale("bracket flood", |n| "[".to_string() + &"][[".repeat(n), 12500, 3);
+    scale("escaped-star emph", |n| "***\\".repeat(n), 20000, 3);
+    scale("star-bracket emph", |n| "***]***".repeat(n), 10000, 3);
+    scale("autolink candidates", |n| "__<?".repeat(n) + "a" + &"]]>".repeat(n), 20000, 3);
     scale("list chain", |n| "- ".repeat(n) + "a", 2000, 3);
     scale("quote chain", |n| "> ".repeat(n) + "a", 4000, 3);
     scale("quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 3);
