@@ -303,6 +303,44 @@ pub(crate) fn simd_find_stop(s: &[u8], from: usize, needle: u8) -> usize {
 /// push a verified-UTF-8 run (slices are always split at ASCII bytes)
 #[inline]
 fn push_run(out: &mut String, s: &[u8]) {
+    let n = s.len();
+    if n <= 32 {
+        // most runs are one short line of text, where the call into memcpy
+        // costs more than the copy: do it with two overlapping loads and
+        // stores of the largest size that fits
+        out.reserve(n);
+        // SAFETY: `s` is valid UTF-8 (caller splits at ASCII) so the bytes
+        // appended keep `out` valid; `reserve` made room for `n` more bytes
+        // and every load and store below stays inside `s[..n]` / the new tail
+        unsafe {
+            let v = out.as_mut_vec();
+            let len = v.len();
+            let d = v.as_mut_ptr().add(len);
+            let p = s.as_ptr();
+            if n >= 16 {
+                let a = std::ptr::read_unaligned(p as *const [u8; 16]);
+                let b = std::ptr::read_unaligned(p.add(n - 16) as *const [u8; 16]);
+                std::ptr::write_unaligned(d as *mut [u8; 16], a);
+                std::ptr::write_unaligned(d.add(n - 16) as *mut [u8; 16], b);
+            } else if n >= 8 {
+                let a = std::ptr::read_unaligned(p as *const u64);
+                let b = std::ptr::read_unaligned(p.add(n - 8) as *const u64);
+                std::ptr::write_unaligned(d as *mut u64, a);
+                std::ptr::write_unaligned(d.add(n - 8) as *mut u64, b);
+            } else if n >= 4 {
+                let a = std::ptr::read_unaligned(p as *const u32);
+                let b = std::ptr::read_unaligned(p.add(n - 4) as *const u32);
+                std::ptr::write_unaligned(d as *mut u32, a);
+                std::ptr::write_unaligned(d.add(n - 4) as *mut u32, b);
+            } else if n > 0 {
+                *d = *p;
+                *d.add(n / 2) = *p.add(n / 2);
+                *d.add(n - 1) = *p.add(n - 1);
+            }
+            v.set_len(len + n);
+        }
+        return;
+    }
     // SAFETY: caller guarantees s is valid UTF-8 (split at ASCII)
     out.push_str(unsafe { std::str::from_utf8_unchecked(s) });
 }
@@ -1782,6 +1820,24 @@ mod simd_tests {
         for b in 0..=255u8 {
             assert_eq!(super::URL_RAW[b as usize], super::is_url_safe(b) && b != b'&', "byte {b}");
         }
+    }
+
+    #[test]
+    fn push_run_copies_every_length_and_keeps_what_was_there() {
+        for len in 0..=70usize {
+            let src: Vec<u8> = (0..len).map(|k| b'a' + (k % 26) as u8).collect();
+            for pre in [0usize, 1, 5, 33] {
+                let mut out = "x".repeat(pre);
+                super::push_run(&mut out, &src);
+                super::push_run(&mut out, &src[..len / 2]);
+                let want = format!("{}{}{}", "x".repeat(pre), String::from_utf8_lossy(&src), String::from_utf8_lossy(&src[..len / 2]));
+                assert_eq!(out, want, "len {len} pre {pre}");
+            }
+        }
+        // multibyte text split at ASCII stays valid
+        let mut out = String::new();
+        super::push_run(&mut out, "caf\u{e9} \u{4e16}\u{754c}".as_bytes());
+        assert_eq!(out, "caf\u{e9} \u{4e16}\u{754c}");
     }
 
     #[test]
