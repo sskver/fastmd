@@ -155,4 +155,10 @@ fn main() {
     }, 10000, 3);
     scale("indented list depth", |n| (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect(), 200, 3);
     scale("marker list width", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 3);
+    // the three quadratic shapes round 4's sweep turned up, unfixed
+    scale("def-line bracket flood", |n| "  [x]: /u\n[".repeat(n), 4000, 3);
+    scale("image tail flood", |n| {
+        "![ \n".repeat(n) + "a" + &"](u)".repeat(n)
+    }, 4000, 3);
+    scale("cdata tail flood", |n| "](u)<?<![CDATA[".repeat(n), 4000, 3);
 }

@@ -2086,6 +2086,17 @@ mod tests {
             }, 200, 11.0, 220000),
             // same, with a marker per column instead of per level
             ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 20.0, 500000),
+            // three more quadratic shapes from round 4's 800-pattern
+            // sweep, quadratic at every build including `02642c2`. pinned
+            // so a fix shows up here; n is small because the cost is
+            // quadratic and the guard would otherwise spend seconds
+            ("def-line bracket flood", |n| {
+                "  [x]: /u\n[".repeat(n)
+            }, 4000, 5.5, 115000),
+            ("image tail flood", |n| {
+                "![ \n".repeat(n) + "a" + &"](u)".repeat(n)
+            }, 4000, 5.5, 70000),
+            ("cdata tail flood", |n| "](u)<?<![CDATA[".repeat(n), 4000, 5.5, 100000),
         ];
         // every shape is measured even when one fails, and the whole table
         // prints with `cargo test --release -- --nocapture`, so a cap that
