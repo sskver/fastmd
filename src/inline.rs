@@ -42,15 +42,38 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     }
     unsafe {
         let vs: [__m128i; N] = std::array::from_fn(|k| _mm_set1_epi8(needles[k] as i8));
+        // the OR of the per-needle compares as a balanced tree, so its depth is
+        // log2(N) instead of N and two blocks can be in flight at once
+        let classify = |ch: __m128i| -> __m128i {
+            let mut acc: [__m128i; N] = std::array::from_fn(|k| _mm_cmpeq_epi8(ch, vs[k]));
+            let mut w = N;
+            while w > 1 {
+                let mut j = 0;
+                while j + 1 < w {
+                    acc[j / 2] = _mm_or_si128(acc[j], acc[j + 1]);
+                    j += 2;
+                }
+                if w % 2 == 1 {
+                    acc[w / 2] = acc[w - 1];
+                }
+                w = w.div_ceil(2);
+            }
+            acc[0]
+        };
+        while i + 32 <= n {
+            let c0 = _mm_loadu_si128(s.as_ptr().add(i) as *const __m128i);
+            let c1 = _mm_loadu_si128(s.as_ptr().add(i + 16) as *const __m128i);
+            let b0 = _mm_movemask_epi8(classify(c0)) as u32;
+            let b1 = _mm_movemask_epi8(classify(c1)) as u32;
+            let bits = b0 | (b1 << 16);
+            if bits != 0 {
+                return i + bits.trailing_zeros() as usize;
+            }
+            i += 32;
+        }
         while i + 16 <= n {
             let ch = _mm_loadu_si128(s.as_ptr().add(i) as *const __m128i);
-            let mut m = _mm_cmpeq_epi8(ch, vs[0]);
-            let mut k = 1;
-            while k < N {
-                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, vs[k]));
-                k += 1;
-            }
-            let bits = _mm_movemask_epi8(m) as u32;
+            let bits = _mm_movemask_epi8(classify(ch)) as u32;
             if bits != 0 {
                 return i + bits.trailing_zeros() as usize;
             }
