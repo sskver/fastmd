@@ -1585,6 +1585,45 @@ mod tests {
     }
 
     #[test]
+    fn shapes_scale_linearly() {
+        // a timing guard: doubling the input must not quadruple the time.
+        // release builds only (debug timings are dominated by unoptimized
+        // scanning and would false-fail)
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let cases: Vec<(String, &str)> = vec![
+            ("a <!-- ".repeat(2000), "unclosed comment flood"),
+            ("*[_a".repeat(2000) + &"_](u)*".repeat(2000), "badge emphasis flood"),
+            ("- ".repeat(2000) + "a", "deep list chain"),
+            ("*a* ".repeat(2000), "emphasis pairs"),
+            ("[](".repeat(2000), "link tail flood"),
+            // the shapes round 2 flagged: still superlinear, pinned so a
+            // fix shows up here and a regression cannot silently return
+            (">".repeat(2000) + "a", "deep blockquote chain (depth-capped)"),
+            ("> - ".repeat(1000) + "a", "deep quote-list chain (depth-capped)"),
+            ((0..300).map(|i| " ".repeat(2 * i) + "- a\n").collect::<String>(), "indented nested list"),
+            (format!("{}a\n", "  - ".repeat(300)), "marker nested list"),
+        ];
+        for (small, what) in cases {
+            let big = small.repeat(2);
+            let t0 = std::time::Instant::now();
+            let _ = to_html(&small);
+            let d1 = t0.elapsed().as_nanos().max(1);
+            let t0 = std::time::Instant::now();
+            let _ = to_html(&big);
+            let d2 = t0.elapsed().as_nanos();
+            // 2.6x slack on a 2x input: linear is ~2x, quadratic is ~4x
+            assert!(
+                d2 < d1 * 5 / 2,
+                "{what}: {}ns -> {}ns looks superlinear",
+                d1,
+                d2
+            );
+        }
+    }
+
+    #[test]
     fn random_bytes_never_panic() {
         // deterministic fuzz over a markdown-heavy alphabet
         // `?` is included so the corpus produces `<!--`, `<?` and

@@ -367,7 +367,7 @@ pub(crate) fn html_block(
         c.out.push('\n');
         let done = match &end {
             End::Contains(seq) => std::str::from_utf8(cur).is_ok_and(|s| s.contains(seq)),
-            End::CiTags => contains_ci(cur, &close_pat),
+            End::CiTags => contains_ci(cur, close_pat),
             End::Blank => false,
         };
         if done || *pos >= n {

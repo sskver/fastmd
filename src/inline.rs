@@ -592,14 +592,13 @@ impl Converter {
                     ts = i;
                 }
                 b'!' if t.get(i + 1) == Some(&b'[') => {
-                    if i > 0 && t[i - 1] == b'\\' {
-                        i += 1; // escaped '!' stays literal text
-                        i = simd_find(t, i, SCAN_SET);
-                        continue;
-                    }
-                    // image opener: the '!' belongs to the link node
+                    // image opener: the '!' belongs to the link node. a
+                    // backslash before the '!' escapes the backslash, not
+                    // the '!': the image still forms and the '!' (and the
+                    // backslash) disappear from the output (cmark agrees)
+                    let esc = i > 0 && t[i - 1] == b'\\';
                     if i > ts {
-                        out.push(N::new(Kind::Text, ts, i));
+                        out.push(N::new(Kind::Text, ts, if esc { i - 1 } else { i }));
                     }
                     let mut nd = N::new(Kind::Open, i, i + 2);
                     nd.n = 1;
@@ -1057,7 +1056,13 @@ impl Converter {
                         escape_html_to(&bytes, &mut self.out, Esc::Raw);
                     }
                 }
-                Kind::Open => self.out.push('['),
+                Kind::Open => {
+                    if nd.n == 1 {
+                        self.out.push_str("![");
+                    } else {
+                        self.out.push('[');
+                    }
+                }
                 Kind::Code => write_code_content(&mut self.out, &t[nd.s as usize..nd.e as usize]),
                 // cmark 0.31.2's render_plain escapes raw HTML into the
                 // alt attribute (it is not dropped); an autolink
@@ -1150,7 +1155,7 @@ fn process_emphasis(
         }
         let c = nodes[ci].c;
         let cls = delim_class(&nodes[ci]);
-        let mut floor = bottom[cls];
+        let floor = bottom[cls];
         let mut found = None;
         let mut j = ci;
         'search: while j > lo {
@@ -1338,10 +1343,11 @@ fn follows_punct(t: &[u8], j: usize) -> bool {
     j < t.len() && c_punct(char_after(t, j))
 }
 
-/// end of t[from..to] with trailing spaces removed
+/// end of t[from..to] with trailing spaces and tabs removed (both are
+/// whitespace before a hard break; cmark trims either)
 fn trim_spaces(t: &[u8], from: usize, to: usize) -> usize {
     let mut k = to;
-    while k > from && t[k - 1] == b' ' {
+    while k > from && matches!(t[k - 1], b' ' | b'\t') {
         k -= 1;
     }
     k
