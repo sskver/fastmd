@@ -177,6 +177,8 @@ struct Converter {
     itemspans: Vec<(u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
+    /// cached next `-->`/`]]>` position, reused across inline scans
+    c3buf: html::Cursor3,
     /// recycled payload boxes from the node tree (the boxes themselves are
     /// the resource: reusing them avoids an allocation per link)
     #[allow(clippy::vec_box)]
@@ -219,6 +221,7 @@ impl Converter {
             itembuf: Vec::new(),
             itemspans: Vec::new(),
             nodebuf: Vec::new(),
+            c3buf: html::Cursor3::new(),
             paypool: Vec::new(),
             bracketbuf: Vec::new(),
             matchbuf: Vec::new(),
@@ -1500,6 +1503,22 @@ mod tests {
     }
 
     #[test]
+    fn raw_html_terminators_may_live_on_a_later_line() {
+        // cmark scans these across the whole span, not just the line:
+        // a soft break does not end a comment, PI or CDATA section
+        check("a <!-- b\nc --> d", "<p>a <!-- b\nc --> d</p>");
+        check("a <? b\nc ?> d", "<p>a <? b\nc ?> d</p>");
+        check("a <![CDATA[ b\nc ]]> d", "<p>a <![CDATA[ b\nc ]]> d</p>");
+        // a blank line ends the paragraph, so the construct stays literal
+        check("a <!-- b\n\nc d", "<p>a &lt;!-- b</p>\n<p>c d</p>");
+        // and the repeated-unclosed shape must not go quadratic
+        let big = "a <!-- ".repeat(12500);
+        let t = std::time::Instant::now();
+        let _ = to_html(&big);
+        assert!(t.elapsed().as_millis() < 500, "comment scan went quadratic");
+    }
+
+    #[test]
     fn tiny_inputs_do_not_panic() {
         // the delim_class overflow needed exactly this shape
         check("*a~~b", "<p>*a~~b</p>");
@@ -1536,7 +1555,10 @@ mod tests {
     #[test]
     fn random_bytes_never_panic() {
         // deterministic fuzz over a markdown-heavy alphabet
-        let alpha = b"*_~[]()<>`\\#!\"'&;: \n\t-abz.\x01\x00/\xFF";
+        // `?` is included so the corpus produces `<!--`, `<?` and
+        // `<![CDATA[` constructs whose terminators may land on a later
+        // line - the case a line-local scan used to get wrong
+        let alpha = b"*_~[]()<>`\\#!?\"'&;: \n\t-abz.\x01\x00/\xFF";
         let mut st: u64 = 0x243F6A8885A308D3;
         for _ in 0..20000 {
             st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

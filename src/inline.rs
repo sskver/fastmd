@@ -452,7 +452,9 @@ impl Converter {
         }
         let mut nodes = std::mem::take(&mut self.nodebuf);
         nodes.clear();
-        let saw_emph = self.scan_into(t, &mut nodes);
+        let mut c3 = std::mem::take(&mut self.c3buf);
+        let saw_emph = self.scan_into(t, &mut nodes, &mut c3);
+        self.c3buf = c3;
         let nlen = nodes.len();
         if saw_emph {
             let mut ms = std::mem::take(&mut self.matchbuf);
@@ -470,7 +472,7 @@ impl Converter {
     // scan
     // ----------------------------------------------------------------
 
-    fn scan_into(&mut self, t: &[u8], out: &mut Vec<N>) -> bool {
+    fn scan_into(&mut self, t: &[u8], out: &mut Vec<N>, c3: &mut html::Cursor3) -> bool {
         out.clear();
         let n = t.len();
         let mut brackets = std::mem::take(&mut self.bracketbuf);
@@ -485,6 +487,13 @@ impl Converter {
         // without autolinks or `](` never pay for the pre-scan
         let mut gt = usize::MAX;
         let mut rp = usize::MAX;
+        // unclosed `<!--`/`<?`/`<![CDATA[` at the end of a line: the
+        // terminator may sit on a later line of the same span, and each
+        // form has its own first position
+        // lazily primed (usize::MAX = not scanned yet): documents without
+        // an unclosed `<!--`/`<?` never pay for these scans
+        let mut cmt = usize::MAX;
+        let mut pi = usize::MAX;
 
         while i < n {
             match t[i] {
@@ -631,7 +640,16 @@ impl Converter {
                     if gt == usize::MAX || gt <= i {
                         gt = simd_find_stop(t, i, b'>');
                     }
-                    if let Some((node, next)) = self.lt_handler(t, i, gt) {
+                    // an unclosed comment or PI on this line may still
+                    // terminate on a later line of the same span; the
+                    // Cursor3 slots hold the same positions, refreshed
+                    // when a previous construct consumed past them
+                    if t[i..].starts_with(b"<!--") && (cmt == usize::MAX || cmt <= i + 4) {
+                        cmt = c3.at(t, b"-->", i + 4);
+                    } else if t.get(i + 1) == Some(&b'?') && (pi == usize::MAX || pi <= i + 2) {
+                        pi = c3.at(t, b"?>", i + 2);
+                    }
+                    if let Some((node, next)) = self.lt_handler(t, i, &mut gt, c3, &mut cmt, &mut pi) {
                         if i > ts {
                             out.push(N::new(Kind::Text, ts, i));
                         }
@@ -666,11 +684,19 @@ impl Converter {
         saw_emph
     }
 
-    fn lt_handler(&mut self, t: &[u8], i: usize, gt: usize) -> Option<(N, usize)> {
-        if let Some(next) = self.autolink_bounds(t, i, gt) {
+    fn lt_handler(
+        &mut self,
+        t: &[u8],
+        i: usize,
+        gt: &mut usize,
+        c3: &mut html::Cursor3,
+        cmt: &mut usize,
+        pi: &mut usize,
+    ) -> Option<(N, usize)> {
+        if let Some(next) = self.autolink_bounds(t, i, *gt) {
             return Some((N::new(Kind::Autolink, i + 1, next - 1), next));
         }
-        if let Some(next) = html::inline_raw_bounds(t, i) {
+        if let Some(next) = html::inline_raw_bounds(t, i, c3, gt, cmt, pi) {
             return Some((N::new(Kind::Html, i, next), next));
         }
         None

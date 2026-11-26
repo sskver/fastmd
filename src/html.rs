@@ -384,37 +384,133 @@ pub(crate) fn html_block(
 }
 
 /// inline raw HTML tag/comment at `i`; returns the index just past it.
-pub(crate) fn inline_raw_bounds(t: &[u8], i: usize) -> Option<usize> {
+/// the caller passes monotone cursors - `c3` caches the next `-->`/`]]>`
+/// positions, `cmt`/`pi` the next `-->`/`?>` - so an unclosed construct
+/// does not rescan to the end of the input at every `<` (quadratic on
+/// comment-dense text). `>`-terminated forms use the caller's `gt`.
+pub(crate) fn inline_raw_bounds(
+    t: &[u8],
+    i: usize,
+    c3: &mut Cursor3,
+    gt: &mut usize,
+    cmt: &mut usize,
+    pi: &mut usize,
+) -> Option<usize> {
     let n = t.len();
     if i + 2 >= n || t[i] != b'<' {
         return None;
     }
-    // comment / CDATA / PI / declaration: scan for terminator
-    let term: &[u8] = if starts_with_ci(&t[i..], b"<!--") {
+    // comment / CDATA / PI / declaration: terminator at the cursor
+    if starts_with_ci(&t[i..], b"<!--") {
         // `<!-->` is a complete (empty) comment
         if t.get(i + 4) == Some(&b'>') {
             return Some(i + 5);
         }
-        b"-->"
-    } else if starts_with_ci(&t[i..], b"<![CDATA[") {
-        b"]]>"
-    } else if t[i + 1] == b'?'
-        || (t[i + 1] == b'!' && t.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic()))
-    {
-        b">"
-    } else {
-        // tag_end inspects the optional '/' itself
-        return tag_end(&t[i..], 1).map(|e| i + e);
-    };
-    let mut j = i + term.len();
-    while j + term.len() <= n {
-        if &t[j..j + term.len()] == term {
-            j += term.len();
-            return Some(j);
+        let j = if *cmt < i + 4 { c3.at(t, b"-->", i + 4) } else { *cmt };
+        if j + 3 <= n {
+            c3.set(b"-->", j + 3);
+            *cmt = usize::MAX;
+            *gt = usize::MAX; // the comment body may have contained `>`s
+            return Some(j + 3);
         }
-        j += 1;
+        return None;
     }
-    None
+    if starts_with_ci(&t[i..], b"<![CDATA[") {
+        let j = c3.at(t, b"]]>", i + 9);
+        if j + 3 <= n {
+            c3.set(b"]]>", j + 3);
+            return Some(j + 3);
+        }
+        return None;
+    }
+    if t[i + 1] == b'?' {
+        // a PI ends at the first `?>` anywhere in the span (cmark's
+        // scanner does not stop at newlines here)
+        let j = if *pi < i + 2 { c3.at(t, b"?>", i + 2) } else { *pi };
+        if j + 2 <= n {
+            c3.set(b"?>", j + 2);
+            *pi = usize::MAX; // force a fresh scan at the next `<?`
+            *gt = usize::MAX; // the PI body may have contained `>`s
+            return Some(j + 2);
+        }
+        return None;
+    }
+    if t[i + 1] == b'!' && t.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic()) {
+        // a declaration ends at the first `>` on the same line; a newline
+        // before it invalidates the construct
+        let j = super::inline::simd_find(t, i + 2, [b'>'; 1]);
+        let nl = super::inline::simd_find(t, i + 2, [b'\n'; 1]);
+        if j < n && j <= nl {
+            *gt = usize::MAX; // the skipped region may hold a `>`
+            return Some(j + 1);
+        }
+        return None;
+    }
+    // tag_end inspects the optional '/' itself
+    tag_end(&t[i..], 1).map(|e| i + e)
+}
+
+/// cached positions of the next `-->` and next `]]>` within one text
+/// span (the two multi-byte-terminator raw-HTML forms); the span's
+/// scanner keeps one and hands it to inline_raw_bounds. without a cache
+/// every unclosed `<!--` rescans to the end of the input, which is
+/// quadratic. -1 marks "no more occurrences in this span"
+#[derive(Default)]
+pub(crate) struct Cursor3 {
+    arrow: [u8; 3],
+    cdata: [u8; 3],
+    qmark: [u8; 2],
+    pos_arrow: isize,
+    pos_cdata: isize,
+    pos_qmark: isize,
+}
+
+impl Cursor3 {
+    pub(crate) fn new() -> Cursor3 {
+        Cursor3::default()
+    }
+
+    /// position of the first `seq` at or after `from`; t.len() if none
+    pub(crate) fn at(&mut self, t: &[u8], seq: &[u8], from: usize) -> usize {
+        let (cache, pos) = if seq == b"-->" {
+            (&mut self.arrow[..], &mut self.pos_arrow)
+        } else if seq == b"]]>" {
+            (&mut self.cdata[..], &mut self.pos_cdata)
+        } else {
+            (&mut self.qmark[..], &mut self.pos_qmark)
+        };
+        if *cache != *seq {
+            cache[..seq.len()].copy_from_slice(seq);
+            *pos = -1;
+        }
+        if *pos >= 0 && (*pos as usize) >= from {
+            return *pos as usize;
+        }
+        // rescan from the stale position (it is behind `from`, so the
+        // work stays amortized linear across the whole span)
+        let start = if *pos >= 0 { *pos as usize } else { from };
+        let sl = seq.len();
+        let mut j = start;
+        while j + sl <= t.len() {
+            if &t[j..j + sl] == seq {
+                *pos = j as isize;
+                return j;
+            }
+            j += 1;
+        }
+        *pos = -1;
+        t.len()
+    }
+
+    /// record where the last successful scan ended (next search starts
+    /// just past the terminator we consumed)
+    pub(crate) fn set(&mut self, seq: &[u8], p: usize) {
+        match seq {
+            b"-->" => self.pos_arrow = p as isize,
+            b"]]>" => self.pos_cdata = p as isize,
+            _ => self.pos_qmark = p as isize,
+        }
+    }
 }
 
 fn starts_with_ci(s: &[u8], prefix: &[u8]) -> bool {
