@@ -236,16 +236,20 @@ what the columns say, plainly:
 
 known remaining superlinear shapes, honestly: the badge flood and the
 escaped-backtick flood (quadratic in n), the odd-length `**`/backtick
-flood (quadratic once past the depth cap), and deep nested lists (cost
-grows with size x container depth, worst when the input is a repetition
-of one deep prefix line). none aborts the process any more. the first
-two and the list shapes are pinned by `shapes_scale_linearly`, which
-caps each shape's growth for a 2x input *and* puts an absolute time on
-it, scaled by how long a control shape takes in the same run, so a
-constant-factor regression like round 2's badge slowdown shows up too;
-the `**`/backtick shape is pinned by `pathological_inputs_terminate`
-instead, because its cost switches on at a threshold rather than scaling
-smoothly, so a ratio test across that threshold would measure nothing.
+flood (quadratic once past the depth cap), deep nested lists (cost grows
+with size x container depth, worst when the input is a repetition of one
+deep prefix line), and three shapes round 4's 800-pattern sweep found
+that round 4 did not fix - `"  [x]: /u\n[" * n` (500ms at 320 KB),
+`"![ \n"*n + "a" + "](u)"*n` (660ms) and `"](u)<?<![CDATA[" * n` (260ms),
+all quadratic at every build back to `02642c2`). none aborts the process
+any more. everything here except the `**`/backtick shape is pinned by
+`shapes_scale_linearly`, which caps each shape's growth for a 2x input
+*and* puts an absolute time on it, scaled by how long a control shape
+takes in the same run, so a constant-factor regression like round 2's
+badge slowdown shows up too; the `**`/backtick shape is pinned by
+`pathological_inputs_terminate` instead, because its cost switches on at
+a threshold rather than scaling smoothly, so a ratio test across that
+threshold would measure nothing.
 
 for another ~14% across the board, build with profile guided
 optimization: `scripts/pgo.sh` (needs llvm-profdata matching
