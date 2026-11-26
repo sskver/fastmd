@@ -27,6 +27,11 @@ const BLOCK_TAG_NAMES: &[&[u8]] = &[
 
 /// does this line start an HTML block that may interrupt a paragraph
 /// (spec types 1-6)?
+pub(crate) fn is_type7_start(rest: &[u8]) -> bool {
+    html_block_type(rest, false) == 7
+        && matches!(tag_end(rest, 1), Some(e) if rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'))
+}
+
 pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
     html_block_type(rest, true) != 0
 }

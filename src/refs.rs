@@ -180,6 +180,10 @@ pub(crate) fn scan(src: &[u8]) -> Map {
     // content column of the innermost container the scan has seen: 0 at the
     // root, the column after a list marker or `>` inside one
     let mut col = 0usize;
+    // true when `col` came from blockquote markers alone: a blockquote needs
+    // its `>` on every line but a lazy paragraph line, so a blank line closes
+    // it, and an unmarked line is never its content (R7-1)
+    let mut col_q = false;
     while pos < n {
         let le = super::line_end(src, pos);
         let line = &src[pos..le];
@@ -220,6 +224,10 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             in_paragraph = false;
             pos = after;
             continue;
+        }
+        if k0 >= line.len() && col_q {
+            col = 0;
+            col_q = false;
         }
         let mut rest = &line[k0..];
         // the container column *before* this line gets a chance to move it:
@@ -279,6 +287,13 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         if in_paragraph && k0 < line.len() && ind >= col + 4 {
             // (a whitespace-only line is not a continuation: it ends the
             // paragraph, which is what the state at the bottom says)
+            pos = after;
+            continue;
+        }
+        // under a blockquote's open paragraph an unmarked line four columns in
+        // is a lazy line (an indented code block cannot interrupt a
+        // paragraph) whatever its text looks like (R7-3)
+        if in_paragraph && k0 < line.len() && col_q && ind >= 4 && rest[0] != b'>' {
             pos = after;
             continue;
         }
@@ -352,7 +367,7 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                     let nxt = &inner[coff.min(inner.len())..];
                     iind = super::ws_end(nxt);
                     inner = &nxt[iind..];
-                    icol = super::item_col(mcol, mrest, mlen, coff);
+                    icol = super::item_col(mcol, 0, mrest, mlen, coff);
                     lstripped = true;
                 }
                 None => break,
@@ -362,6 +377,25 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         // what follows its markers starts a fresh block: a definition there
         // is a definition even where a paragraph was open outside, and a
         // definition line leaves no paragraph behind it
+        // a marker that cannot interrupt a paragraph (an ordered one that does
+        // not start at 1, or an empty item) is plain text of the open
+        // paragraph: `[x]`, `a`, `2) [x]: /u` is one paragraph (R7-3)
+        if in_paragraph && lstripped && q <= prev_q {
+            if let Some((true, _, coff, _)) = super::list_marker(rest) {
+                let d = super::byte_run_digits(rest);
+                let num = rest[..d].iter().fold(0u32, |a, &b| a.saturating_mul(10).saturating_add((b - b'0') as u32));
+                let empty = rest[coff.min(rest.len())..].iter().all(|b| b.is_ascii_whitespace());
+                if num != 1 || empty {
+                    pos = after;
+                    continue;
+                }
+            } else if let Some((false, _, coff, _)) = super::list_marker(rest) {
+                if rest[coff.min(rest.len())..].iter().all(|b| b.is_ascii_whitespace()) {
+                    pos = after;
+                    continue;
+                }
+            }
+        }
         let fresh = q > prev_q || lstripped;
         if fresh {
             in_paragraph = false;
@@ -373,6 +407,12 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             // made indented code four columns in read as item content
             if !inner.is_empty() {
                 col = icol;
+                col_q = q > 0 && !lstripped;
+            } else if q > 0 && !lstripped {
+                // an empty `>` line opens a quote with no paragraph in it, and
+                // an unmarked line after it is back at the root (R7-1)
+                col = 0;
+                col_q = false;
             }
         }
         prev_q = q;
@@ -442,7 +482,7 @@ pub(crate) fn scan(src: &[u8]) -> Map {
                 // four columns past the item, where it is indented code and
                 // not a definition (cmark agrees)
                 if col_at(line, at - pos) < col + 4 {
-                    if let Some((label, def, end)) = parse_def_at(src, at) {
+                    if let Some((label, def, end)) = parse_def_at(src, at).filter(|d| cont_ok(src, at, d.2)) {
                         map.entry(normalize(&label)).or_insert(Rc::new(def));
                         pos = end;
                         continue;
@@ -489,6 +529,22 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         pos = after;
     }
     map
+}
+
+/// a definition that wraps onto later lines keeps them in its paragraph, so
+/// none of them may start a block of its own: `- [x]:` over `-` is two items
+/// and `[x]:` over `#` a paragraph and a heading (R7-3)
+fn cont_ok(src: &[u8], at: usize, end: usize) -> bool {
+    let mut p = super::line_end(src, at) + 1;
+    while p < end.min(src.len()) {
+        let le = super::line_end(src, p);
+        let l = &src[p..le];
+        if super::starts_block(&l[super::ws_end(l)..]) {
+            return false;
+        }
+        p = le + 1;
+    }
+    true
 }
 
 /// parse a full definition starting at a line boundary `start` in `src`;

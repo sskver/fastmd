@@ -193,7 +193,7 @@ struct Converter {
     /// shared buffer holding gathered list item contents (ranges in items)
     itembuf: Vec<u8>,
     /// item ranges into itembuf, reused across (nested) lists
-    itemspans: Vec<(u32, u32)>,
+    itemspans: Vec<(u32, u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
     /// cached next `-->`/`]]>`/`?>`/`>`/newline positions; the buffer is
@@ -231,6 +231,10 @@ struct Converter {
     /// container nesting depth of the blocks() recursion; capped so a
     /// pathological input cannot overflow the stack (see MAX_DEPTH)
     depth: u32,
+    /// absolute visual column of column 0 of the buffer blocks() is working
+    /// on: nested item and quote buffers are stripped copies, so a tab stop
+    /// after a marker has to be computed against this, not against the copy
+    base: usize,
 }
 
 /// hard limit on recursion depth for block containers and for inline
@@ -262,6 +266,7 @@ impl Converter {
             consumed: 0,
             scanned: false,
             depth: 0,
+            base: 0,
         }
     }
 
@@ -287,6 +292,10 @@ impl Converter {
         // keeps the watermark from the enclosing document line, so the
         // scan it triggers covers a superset of what is left to parse
         let top = std::ptr::eq(src, self.doc);
+        // where the definition just consumed ended: the paragraph it came from
+        // was still open when the next line was read, so a line that cannot
+        // interrupt a paragraph continues it as text (R7-4)
+        let mut def_end = usize::MAX;
         while pos < n {
             let ls = pos;
             if top {
@@ -303,6 +312,11 @@ impl Converter {
                 continue; // blank
             }
             let rest = &line[k..];
+
+            if ls == def_end && cannot_interrupt(indent, rest) {
+                self.paragraph(src, &mut pos, line);
+                continue;
+            }
 
             // indented code block
             if indent >= 4 {
@@ -434,7 +448,7 @@ impl Converter {
                 self.scratch.push(b'\n');
                 let mut last_was_para = {
                     let content = &self.scratch[mark..self.scratch.len() - 1];
-                    opens_paragraph(content)
+                    opens_paragraph(content, false)
                 };
                 loop {
                     if pos >= n {
@@ -455,7 +469,7 @@ impl Converter {
                         bq_strip(l2, i2, &mut self.scratch);
                         self.scratch.push(b'\n');
                         let content = &self.scratch[m2..self.scratch.len() - 1];
-                        last_was_para = opens_paragraph(content);
+                        last_was_para = opens_paragraph(content, last_was_para);
                     } else if last_was_para
                         && (i2 >= 4 || !starts_block(&l2[k2..]))
                     {
@@ -479,7 +493,12 @@ impl Converter {
                 let buf = std::mem::take(&mut self.scratch);
                 let tight = std::mem::replace(&mut self.in_tight, false);
                 self.depth += 1;
+                // the columns the first line's prefix took (indent, `>` and the
+                // space after it): the buffer starts that far into the line
+                let base = self.base;
+                self.base = base + indent + 1 + usize::from(matches!(rest.get(1), Some(b' ' | b'\t')));
                 self.blocks(&buf[mark..end]);
+                self.base = base;
                 self.depth -= 1;
                 self.in_tight = tight;
                 self.scratch = buf;
@@ -498,7 +517,7 @@ impl Converter {
             // lists (at the depth cap the marker is just text)
             if self.depth < MAX_DEPTH {
                 if let Some((ordered, marker_len, content_off, delim)) = list_marker(rest) {
-                    let ci = item_col(indent, rest, marker_len, content_off);
+                    let ci = item_col(indent, self.base, rest, marker_len, content_off);
                     self.list(src, &mut pos, indent, rest, ordered, delim, ci);
                     continue;
                 }
@@ -516,6 +535,7 @@ impl Converter {
                     let key = refs::normalize(&label);
                     self.refs.entry(key).or_insert(std::rc::Rc::new(def));
                     pos = end;
+                    def_end = end;
                     continue;
                 }
             }
@@ -576,9 +596,10 @@ impl Converter {
                 } else {
                     (ci_rel.min(rest_line.len()), marker_indent + ci_rel)
                 };
+                let base = self.base;
                 while i < rest_line.len() && matches!(rest_line[i], b' ' | b'\t' | b'\r') {
                     if rest_line[i] == b'\t' {
-                        col = (col / 4 + 1) * 4;
+                        col = ((base + col) / 4 + 1) * 4 - base;
                     } else {
                         col += 1;
                     }
@@ -596,7 +617,7 @@ impl Converter {
                 // continuation line, so the unindented line under it ends the
                 // item (cmark agrees; testing `opens_paragraph` on the raw
                 // content missed the indent and absorbed the line)
-                first_para = rel < 4 && opens_paragraph(&rest_line[i..]);
+                first_para = rel < 4 && opens_paragraph(&rest_line[i..], false);
                 item.push(b'\n');
             }
             let mut fence: Option<(u8, usize)> = None;
@@ -692,7 +713,7 @@ impl Converter {
                     if let Some((_, _, ci2, _)) = list_marker(&line[k..]) {
                         inner_ci = Some(ind + ci2);
                     }
-                    last_was_para = opens_paragraph(content);
+                    last_was_para = opens_paragraph(content, last_was_para);
                     continue 'cont;
                 }
                 let r = &line[k..];
@@ -764,7 +785,7 @@ impl Converter {
                 break;
             }
 
-            self.itemspans.push((istart as u32, self.itembuf.len() as u32));
+            self.itemspans.push((istart as u32, self.itembuf.len() as u32, content_indent as u32));
 
             // sibling item? blank lines between items make the list loose
             let mut scan = *pos;
@@ -808,8 +829,8 @@ impl Converter {
         let end = self.itemspans.len();
         for i in imark..end {
             // copy: nested lists push more spans while we render ours
-            let (s, e) = self.itemspans[i];
-            self.list_item(&buf[s as usize..e as usize], loose);
+            let (s, e, ci) = self.itemspans[i];
+            self.list_item(&buf[s as usize..e as usize], loose, ci as usize);
         }
         self.itemspans.truncate(imark);
         self.itembuf = buf;
@@ -817,7 +838,7 @@ impl Converter {
         self.out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
     }
 
-    fn list_item(&mut self, content: &[u8], loose: bool) {
+    fn list_item(&mut self, content: &[u8], loose: bool, content_indent: usize) {
         self.cr();
         self.out.push_str("<li>");
         if content.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
@@ -835,12 +856,15 @@ impl Converter {
             }
             let saved = std::mem::replace(&mut self.in_tight, !loose);
             self.depth += 1;
+            let base = self.base;
+            self.base = base + content_indent;
             // the forward-reference scan needs no suppression here: it
             // latches `scanned`, so it runs at most once per document and
             // cannot restart at every level of a deep list. `consumed` is
             // the enclosing document line, which is behind everything this
             // item (and its whole subtree) holds
             self.blocks(content);
+            self.base = base;
             self.depth -= 1;
             self.in_tight = saved;
         }
@@ -1183,14 +1207,15 @@ fn list_marker(rest: &[u8]) -> Option<(bool, usize, usize, u8)> {
 /// the marker width and content offset come from the caller's own
 /// `list_marker` call: this runs once per marker line, and parsing the marker
 /// a second time here cost 1% on the spec corpus
-pub(crate) fn item_col(markcol: usize, rest: &[u8], w: usize, content_off: usize) -> usize {
+pub(crate) fn item_col(markcol: usize, base: usize, rest: &[u8], w: usize, content_off: usize) -> usize {
     // the separator run, walked once and stopping at the first content byte:
     // looking at the whole rest of the line instead costs a line scan per
     // marker, which is quadratic on a line that packs its markers eight hundred
     // deep (the `marker nested list` row of the scaling guard measured 12x
     // growth for a 2x input the first time this was written)
     let mut i = w;
-    let mut col = markcol + w;
+    // tab stops are absolute: `base` is the column the buffer starts at
+    let mut col = base + markcol + w;
     let mut tabs = false;
     while i < rest.len() && matches!(rest[i], b' ' | b'\t' | b'\r') {
         if rest[i] == b'\t' {
@@ -1211,10 +1236,10 @@ pub(crate) fn item_col(markcol: usize, rest: &[u8], w: usize, content_off: usize
     // and the content column is then one past the marker - the same rule
     // list_marker applies to a run of five or more spaces (spec example 7:
     // `-\t\tfoo` is an item holding indented code, not an item at column 8)
-    if col - (markcol + w) > 4 {
+    if col - (base + markcol + w) > 4 {
         markcol + w + 1
     } else {
-        col
+        col - base
     }
 }
 
@@ -1250,7 +1275,7 @@ fn interrupts_paragraph(rest: &[u8]) -> bool {
 /// does this line leave an open paragraph somewhere inside? lazy
 /// continuation applies to the innermost open paragraph, so a line like
 /// `> Blockquote` still allows lazy text below it
-fn opens_paragraph(line: &[u8]) -> bool {
+fn opens_paragraph(line: &[u8], open: bool) -> bool {
     let mut r = line;
     loop {
         if vis_indent(r) >= 4 {
@@ -1292,8 +1317,37 @@ fn opens_paragraph(line: &[u8]) -> bool {
         // starts_block only knows the paragraph-interrupting html types;
         // a complete type-7 tag on its own line is still a block (an html
         // block), so it cannot open a paragraph either
-        return !t.is_empty() && !starts_block(t) && !(t[0] == b'<' && html::starts_html_block(t));
+        // `open`: a paragraph was already open above this line, and a type-7
+        // tag cannot interrupt one, so the line is more paragraph text and
+        // the lazy continuation under it stays valid (R7-4)
+        return !t.is_empty()
+            && !starts_block(t)
+            && (open || !(t[0] == b'<' && html::starts_html_block(t)));
     }
+}
+
+/// can this line, read while a paragraph is open, only be that paragraph's
+/// text? indented code, an ordered item that does not start at 1, an empty
+/// item and a type-7 html tag all start nothing while a paragraph is open
+fn cannot_interrupt(indent: usize, rest: &[u8]) -> bool {
+    if indent >= 4 {
+        return true;
+    }
+    if let Some((ordered, _, coff, _)) = list_marker(rest) {
+        let empty = rest[coff.min(rest.len())..].iter().all(|b| b.is_ascii_whitespace());
+        if empty {
+            return true;
+        }
+        if ordered {
+            let d = byte_run_digits(rest);
+            let num = rest[..d]
+                .iter()
+                .fold(0u32, |a, &b| a.saturating_mul(10).saturating_add((b - b'0') as u32));
+            return num != 1;
+        }
+        return false;
+    }
+    rest[0] == b'<' && html::is_type7_start(rest)
 }
 
 /// track fenced-code state across item lines: blank lines inside a fence
