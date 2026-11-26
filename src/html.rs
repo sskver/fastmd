@@ -416,6 +416,8 @@ pub(crate) fn inline_raw_bounds(
         return None;
     }
     if starts_with_ci(&t[i..], b"<![CDATA[") {
+        // ends at the first `]]>` anywhere in the span (terminators are
+        // not line-local); the cursor keeps an unclosed flood linear
         let j = c3.at(t, b"]]>", i + 9);
         if j + 3 <= n {
             c3.set(b"]]>", j + 3);
