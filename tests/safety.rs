@@ -1,7 +1,9 @@
 //! HTML safety: content that arrives from markdown syntax (destinations,
 //! titles, alt text, code, plain text) must never be able to break out of
 //! the generated markup. Author-written raw HTML is passed through and is
-//! explicitly trusted, like CommonMark/cmark.
+//! explicitly trusted - this is cmark's `--unsafe` policy, not cmark's
+//! default (which omits raw HTML and blanks javascript:/data: hrefs).
+//! There is no safe-mode option; see the README.
 
 use fastmd::to_html;
 
@@ -111,9 +113,32 @@ fn reference_link_destinations_are_safe_too() {
 }
 
 #[test]
+fn ampersands_in_destinations_are_escaped() {
+    // a bare & must come back as &amp; in every href/src, like cmark:
+    // uniform across links, images, autolinks and reference definitions
+    check("[a](?x=1&y=2)", "<p><a href=\"?x=1&amp;y=2\">a</a></p>");
+    check("![i](a?b=1&c=2)", "<p><img src=\"a?b=1&amp;c=2\" alt=\"i\" /></p>");
+    check(
+        "<http://x/?a&b>",
+        "<p><a href=\"http://x/?a&amp;b\">http://x/?a&amp;b</a></p>",
+    );
+    check(
+        "[a][r]\n\n[r]: /u?x=1&y=2",
+        "<p><a href=\"/u?x=1&amp;y=2\">a</a></p>",
+    );
+    // a character reference in a destination decodes, then the result is
+    // re-escaped only if it needs it (cmark agrees exactly)
+    check(
+        "[c](javascript&colon;alert(1))",
+        "<p><a href=\"javascript:alert(1)\">c</a></p>",
+    );
+}
+
+#[test]
 fn javascript_urls_pass_through_by_policy() {
-    // like cmark, we do not filter url schemes; authors using raw HTML or
-    // arbitrary links trust the document. document the behavior:
+    // we do not filter url schemes (cmark only does so in its default safe
+    // mode; --unsafe passes them through like us); a document that mixes
+    // untrusted links with a browser is not a static-site build
     check(
         "[a](javascript:alert(1))",
         "<p><a href=\"javascript:alert(1)\">a</a></p>",

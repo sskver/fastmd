@@ -898,11 +898,7 @@ impl Converter {
                     if !has_uri_scheme(inner) {
                         self.out.push_str("mailto:");
                     }
-                    let mark = self.out.len();
                     encode_dest(&mut self.out, inner);
-                    // autolink hrefs escape & (unlike plain destinations)
-                    let href = self.out.split_off(mark);
-                    self.out.push_str(&href.replace('&', "&amp;"));
                     self.out.push_str("\">");
                     escape_html_to(inner, &mut self.out, ESC_TEXT);
                     self.out.push_str("</a>");
@@ -1432,7 +1428,11 @@ fn is_url_safe(b: u8) -> bool {
 }
 
 fn push_url_byte(out: &mut String, b: u8) {
-    if is_url_safe(b) {
+    if b == b'&' {
+        // a bare & in a destination is escaped (cmark does this for every
+        // href/src); only character references decoded above stay raw
+        out.push_str("&amp;");
+    } else if is_url_safe(b) {
         out.push(b as char);
     } else {
         const HEX: &[u8; 16] = b"0123456789ABCDEF";
