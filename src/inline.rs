@@ -1085,11 +1085,18 @@ fn process_emphasis(
     let mut bottom = [-1isize; 18];
     let mstart = ms.len(); // this level's entries start here
     let mut ci = lo;
+    // link/image ranges this walk has passed, in increasing order: their
+    // delimiters belong to the child, never to a closer outside (the old
+    // drain made that physical; here the search hops over them)
+    let mut spans: Vec<(u32, u32)> = Vec::new();
+    let mut si = 0;
     while ci < hi {
         let ck = nodes[ci].k;
         if ck == Kind::Link || ck == Kind::Image {
             let ce = (nodes[ci].e as usize).min(hi);
             process_emphasis(nodes, ci + 1, ce, ms, true, depth + 1);
+            spans.push((ci as u32, ce as u32));
+            si = spans.len();
             ci = ce;
             continue;
         }
@@ -1107,6 +1114,14 @@ fn process_emphasis(
                 break;
             }
             loop {
+                // inside a child link/image range: hop to its opener node
+                while si > 0 && spans[si - 1].0 as usize >= j {
+                    si -= 1;
+                }
+                if si > 0 && j < spans[si - 1].1 as usize {
+                    j = spans[si - 1].0 as usize;
+                    continue;
+                }
                 let od = &nodes[j];
                 if od.k == Kind::Delim
                     && od.open()

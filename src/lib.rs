@@ -1473,6 +1473,20 @@ mod tests {
     }
 
     #[test]
+    fn emphasis_across_image_boundaries_in_links() {
+        // badge syntax: an image inside a link is opaque to the link's
+        // emphasis pass; delimiters inside its alt never pair with
+        // delimiters outside it (regression from the arena refactor)
+        check("[![*a](i) b*](u)", "<p><a href=\"u\"><img src=\"i\" alt=\"*a\" /> b*</a></p>");
+        check("**[![**a](i)**](u)", "<p>**<a href=\"u\"><img src=\"i\" alt=\"**a\" />**</a></p>");
+        check("![*a![*a](u)*](u)*", "<p><img src=\"u\" alt=\"a*a\" />*</p>");
+        check(
+            "> [![badge *beta](b.svg) docs*](u)",
+            "<blockquote>\n<p><a href=\"u\"><img src=\"b.svg\" alt=\"badge *beta\" /> docs*</a></p>\n</blockquote>",
+        );
+    }
+
+    #[test]
     fn paren_titles_and_backslash_breaks() {
         // spec: a (...) title may not contain unescaped parens, so the
         // whole inline tail fails; escapes make it work (cmark agrees)
