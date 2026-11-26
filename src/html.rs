@@ -31,6 +31,20 @@ pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
     html_block_type(rest, true) != 0
 }
 
+/// does this line start an HTML block of any type (1-7), with the full
+/// conditions html_block() applies? a type-7 line cannot interrupt an
+/// open paragraph, but with no paragraph open it is a block, so lazy
+/// continuation tests need this stricter version
+pub(crate) fn starts_html_block(rest: &[u8]) -> bool {
+    match html_block_type(rest, false) {
+        0 => false,
+        7 => tag_end(rest, 1).is_some_and(|e| {
+            rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
+        }),
+        _ => true,
+    }
+}
+
 /// classify the line: returns 1-7 or 0. complete=true restricts to types
 /// that may interrupt a paragraph (1-6).
 /// cmark's type-1 start: <script|pre|textarea|style + (spacechar | >),

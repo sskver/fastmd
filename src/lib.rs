@@ -26,15 +26,19 @@ pub struct Options {
 
 /// Convert markdown to html with options.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
-    // CommonMark counts both \r\n and a lone \r as line endings; normalize
-    // to \n once so every later stage sees plain newlines (skipped entirely
-    // for the overwhelmingly common LF-only input). the same pass escapes
-    // the control bytes used for internal line markers: a literal \x01 at
-    // the start of a line becomes \x01\x02, a literal \x02 \x01\x03, and a
-    // lone leading \x01 in an internal buffer is then unambiguously a
-    // lazy-continuation marker (removed again by `unmark` at the end)
+    // one pass over the input fixes up everything the rest of the pipeline
+    // refuses to special-case (skipped entirely when none of it is present,
+    // which is the overwhelmingly common case):
+    // - CommonMark counts both \r\n and a lone \r as line endings, so
+    //   normalize to \n
+    // - spec 2.3 "insecure characters": NUL becomes U+FFFD
+    // - the control bytes used for internal line markers are escaped: a
+    //   literal \x01 at the start of a line becomes \x01\x02, a literal
+    //   \x02 \x01\x03, and a lone leading \x01 in an internal buffer is
+    //   then unambiguously a lazy-continuation marker (removed again by
+    //   `unmark` at the end)
     let b0 = src.as_bytes();
-    let needs = inline::simd_find(b0, 0, [b'\r', 1, 2]) < b0.len();
+    let needs = inline::simd_find(b0, 0, [b'\r', 0, 1, 2]) < b0.len();
     let esc = inline::simd_find(b0, 0, [1, 2]) < b0.len();
     let owned;
     let bytes = if needs {
@@ -48,6 +52,10 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
                     if i < b0.len() && b0[i] == b'\n' {
                         i += 1;
                     }
+                }
+                0 => {
+                    v.extend_from_slice("\u{FFFD}".as_bytes());
+                    i += 1;
                 }
                 1 => {
                     v.push(1);
@@ -1171,7 +1179,10 @@ fn opens_paragraph(line: &[u8]) -> bool {
                 continue;
             }
         }
-        return !t.is_empty() && !starts_block(t);
+        // starts_block only knows the paragraph-interrupting html types;
+        // a complete type-7 tag on its own line is still a block (an html
+        // block), so it cannot open a paragraph either
+        return !t.is_empty() && !starts_block(t) && !(t[0] == b'<' && html::starts_html_block(t));
     }
 }
 
@@ -1389,5 +1400,107 @@ mod tests {
     fn hard_breaks_and_escapes() {
         check("a  \nb", "<p>a<br />\nb</p>");
         check(r"\*not em\*", "<p>*not em*</p>");
+    }
+
+    // ---- regressions found in review (REVIEW.md), kept as tests ----
+
+    #[test]
+    fn utf8_survives_the_fast_paths() {
+        // a perf commit once pushed multi-byte text byte-as-char
+        check("café & bar", "<p>café &amp; bar</p>");
+        check("Grüße <3", "<p>Grüße &lt;3</p>");
+        check("**日本** x", "<p><strong>日本</strong> x</p>");
+        check("a é b\n\n*é*", "<p>a é b</p>\n<p><em>é</em></p>");
+    }
+
+    #[test]
+    fn nul_becomes_replacement_char() {
+        // spec 2.3 insecure characters
+        check("a\0b", "<p>a\u{FFFD}b</p>");
+        check("\0", "<p>\u{FFFD}</p>");
+    }
+
+    #[test]
+    fn crlf_input() {
+        // line endings normalize to \n, so no \r ever reaches the output
+        check("---\r\n", "<hr />");
+        check("a\r\nb", "<p>a\nb</p>");
+        check("x\r\n\r\ny", "<p>x</p>\n<p>y</p>");
+        check("```\r\na\r\n```\r\n", "<pre><code>a\n</code></pre>\n");
+        check("a\\\r\nb", "<p>a<br />\nb</p>");
+        check("a\rb", "<p>a\nb</p>"); // lone CR is a line ending too
+    }
+
+    #[test]
+    fn strikethrough_counts() {
+        // ~~ is a deliberate GFM extension; unmatched runs stay literal
+        check("~~x~~", "<p><del>x</del></p>");
+        check("approx ~~ 5", "<p>approx ~~ 5</p>");
+        check("~one tilde~", "<p>~one tilde~</p>");
+        // a tilde fence's info string may contain tildes (only backtick
+        // fences forbid backticks), and ~~~ alone is a fence, not a delim
+        check("~~~fence~~~\nx\n~~~", "<pre><code class=\"language-fence~~~\">x\n</code></pre>");
+        check("~~~\nx\n~~~", "<pre><code>x\n</code></pre>");
+    }
+
+    #[test]
+    fn lazy_marker_never_leaks_or_eats() {
+        check("a\n\x01# b", "<p>a\n\u{01}# b</p>");
+        // a type-7 html block inside a quote is not lazily continued: the
+        // plain text line ends the quote (cmark agrees)
+        check("> <span>\nfoo", "<blockquote>\n<span>\n</blockquote>\n<p>foo</p>");
+        check("> a\n\n> b", "<blockquote>\n<p>a</p>\n</blockquote>\n<blockquote>\n<p>b</p>\n</blockquote>");
+    }
+
+    #[test]
+    fn tiny_inputs_do_not_panic() {
+        // the delim_class overflow needed exactly this shape
+        check("*a~~b", "<p>*a~~b</p>");
+        for s in ["", "\n", " ", "~", "~~", "*~~_", "_~~*", "[](", "![", ">", "\u{1}", "\u{2}"] {
+            let _ = to_html(s);
+        }
+    }
+
+    #[test]
+    fn pathological_inputs_terminate() {
+        // each of these was quadratic-to-cubic (seconds) or overflowed
+        let cases = [
+            ("- ".repeat(2000) + "a"),
+            ("*a* ".repeat(20000)),
+            ("*a".repeat(20000)),
+            ("[".to_string() + &"][[".repeat(20000)),
+            ("[](".repeat(20000)),
+            ("<http://".repeat(20000)),
+            (">".repeat(20000) + "a"),
+            ("> - ".repeat(10000) + "a"),
+            ("*".repeat(10000) + "a" + &"*".repeat(10000)),
+            ("![".repeat(5000) + "a" + &"](i)".repeat(5000)),
+        ];
+        for c in &cases {
+            let t = std::time::Instant::now();
+            let out = to_html(c);
+            assert!(!out.is_empty());
+            // debug builds are ~30x slower than release; this is a
+            // termination/panic guard, not a perf benchmark
+            assert!(t.elapsed().as_secs() < 20, "slow: {} bytes", c.len());
+        }
+    }
+
+    #[test]
+    fn random_bytes_never_panic() {
+        // deterministic fuzz over a markdown-heavy alphabet
+        let alpha = b"*_~[]()<>`\\#!\"'&;: \n\t-abz.\x01\x00/\xFF";
+        let mut st: u64 = 0x243F6A8885A308D3;
+        for _ in 0..20000 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let n = (st >> 59) as usize; // 0..31 bytes
+            let mut s = String::new();
+            let mut r = st;
+            for _ in 0..n {
+                r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s.push(alpha[(r >> 33) as usize % alpha.len()] as char);
+            }
+            let _ = to_html(&s);
+        }
     }
 }
