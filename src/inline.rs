@@ -246,7 +246,8 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mode: Esc) {
                 }
                 // decoded text is content again: HTML-special results
                 // (&lt;, &amp, &#60;) must go back escaped
-                for c in decoded.chars() {
+                let dtxt = unsafe { std::str::from_utf8_unchecked(decoded.bytes()) };
+                for c in dtxt.chars() {
                     match c {
                         '&' => out.push_str("&amp;"),
                         '<' => out.push_str("&lt;"),
@@ -1415,7 +1416,7 @@ fn encode_dest(out: &mut String, s: &[u8]) {
     while i < s.len() {
         if s[i] == b'&' {
             if let Some((consumed, decoded)) = try_entity(&s[i..]) {
-                for &b in decoded.as_bytes() {
+                for &b in decoded.bytes() {
                     push_url_byte(out, b);
                 }
                 i += consumed;

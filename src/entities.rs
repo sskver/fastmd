@@ -6,7 +6,6 @@
 // us to escape data that is byte-exact reference material
 #![allow(clippy::invisible_characters)]
 
-use std::borrow::Cow;
 
 include!("entities_table.rs");
 
@@ -30,7 +29,24 @@ const fn build_index() -> [u16; 257] {
 
 /// Try to parse a character reference at the start of `s` (s[0] == '&').
 /// Returns (bytes consumed, decoded text).
-pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Cow<'static, str>)> {
+/// a decoded character reference: borrowed from the table, or the utf8
+/// bytes of a numeric codepoint (no allocation either way)
+pub(crate) enum Dec {
+    Named(&'static str),
+    Num([u8; 4], usize),
+}
+
+impl Dec {
+    #[inline]
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match self {
+            Dec::Named(s) => s.as_bytes(),
+            Dec::Num(b, n) => &b[..*n],
+        }
+    }
+}
+
+pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Dec)> {
     if s.len() < 3 {
         return None;
     }
@@ -53,7 +69,9 @@ pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Cow<'static, str>)> {
             Some(c) if c != '\0' => c,
             _ => '\u{FFFD}',
         };
-        Some((i + 1, Cow::Owned(ch.to_string())))
+        let mut buf = [0u8; 4];
+        let n = ch.encode_utf8(&mut buf).len();
+        Some((i + 1, Dec::Num(buf, n)))
     } else if s[1].is_ascii_alphabetic() {
         let lo = FIRST_IDX[s[1] as usize] as usize;
         let hi = FIRST_IDX[s[1] as usize + 1] as usize;
@@ -72,7 +90,7 @@ pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Cow<'static, str>)> {
         let rel = NAMED_ENTITIES[lo..hi]
             .binary_search_by(|(n, _)| n.as_bytes().cmp(name.as_bytes()))
             .ok()?;
-        Some((i + 1, Cow::Borrowed(NAMED_ENTITIES[lo + rel].1)))
+        Some((i + 1, Dec::Named(NAMED_ENTITIES[lo + rel].1)))
     } else {
         None
     }

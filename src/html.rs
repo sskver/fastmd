@@ -348,6 +348,11 @@ pub(crate) fn html_block(
         _ => End::Blank,
     };
     let close_tag: &[u8] = if ty == 1 { type1_tag(rest).unwrap() } else { b"" };
+    // built once, not per line: "</" + the type-1 tag name to watch for
+    let mut close_buf = [0u8; 16];
+    close_buf[..2].copy_from_slice(b"</");
+    close_buf[2..2 + close_tag.len()].copy_from_slice(close_tag);
+    let close_pat: &[u8] = &close_buf[..2 + close_tag.len()];
 
     let mut l = Some(line);
     loop {
@@ -362,10 +367,7 @@ pub(crate) fn html_block(
         c.out.push('\n');
         let done = match &end {
             End::Contains(seq) => std::str::from_utf8(cur).is_ok_and(|s| s.contains(seq)),
-            End::CiTags => {
-                let close = [b"</".as_slice(), close_tag].concat();
-                contains_ci(cur, &close)
-            }
+            End::CiTags => contains_ci(cur, &close_pat),
             End::Blank => false,
         };
         if done || *pos >= n {
