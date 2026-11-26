@@ -140,10 +140,13 @@ cargo test --release          # unit + safety + spec + real-post difftests
   against a per-shape cap and the 2n time against a per-shape absolute
   bound. the bound is scaled by the time a prose control takes in the
   same run (prose is linear in any converter, and measured build-
-  independent to within 10%); whether the machine is too busy to measure
-  anything is decided by the **median** growth of the linear rows, which
-  one regressed shape cannot move. a row that trips is timed a second
-  time before it counts
+  independent to within 10%); whether the machine is too busy is decided
+  by that control's *spread* - the gap between its best and median sample,
+  ~1.05 idle against 2.0-2.4 with four cores loaded, re-read after the
+  table - never by any shape's growth, so no regression can talk the guard
+  into skipping itself. a row that trips is timed a second time before it
+  counts, and the median growth of the linear rows is printed as the
+  reader's own tell
 - against the reference `cmark 0.31.2 --unsafe`: every corpus file is
   byte-identical (that includes this README and REVIEW.md), the spec
   suite is 652/652, and a differential fuzz over 6,000 generated
