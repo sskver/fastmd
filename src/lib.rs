@@ -173,6 +173,8 @@ struct Converter {
     paypool: Vec<Box<inline::Pay>>,
     /// bracket-opener index stack, reused across inline scans
     bracketbuf: Vec<usize>,
+    /// emphasis matches for the current inline pass
+    matchbuf: Vec<inline::M>,
     /// scratch for normalized reference labels
     normbuf: Vec<u8>,
     /// inside a tight list item: paragraphs render without <p> wrappers
@@ -186,7 +188,18 @@ struct Converter {
     consumed: usize,
     /// true when no full scan is needed or already done
     scanned: bool,
+    /// container nesting depth of the blocks() recursion; capped so a
+    /// pathological input cannot overflow the stack (see MAX_DEPTH)
+    depth: u32,
 }
+
+/// hard limit on recursion depth for block containers and for inline
+/// link/emphasis nesting. cmark nests arbitrarily deep (its frames are
+/// tiny); our blocks() frame is ~450 bytes, so 1000 levels stay under
+/// 0.5 MB of stack on any thread. past the cap blockquote/list markers
+/// become paragraph text and deep inline wrappers render flattened
+/// (links) or with an empty alt (images) instead of aborting the process
+const MAX_DEPTH: u32 = 1000;
 
 impl Converter {
     fn new(cap: usize, refs: refs::Map, doc: &'static [u8]) -> Self {
@@ -198,12 +211,14 @@ impl Converter {
             nodebuf: Vec::new(),
             paypool: Vec::new(),
             bracketbuf: Vec::new(),
+            matchbuf: Vec::new(),
             normbuf: Vec::new(),
             in_tight: false,
             refs,
             doc,
             consumed: 0,
             scanned: false,
+            depth: 0,
         }
     }
 
@@ -365,8 +380,8 @@ impl Converter {
                 }
             }
 
-            // blockquote
-            if rest[0] == b'>' {
+            // blockquote (at the depth cap the marker is just text)
+            if rest[0] == b'>' && self.depth < MAX_DEPTH {
                 let mark = self.scratch.len();
                 bq_strip(line, indent, &mut self.scratch);
                 self.scratch.push(b'\n');
@@ -415,7 +430,9 @@ impl Converter {
                 let end = self.scratch.len();
                 let buf = std::mem::take(&mut self.scratch);
                 let tight = std::mem::replace(&mut self.in_tight, false);
+                self.depth += 1;
                 self.blocks(&buf[mark..end]);
+                self.depth -= 1;
                 self.in_tight = tight;
                 self.scratch = buf;
                 self.scratch.truncate(mark);
@@ -430,10 +447,12 @@ impl Converter {
                 continue;
             }
 
-            // lists
-            if let Some((ordered, _marker_len, content_off, delim)) = list_marker(rest) {
-                self.list(src, &mut pos, indent, rest, ordered, delim, indent + content_off);
-                continue;
+            // lists (at the depth cap the marker is just text)
+            if self.depth < MAX_DEPTH {
+                if let Some((ordered, _marker_len, content_off, delim)) = list_marker(rest) {
+                    self.list(src, &mut pos, indent, rest, ordered, delim, indent + content_off);
+                    continue;
+                }
             }
 
             // raw HTML block
@@ -745,7 +764,9 @@ impl Converter {
                 self.out.push('\n');
             }
             let saved = std::mem::replace(&mut self.in_tight, !loose);
+            self.depth += 1;
             self.blocks(content);
+            self.depth -= 1;
             self.in_tight = saved;
         }
         self.out.push_str("</li>\n");

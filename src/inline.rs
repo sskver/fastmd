@@ -155,6 +155,57 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
 
 const ESC_SET: [u8; 4] = [b'&', b'<', b'>', b'"'];
 const NL: [u8; 1] = [b'\n'];
+const RP: [u8; 1] = [b')'];
+
+/// first byte equal to `needle` or at or below 0x20, the terminator set
+/// of an autolink scan; a monotone cursor over this turns the scan from
+/// O(rest of input) per '<' into O(1) amortized
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn simd_find_stop(s: &[u8], from: usize, needle: u8) -> usize {
+    use std::arch::x86_64::*;
+    let n = s.len();
+    let mut i = from;
+    unsafe {
+        let vs = _mm_set1_epi8(needle as i8);
+        let flip = _mm_set1_epi8(0x80u8 as i8);
+        let xsp = _mm_set1_epi8((0x20u8 ^ 0x80) as i8);
+        while i + 16 <= n {
+            let ch = _mm_loadu_si128(s.as_ptr().add(i) as *const __m128i);
+            // unsigned ch > 0x20 via signed compare after flipping the top bit
+            let above = _mm_cmpgt_epi8(_mm_xor_si128(ch, flip), xsp);
+            let stop = _mm_or_si128(
+                _mm_cmpeq_epi8(ch, vs),
+                _mm_xor_si128(above, _mm_set1_epi8(-1)),
+            );
+            let bits = _mm_movemask_epi8(stop) as u32;
+            if bits != 0 {
+                return i + bits.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+    }
+    while i < n {
+        if s[i] == needle || s[i] <= 0x20 {
+            return i;
+        }
+        i += 1;
+    }
+    n
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(crate) fn simd_find_stop(s: &[u8], from: usize, needle: u8) -> usize {
+    let mut i = from;
+    while i < s.len() {
+        if s[i] == needle || s[i] <= 0x20 {
+            return i;
+        }
+        i += 1;
+    }
+    s.len()
+}
 
 /// push a verified-UTF-8 run (slices are always split at ASCII bytes)
 #[inline]
@@ -246,25 +297,45 @@ enum Kind {
     Code,     // code span content t[s..e]
     Html,     // raw html passthrough t[s..e]
     Autolink, // autolink inner t[s..e]
-    Link,     // children are the label
-    Image,    // children are the alt
-    Emph,
-    Strong,
-    Del,
+    Link,     // children are nodes[oi+1..e], payload dest/title
+    Image,    // children are nodes[oi+1..e], payload dest/title
     Soft, // soft line break
     Br,   // hard line break
     Open, // literal '[' or '![', n = is_image
 }
 
-/// compact inline node: 32 bytes; the payload (dest/title/children) is
-/// boxed only for the kinds that need it, so text runs and delimiter runs
-/// allocate nothing
+/// one resolved emphasis pair: opener node index, closer node index, and
+/// which wrapper to emit (0=em, 1=strong, 2=del). matches are recorded in
+/// match order, which is closer order (closers are scanned left to right),
+/// and are always properly nested, so each container range owns a
+/// contiguous block of the array.
+#[derive(Clone, Copy)]
+pub(crate) struct M {
+    oi: u32,
+    ci: u32,
+    tag: u8,
+    /// recursion level that produced this match: the captured-range
+    /// post-pass at each level only walks its own entries
+    depth: u32,
+    /// previous entry in the opener's chain (nodes[oi].e is the head).
+    /// matches are recorded inner-first, so the chain walks outer-first,
+    /// which is exactly the order the open tags must be emitted in
+    next: u32,
+}
+
+const NO_NEXT: u32 = u32::MAX;
+
+/// compact inline node: 32 bytes; the payload (dest/title) is boxed only
+/// for links and images, so text runs and delimiter runs allocate nothing.
+/// the node array is append-only: resolving a link turns the opener node
+/// in place into the Link/Image node (children stay where they are, `e`
+/// records where they end), and emphasis matches never move nodes at all.
 pub(crate) struct N {
     k: Kind,
     c: u8,
     flags: u8, // bit0 open, bit1 close, bit2 active, bit3 after
     s: u32,
-    e: u32,
+    e: u32, // Link/Image: index one past the last child node
     n: u32,
     orig: u32,
     pay: Option<Box<Pay>>,
@@ -273,13 +344,18 @@ pub(crate) struct N {
 pub(crate) struct Pay {
     dest: Vec<u8>,
     title: Option<Vec<u8>>,
-    children: Vec<N>,
 }
 
 const F_OPEN: u8 = 1;
 const F_CLOSE: u8 = 2;
 const F_ACTIVE: u8 = 4;
 const F_AFTER: u8 = 8;
+/// set on a closer node once it has matched: `s` then holds its opener's
+/// node index, so later opener searches can hop over the captured range
+const F_SPAN: u8 = 16;
+/// set on delimiters inside a resolved link/image: they belong to the
+/// link's own emphasis pass and are invisible to searches from outside
+const F_LINKED: u8 = 32;
 
 impl N {
     fn new(k: Kind, s: usize, e: usize) -> N {
@@ -326,10 +402,6 @@ impl N {
     fn set_after(&mut self, v: bool) {
         self.flags = (self.flags & !F_AFTER) | ((v as u8) << 3);
     }
-    #[inline]
-    fn pay(&self) -> &Pay {
-        self.pay.as_ref().unwrap()
-    }
     /// grab a Pay box, recycling one from the pool when possible so the
     /// inner Vecs keep their capacity across paragraphs
     #[inline]
@@ -339,24 +411,29 @@ impl N {
                 let mut p = p;
                 p.dest.clear();
                 p.title = None;
-                p.children.clear();
                 p
             }
-            None => Box::new(Pay { dest: Vec::new(), title: None, children: Vec::new() }),
+            None => Box::new(Pay { dest: Vec::new(), title: None }),
         }
     }
 }
 
-/// return every Pay box in the tree to the pool
-fn recycle(nodes: &mut Vec<N>, pool: &mut Vec<Box<Pay>>) {
-    for nd in nodes.iter_mut() {
-        if let Some(mut p) = nd.pay.take() {
-            recycle(&mut p.children, pool);
-            p.children.clear();
-            p.dest.clear();
-            p.title = None;
-            pool.push(p);
+/// return every Pay box in the node range (a link's children) to the pool
+fn recycle(nodes: &mut [N], lo: usize, hi: usize, pool: &mut Vec<Box<Pay>>) {
+    let mut i = lo;
+    while i < hi {
+        if matches!(nodes[i].k, Kind::Link | Kind::Image) {
+            let ce = nodes[i].e as usize;
+            if let Some(mut p) = nodes[i].pay.take() {
+                recycle(nodes, i + 1, ce, pool);
+                p.dest.clear();
+                p.title = None;
+                pool.push(p);
+            }
+            i = ce;
+            continue; // the node at ce is outside the children
         }
+        i += 1;
     }
 }
 
@@ -372,10 +449,16 @@ impl Converter {
         let mut nodes = std::mem::take(&mut self.nodebuf);
         nodes.clear();
         let saw_emph = self.scan_into(t, &mut nodes);
+        let nlen = nodes.len();
         if saw_emph {
-            nodes = process_emphasis(nodes, &mut self.paypool);
+            let mut ms = std::mem::take(&mut self.matchbuf);
+            ms.clear();
+            process_emphasis(&mut nodes, 0, nlen, &mut ms, false, 0);
+            self.emit(t, &mut nodes, &ms, 0, nlen, 0);
+            self.matchbuf = ms;
+        } else {
+            self.emit(t, &mut nodes, &[], 0, nlen, 0);
         }
-        self.emit(t, &mut nodes);
         self.nodebuf = nodes;
     }
 
@@ -391,6 +474,13 @@ impl Converter {
         let mut ts = 0; // text run start
         let mut i = simd_find(t, 0, SCAN_SET);
         let mut saw_emph = false; // any */_ delimiter seen
+        // monotone cursors: the first '>' or control byte (autolink end)
+        // and the first ')' (inline link tail end) at or after `i`. both
+        // let a scan bail in O(1) when its terminator does not exist.
+        // computed lazily (usize::MAX = not yet needed) so documents
+        // without autolinks or `](` never pay for the pre-scan
+        let mut gt = usize::MAX;
+        let mut rp = usize::MAX;
 
         while i < n {
             match t[i] {
@@ -450,6 +540,7 @@ impl Converter {
                     if c == b'~' {
                         // strikethrough: pairs only
                         let mut nd = N::new(Kind::Delim, i, i + k);
+                        nd.e = NO_NEXT; // open-match chain head
                         nd.c = c;
                         nd.n = (k / 2) as u32;
                         nd.orig = k as u32;
@@ -466,6 +557,7 @@ impl Converter {
                         }
                     } else {
                         let mut nd = N::new(Kind::Delim, i, i + k);
+                        nd.e = NO_NEXT; // open-match chain head
                         nd.c = c;
                         nd.n = k as u32;
                         nd.orig = k as u32;
@@ -513,7 +605,10 @@ impl Converter {
                     if i > ts {
                         out.push(N::new(Kind::Text, ts, i));
                     }
-                    match self.try_link(t, out, &mut brackets, i) {
+                    if rp == usize::MAX || rp <= i {
+                        rp = simd_find(t, i, RP);
+                    }
+                    match self.try_link(t, out, &mut brackets, i, rp) {
                         Some(next) => {
                             i = next;
                             ts = i;
@@ -528,7 +623,10 @@ impl Converter {
                     }
                 }
                 b'<' => {
-                    if let Some((node, next)) = self.lt_handler(t, i) {
+                    if gt == usize::MAX || gt <= i {
+                        gt = simd_find_stop(t, i, b'>');
+                    }
+                    if let Some((node, next)) = self.lt_handler(t, i, gt) {
                         if i > ts {
                             out.push(N::new(Kind::Text, ts, i));
                         }
@@ -563,8 +661,8 @@ impl Converter {
         saw_emph
     }
 
-    fn lt_handler(&mut self, t: &[u8], i: usize) -> Option<(N, usize)> {
-        if let Some(next) = self.autolink_bounds(t, i) {
+    fn lt_handler(&mut self, t: &[u8], i: usize, gt: usize) -> Option<(N, usize)> {
+        if let Some(next) = self.autolink_bounds(t, i, gt) {
             return Some((N::new(Kind::Autolink, i + 1, next - 1), next));
         }
         if let Some(next) = html::inline_raw_bounds(t, i) {
@@ -587,6 +685,7 @@ impl Converter {
         out: &mut Vec<N>,
         brackets: &mut Vec<usize>,
         i: usize,
+        rp: usize,
     ) -> Option<usize> {
         let oi = *brackets.last()?;
         if !out[oi].active() {
@@ -602,10 +701,14 @@ impl Converter {
             Ref(std::rc::Rc<refs::Def>),
         }
         let mut matched: Option<(Wk, usize)> = None;
-        // inline form: ( dest [title] )
+        // inline form: ( dest [title] ) - needs a ')' somewhere ahead,
+        // and the cursor says where the first one is
         if matched.is_none() && t.get(i + 1) == Some(&b'(') {
-            if let Some((d, ti, end)) = parse_inline_tail(t, i + 2) {
-                matched = Some((Wk::Inline(d, ti), end));
+            let rp = if rp > i + 1 { rp } else { simd_find(t, i + 2, RP) };
+            if rp < t.len() {
+                if let Some((d, ti, end)) = parse_inline_tail(t, i + 2) {
+                    matched = Some((Wk::Inline(d, ti), end));
+                }
             }
         }
         // reference forms: [label], [], or shortcut
@@ -613,7 +716,7 @@ impl Converter {
             let text_label = &t[label_start..i];
             let mut reflabel: Option<(&[u8], usize)> = None;
             if t.get(i + 1) == Some(&b'[') {
-                if let Some(cl2) = match_bracket(t, i + 1, b'[', b']') {
+                if let Some(cl2) = match_bracket(t, i + 1, b'[', b']', MAX_LABEL) {
                     let lab = &t[i + 2..cl2];
                     if !lab.is_empty() {
                         reflabel = Some((lab, cl2 + 1));
@@ -649,23 +752,29 @@ impl Converter {
                         p.title = def.title.clone();
                     }
                 }
-                p.children.extend(out.drain(oi + 1..));
-                out.remove(oi);
+                // the opener node becomes the link in place: its children
+                // are nodes[oi+1 .. out.len()), recorded in `e`, so nothing
+                // moves and later appends land past the range
                 brackets.pop();
                 if !is_image {
                     for &b in brackets.iter() {
-                        if out[b].n == 0 {
+                        if out[b].k == Kind::Open && out[b].n == 0 {
                             out[b].set_active(false);
                         }
                     }
                 }
-                let mut node = N::new(
-                    if is_image { Kind::Image } else { Kind::Link },
-                    opener_s,
-                    next,
-                );
-                node.pay = Some(p);
-                out.push(node);
+                let ce = out.len() as u32;
+                // delimiters in the label belong to the link, not here
+                for c in out.iter_mut().skip(oi + 1) {
+                    if c.k == Kind::Delim {
+                        c.flags |= F_LINKED;
+                    }
+                }
+                let nd = &mut out[oi];
+                nd.k = if is_image { Kind::Image } else { Kind::Link };
+                nd.s = opener_s as u32;
+                nd.e = ce;
+                nd.pay = Some(p);
                 Some(next)
             }
             None => {
@@ -695,11 +804,10 @@ impl Converter {
     }
 
     /// autolink `<https://...>` or `<foo@bar.baz>`; returns index past `>`.
-    fn autolink_bounds(&self, t: &[u8], i: usize) -> Option<usize> {
-        let mut j = i + 1;
-        while j < t.len() && t[j] != b'>' && t[j] > b' ' {
-            j += 1;
-        }
+    /// `gt` is the cursor for the first terminator (byte <= 0x20 or '>')
+    /// at or after i: the scan cannot stop anywhere else, so it is skipped
+    fn autolink_bounds(&self, t: &[u8], i: usize, gt: usize) -> Option<usize> {
+        let j = if gt > i { gt } else { simd_find_stop(t, i + 1, b'>') };
         if j >= t.len() || t[j] != b'>' {
             return None;
         }
@@ -726,10 +834,32 @@ impl Converter {
     // emit
     // ----------------------------------------------------------------
 
-    fn emit(&mut self, t: &[u8], nodes: &mut [N]) {
-        for nd in nodes.iter_mut() {
+    /// walk the flat node range emitting html. emphasis wrappers come from
+    /// the match chains: a closer node heads the run of matches it took
+    /// (its close tags, innermost first) and an opener node heads the
+    /// chain of matches it started (its open tags, outermost first). a
+    /// node's own text comes between the two, which is how cmark orders
+    /// the split remnants of a run that closes one pair and opens another.
+    fn emit(&mut self, t: &[u8], nodes: &mut [N], ms: &[M], lo: usize, hi: usize, depth: u32) {
+        let mut i = lo;
+        while i < hi {
+            // close tags due at this node (innermost first)
+            {
+                let nd = &nodes[i];
+                if nd.k == Kind::Delim && nd.flags & F_SPAN != 0 {
+                    let mut k = nd.s as usize;
+                    while k < ms.len() && ms[k].ci == i as u32 {
+                        self.wrap_tag(ms[k].tag, true);
+                        k += 1;
+                    }
+                }
+            }
+            let nd = &mut nodes[i];
             match nd.k {
-                Kind::Text => escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, ESC_INLINE),
+                Kind::Text => {
+                    let (s, e) = (nd.s as usize, nd.e as usize);
+                    escape_html_to(&t[s..e], &mut self.out, ESC_INLINE);
+                }
                 Kind::Esc => {
                     // escaped punctuation is ordinary text: `"` `<` `>` come
                     // back as entities, never raw
@@ -751,15 +881,19 @@ impl Converter {
                     }
                 }
                 Kind::Code => {
+                    let (s, e) = (nd.s as usize, nd.e as usize);
                     self.out.push_str("<code>");
-                    write_code_content(&mut self.out, &t[nd.s as usize..nd.e as usize]);
+                    write_code_content(&mut self.out, &t[s..e]);
                     self.out.push_str("</code>");
                 }
-                Kind::Html => self.out.push_str(unsafe {
-                    std::str::from_utf8_unchecked(&t[nd.s as usize..nd.e as usize])
-                }),
+                Kind::Html => {
+                    let (s, e) = (nd.s as usize, nd.e as usize);
+                    self.out
+                        .push_str(unsafe { std::str::from_utf8_unchecked(&t[s..e]) });
+                }
                 Kind::Autolink => {
-                    let inner = &t[nd.s as usize..nd.e as usize];
+                    let (s, e) = (nd.s as usize, nd.e as usize);
+                    let inner = &t[s..e];
                     self.out.push_str("<a href=\"");
                     if !has_uri_scheme(inner) {
                         self.out.push_str("mailto:");
@@ -774,7 +908,14 @@ impl Converter {
                     self.out.push_str("</a>");
                 }
                 Kind::Link => {
-                    let mut p = nd.pay.take().unwrap();
+                    if depth >= super::MAX_DEPTH {
+                        // too deep for another frame: render the label
+                        // inline without the <a> wrapper
+                        i += 1;
+                        continue;
+                    }
+                    let ce = nd.e as usize;
+                    let p = nd.pay.take().unwrap();
                     self.out.push_str("<a href=\"");
                     encode_dest(&mut self.out, &p.dest);
                     self.out.push('"');
@@ -782,54 +923,65 @@ impl Converter {
                         self.emit_title(ti);
                     }
                     self.out.push('>');
-                    self.emit(t, &mut p.children);
+                    self.emit(t, &mut *nodes, ms, i + 1, ce, depth + 1);
                     self.out.push_str("</a>");
                     self.reclaim(p);
+                    i = ce;
+                    continue;
                 }
                 Kind::Image => {
-                    let mut p = nd.pay.take().unwrap();
+                    let ce = nd.e as usize;
+                    let p = nd.pay.take().unwrap();
                     self.out.push_str("<img src=\"");
                     encode_dest(&mut self.out, &p.dest);
                     self.out.push_str("\" alt=\"");
-                    self.emit_alt(t, &p.children);
+                    self.emit_alt(t, nodes, i + 1, ce, depth + 1);
                     self.out.push('"');
                     if let Some(ti) = &p.title {
                         self.emit_title(ti);
                     }
                     self.out.push_str(" />");
-                    recycle(&mut p.children, &mut self.paypool);
+                    recycle(nodes, i + 1, ce, &mut self.paypool);
                     self.reclaim(p);
-                }
-                Kind::Emph => {
-                    let mut p = nd.pay.take().unwrap();
-                    self.out.push_str("<em>");
-                    self.emit(t, &mut p.children);
-                    self.out.push_str("</em>");
-                    self.reclaim(p);
-                }
-                Kind::Strong => {
-                    let mut p = nd.pay.take().unwrap();
-                    self.out.push_str("<strong>");
-                    self.emit(t, &mut p.children);
-                    self.out.push_str("</strong>");
-                    self.reclaim(p);
-                }
-                Kind::Del => {
-                    let mut p = nd.pay.take().unwrap();
-                    self.out.push_str("<del>");
-                    self.emit(t, &mut p.children);
-                    self.out.push_str("</del>");
-                    self.reclaim(p);
+                    i = ce;
+                    continue;
                 }
                 Kind::Soft => self.out.push('\n'),
                 Kind::Br => self.out.push_str("<br />\n"),
             }
+            // open tags started at this node (outermost first)
+            if nodes[i].k == Kind::Delim {
+                let mut k = nodes[i].e;
+                while k != NO_NEXT {
+                    let m = &ms[k as usize];
+                    self.wrap_tag(m.tag, false);
+                    k = m.next;
+                }
+            }
+            i += 1;
         }
     }
 
     #[inline]
+    fn wrap_tag(&mut self, tag: u8, close: bool) {
+        let s: &str = match (tag, close) {
+            (0, false) => "<em>",
+            (0, true) => "</em>",
+            (1, false) => "<strong>",
+            (1, true) => "</strong>",
+            _ => {
+                if close {
+                    "</del>"
+                } else {
+                    "<del>"
+                }
+            }
+        };
+        self.out.push_str(s);
+    }
+
+    #[inline]
     fn reclaim(&mut self, mut p: Box<Pay>) {
-        p.children.clear();
         p.dest.clear();
         p.title = None;
         self.paypool.push(p);
@@ -842,9 +994,16 @@ impl Converter {
     }
 
     /// image alt: the plain text content of the children, escaped for an
-    /// attribute (links inside contribute their text, not markup)
-    fn emit_alt(&mut self, t: &[u8], nodes: &[N]) {
-        for nd in nodes {
+    /// attribute (links inside contribute their text, not markup).
+    /// emphasis wrappers contribute nothing: their remaining delimiter
+    /// chars are already in the node counts.
+    fn emit_alt(&mut self, t: &[u8], nodes: &[N], lo: usize, hi: usize, depth: u32) {
+        if depth >= super::MAX_DEPTH {
+            return; // deeper content contributes nothing to this alt
+        }
+        let mut i = lo;
+        while i < hi {
+            let nd = &nodes[i];
             match nd.k {
                 Kind::Text => {
                     escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, ESC_TITLE)
@@ -871,13 +1030,15 @@ impl Converter {
                     &mut self.out,
                     ESC_TITLE,
                 ),
-                Kind::Link
-                | Kind::Image
-                | Kind::Emph
-                | Kind::Strong
-                | Kind::Del => self.emit_alt(t, &nd.pay().children),
+                Kind::Link | Kind::Image => {
+                    let ce = (nd.e as usize).min(hi);
+                    self.emit_alt(t, nodes, i + 1, ce, depth + 1);
+                    i = ce;
+                    continue; // the node at ce is a sibling, not a child
+                }
                 Kind::Soft | Kind::Br => self.out.push(' '),
             }
+            i += 1;
         }
     }
 }
@@ -900,11 +1061,38 @@ fn delim_class(nd: &N) -> usize {
     base + if nd.open() { 3 } else { 0 } + (nd.orig % 3) as usize
 }
 
-fn process_emphasis(mut nodes: Vec<N>, pool: &mut Vec<Box<Pay>>) -> Vec<N> {
+/// resolve emphasis within nodes[lo..hi], appending matches (in match
+/// order) to `ms`. no nodes move: openers and closers just lose characters
+/// from `n`, and the wrapper tags live in the match list, emitted by
+/// `emit` at the opener/closer positions. link/image children form their
+/// own ranges and get their own opener stack, exactly like cmark's
+/// per-container recursion.
+/// `own_linked`: F_LINKED marks delimiters captured by a resolved link.
+/// inside that link's own range they are the local delimiters again, so
+/// the recursion into a link passes true; everywhere else they hide.
+fn process_emphasis(
+    nodes: &mut [N],
+    lo: usize,
+    hi: usize,
+    ms: &mut Vec<M>,
+    own_linked: bool,
+    depth: u32,
+) {
+    if depth >= super::MAX_DEPTH {
+        return; // deeper delimiters stay literal rather than overflow
+    }
     let mut bottom = [-1isize; 18];
-    let mut ci = 0;
-    while ci < nodes.len() {
-        if nodes[ci].k != Kind::Delim || !nodes[ci].close() {
+    let mstart = ms.len(); // this level's entries start here
+    let mut ci = lo;
+    while ci < hi {
+        let ck = nodes[ci].k;
+        if ck == Kind::Link || ck == Kind::Image {
+            let ce = (nodes[ci].e as usize).min(hi);
+            process_emphasis(nodes, ci + 1, ce, ms, true, depth + 1);
+            ci = ce;
+            continue;
+        }
+        if ck != Kind::Delim || !nodes[ci].close() || nodes[ci].n == 0 {
             ci += 1;
             continue;
         }
@@ -912,20 +1100,41 @@ fn process_emphasis(mut nodes: Vec<N>, pool: &mut Vec<Box<Pay>>) -> Vec<N> {
         let floor = bottom[delim_class(&nodes[ci])];
         let mut found = None;
         let mut j = ci;
-        while j > 0 {
+        'search: while j > lo {
             j -= 1;
             if j as isize <= floor {
                 break;
             }
-            let od = &nodes[j];
-            if od.k != Kind::Delim || !od.open() || od.c != c {
-                continue;
-            }
-            let odd_match = (nodes[ci].open() || od.close())
-                && nodes[ci].orig % 3 != 0
-                && (od.orig + nodes[ci].orig) % 3 == 0;
-            if !odd_match {
-                found = Some(j);
+            loop {
+                let od = &nodes[j];
+                if od.k == Kind::Delim
+                    && od.open()
+                    && od.c == c
+                    && od.n != 0
+                    && (own_linked || od.flags & F_LINKED == 0)
+                {
+                    let odd_match = (nodes[ci].open() || od.close())
+                        && nodes[ci].orig % 3 != 0
+                        && (od.orig + nodes[ci].orig) % 3 == 0;
+                    if !odd_match {
+                        found = Some(j);
+                        break 'search;
+                    }
+                }
+                // j is the closer of an already matched pair: everything
+                // between it and its opener is captured (the old drain),
+                // hop to the outermost opener and re-check there
+                if od.k == Kind::Delim && od.flags & F_SPAN != 0 {
+                    let mut k = od.s as usize;
+                    while k + 1 < ms.len() && ms[k + 1].ci == j as u32 {
+                        k += 1;
+                    }
+                    let p = ms[k].oi as usize;
+                    if p < j {
+                        j = p;
+                        continue;
+                    }
+                }
                 break;
             }
         }
@@ -946,54 +1155,48 @@ fn process_emphasis(mut nodes: Vec<N>, pool: &mut Vec<Box<Pay>>) -> Vec<N> {
         } else {
             1
         };
-        let chars = if c == b'~' { 2 } else { used };
-        let mut p = N::new_pay(pool);
-        p.children.extend(nodes.drain(oi + 1..ci));
-        ci = oi + 1;
-
-        let ws = nodes[oi].e - chars as u32;
-        let we = nodes[ci].s + chars as u32;
-        nodes[oi].e = ws;
-        nodes[oi].n -= used as u32;
-        nodes[ci].s = we;
-        nodes[ci].n -= used as u32;
-
-        let kind = if c == b'~' {
-            Kind::Del
+        let tag = if c == b'~' {
+            2
         } else if used == 2 {
-            Kind::Strong
+            1
         } else {
-            Kind::Emph
+            0
         };
-        let mut wrapper = N::new(kind, ws as usize, we as usize);
-        wrapper.pay = Some(p);
-
-        let closer_gone = nodes[ci].n == 0;
-        if closer_gone {
-            nodes.remove(ci);
+        nodes[oi].n -= used as u32;
+        nodes[ci].n -= used as u32;
+        // the closer's `s` heads its run of matches (entries with equal
+        // ci, always consecutive in ms); the run's last entry holds the
+        // outermost opener that later searches hop to
+        if nodes[ci].flags & F_SPAN == 0 {
+            nodes[ci].flags |= F_SPAN;
+            nodes[ci].s = ms.len() as u32;
         }
-        let opener_gone = nodes[oi].n == 0;
-        if opener_gone {
-            nodes.remove(oi);
-        }
-        let at = if opener_gone { oi } else { oi + 1 };
-        nodes.insert(at, wrapper);
-        ci = at + 1;
-    }
-
-    // recurse into containers
-    for nd in nodes.iter_mut() {
-        if matches!(nd.k, Kind::Link | Kind::Image | Kind::Emph | Kind::Strong | Kind::Del) {
-            if let Some(p) = nd.pay.as_mut() {
-                if !p.children.is_empty() {
-                    let ch = std::mem::take(&mut p.children);
-                    p.children = process_emphasis(ch, pool);
-                }
-            }
+        let head = nodes[oi].e;
+        nodes[oi].e = ms.len() as u32;
+        ms.push(M { oi: oi as u32, ci: ci as u32, tag, depth, next: head });
+        // a closer with characters left can match again immediately
+        if nodes[ci].n == 0 {
+            ci += 1;
         }
     }
-    nodes
+
+    // resolve delimiters captured inside each matched pair, outer pairs
+    // first: those nodes are still in the array, hidden from this range's
+    // searches by the hop above. entries written by deeper levels (link
+    // ranges during the walk, pairs below) carry a larger depth and are
+    // skipped here, so nothing is processed twice
+    let mend = ms.len();
+    for k in (mstart..mend).rev() {
+        if ms[k].depth != depth {
+            continue;
+        }
+        let (a, b) = (ms[k].oi as usize, ms[k].ci as usize);
+        if b - a > 1 {
+            process_emphasis(nodes, a + 1, b, ms, own_linked, depth + 1);
+        }
+    }
 }
+
 
 // ----------------------------------------------------------------------
 // scan helpers
@@ -1108,11 +1311,17 @@ fn code_bounds(t: &[u8], i: usize, close: usize) -> (usize, usize) {
     (cs, ce)
 }
 
-fn match_bracket(t: &[u8], i: usize, open: u8, close: u8) -> Option<usize> {
+/// cmark's MAX_LINK_LABEL_LENGTH: a link label longer than this never
+/// matches, so the search for the closing bracket stops instead of
+/// running to the end of the input
+const MAX_LABEL: usize = 1000;
+
+fn match_bracket(t: &[u8], i: usize, open: u8, close: u8, limit: usize) -> Option<usize> {
+    let end = (i + limit).min(t.len());
     // fast path: the common case has no nesting, no escapes and no other
     // bracket type between - the first `close` byte found is the match
     let j = simd_find(t, i, [close; 1]);
-    if j < t.len()
+    if j < end
         && !t[i + 1..j].contains(&open)
         && !t[i + 1..j].contains(&b'\\')
         && (j == 0 || t[j - 1] != b'\\')
@@ -1121,7 +1330,7 @@ fn match_bracket(t: &[u8], i: usize, open: u8, close: u8) -> Option<usize> {
     }
     let mut depth = 0usize;
     let mut j = i;
-    while j < t.len() {
+    while j < end {
         match t[j] {
             b'\\' if j + 1 < t.len() => j += 2,
             b if b == open => {
