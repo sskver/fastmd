@@ -1,0 +1,2109 @@
+{
+ "about": "golden regression cases from the fastmd review, rounds 1-6. 'expected' is cmark 0.31.2 --unsafe output. status: match (must equal expected after normalization), known_open (open finding: expected to differ, reported as XFAIL, XPASS when fixed), accepted (a deliberate difference; see 'kind').",
+ "cmark_version": "cmark 0.31.2 - CommonMark converter",
+ "cases": [
+  {
+   "id": "r1-panic-tilde",
+   "finding": "R1-1",
+   "markdown": "*a~~b",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>*a~~b</p>\n"
+  },
+  {
+   "id": "r1-panic-tilde-2",
+   "finding": "R1-1",
+   "markdown": "x_a~~b",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>x_a~~b</p>\n"
+  },
+  {
+   "id": "r1-utf8-cafe",
+   "finding": "R1-2",
+   "markdown": "caf\u00e9 & bar",
+   "status": "match",
+   "expected": "<p>caf\u00e9 &amp; bar</p>\n"
+  },
+  {
+   "id": "r1-utf8-gruesse",
+   "finding": "R1-2",
+   "markdown": "Gr\u00fc\u00dfe <3",
+   "status": "match",
+   "expected": "<p>Gr\u00fc\u00dfe &lt;3</p>\n"
+  },
+  {
+   "id": "r1-utf8-cjk",
+   "finding": "R1-2",
+   "markdown": "\u65e5\u672c & x",
+   "status": "match",
+   "expected": "<p>\u65e5\u672c &amp; x</p>\n"
+  },
+  {
+   "id": "r1-utf8-naive",
+   "finding": "R1-2",
+   "markdown": "na\u00efve \"quote\"",
+   "status": "match",
+   "expected": "<p>na\u00efve &quot;quote&quot;</p>\n"
+  },
+  {
+   "id": "r1-utf8-strong",
+   "finding": "R1-2",
+   "markdown": "**\u65e5\u672c** x",
+   "status": "match",
+   "expected": "<p><strong>\u65e5\u672c</strong> x</p>\n"
+  },
+  {
+   "id": "r1-alt-autolink-xss",
+   "finding": "R1-4",
+   "markdown": "![<http://a/\"onerror=\"alert(1)>](i.png)",
+   "status": "match",
+   "expected": "<p><img src=\"i.png\" alt=\"http://a/&quot;onerror=&quot;alert(1)\" /></p>\n"
+  },
+  {
+   "id": "r1-alt-raw-html",
+   "finding": "R1-4",
+   "markdown": "![<b>x</b>](i.png)",
+   "status": "match",
+   "expected": "<p><img src=\"i.png\" alt=\"&lt;b&gt;x&lt;/b&gt;\" /></p>\n"
+  },
+  {
+   "id": "r1-alt-attr-quote",
+   "finding": "R1-4",
+   "markdown": "![<x y='\"onerror=alert(1) z'>](i.png)",
+   "status": "match",
+   "expected": "<p><img src=\"i.png\" alt=\"&lt;x y='&quot;onerror=alert(1) z'&gt;\" /></p>\n"
+  },
+  {
+   "id": "r1-href-amp",
+   "finding": "R1-5",
+   "markdown": "[a](?x=1&y=2)",
+   "status": "match",
+   "expected": "<p><a href=\"?x=1&amp;y=2\">a</a></p>\n"
+  },
+  {
+   "id": "r1-href-amp-colon",
+   "finding": "R1-5",
+   "markdown": "[a](javascript&amp;colon;alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"javascript&amp;colon;alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-autolink-amp",
+   "finding": "R1-5",
+   "markdown": "<http://x/?a&b>",
+   "status": "match",
+   "expected": "<p><a href=\"http://x/?a&amp;b\">http://x/?a&amp;b</a></p>\n"
+  },
+  {
+   "id": "r1-href-angle-amp",
+   "finding": "R1-5",
+   "markdown": "[a](<a&b>)",
+   "status": "match",
+   "expected": "<p><a href=\"a&amp;b\">a</a></p>\n"
+  },
+  {
+   "id": "r1-nul",
+   "finding": "R1-5",
+   "markdown": "a\u0000b\n",
+   "status": "match",
+   "expected": "<p>a\ufffdb</p>\n"
+  },
+  {
+   "id": "r1-spec-112",
+   "finding": "R1-6",
+   "markdown": "    chunk1\n      \n      chunk2\n",
+   "status": "match",
+   "expected": "<pre><code>chunk1\n  \n  chunk2\n</code></pre>\n"
+  },
+  {
+   "id": "r1-spec-649",
+   "finding": "R1-6",
+   "markdown": "foo \n baz\n",
+   "status": "match",
+   "expected": "<p>foo\nbaz</p>\n"
+  },
+  {
+   "id": "r1-crlf-doc",
+   "finding": "R1-8",
+   "markdown": "# Title\r\n\r\nSome *text*\r\nmore\r\n\r\n---\r\n\r\n```rust\r\nfn x() {}\r\n```\r\n\r\nSetext\r\n===\r\n\r\n> q\r\n\r\n- a\r\n- b\r\n",
+   "status": "match",
+   "expected": "<h1>Title</h1>\n<p>Some <em>text</em>\nmore</p>\n<hr />\n<pre><code class=\"language-rust\">fn x() {}\n</code></pre>\n<h1>Setext</h1>\n<blockquote>\n<p>q</p>\n</blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n"
+  },
+  {
+   "id": "r1-crlf-break",
+   "finding": "R1-8",
+   "markdown": "a  \r\nb\r\n",
+   "status": "match",
+   "expected": "<p>a<br />\nb</p>\n"
+  },
+  {
+   "id": "r1-crlf-hr",
+   "finding": "R1-8",
+   "markdown": "---\r\n",
+   "status": "match",
+   "expected": "<hr />\n"
+  },
+  {
+   "id": "r1-refs-div",
+   "finding": "R1-9",
+   "markdown": "[foo]\n\n<div>\n[foo]: /url\n</div>\n",
+   "status": "match",
+   "expected": "<p>[foo]</p>\n<div>\n[foo]: /url\n</div>\n"
+  },
+  {
+   "id": "r1-refs-comment",
+   "finding": "R1-9",
+   "markdown": "[foo]\n\n<!--\n[foo]: /url\n-->\n",
+   "status": "match",
+   "expected": "<p>[foo]</p>\n<!--\n[foo]: /url\n-->\n"
+  },
+  {
+   "id": "r1-refs-fence-quote",
+   "finding": "R1-9",
+   "markdown": "[foo]\n\n> ```\n> [foo]: /url\n> ```\n",
+   "status": "match",
+   "expected": "<p>[foo]</p>\n<blockquote>\n<pre><code>[foo]: /url\n</code></pre>\n</blockquote>\n"
+  },
+  {
+   "id": "r1-marker-1",
+   "finding": "R1-10",
+   "markdown": "a\n\u0001# b\n",
+   "status": "match",
+   "expected": "<p>a\n\u0001# b</p>\n"
+  },
+  {
+   "id": "r1-marker-2",
+   "finding": "R1-10",
+   "markdown": "> a\n\u0001b\n",
+   "status": "match",
+   "expected": "<blockquote>\n<p>a\n\u0001b</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r1-marker-span",
+   "finding": "R1-10",
+   "markdown": "> <span>\nfoo\n",
+   "status": "match",
+   "expected": "<blockquote>\n<span>\n</blockquote>\n<p>foo</p>\n"
+  },
+  {
+   "id": "r1-marker-mid",
+   "finding": "R1-10",
+   "markdown": "a\u0001b\n",
+   "status": "match",
+   "expected": "<p>a\u0001b</p>\n"
+  },
+  {
+   "id": "r1-paren-title",
+   "finding": "R1-11",
+   "markdown": "[a](u (t(x)))",
+   "status": "match",
+   "expected": "<p>[a](u (t(x)))</p>\n"
+  },
+  {
+   "id": "r1-paren-title-xss",
+   "finding": "R1-11",
+   "markdown": "[a](u (x\" onmouseover=\"alert(1)))",
+   "status": "match",
+   "expected": "<p>[a](u (x&quot; onmouseover=&quot;alert(1)))</p>\n"
+  },
+  {
+   "id": "r1-backslash-break-space",
+   "finding": "R1-11",
+   "markdown": "#1.:2) a# \\\nx",
+   "status": "match",
+   "expected": "<p>#1.:2) a# <br />\nx</p>\n"
+  },
+  {
+   "id": "r1-strike-0",
+   "finding": "R1-7",
+   "markdown": "approx ~~ 5",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>approx ~~ 5</p>\n"
+  },
+  {
+   "id": "r1-strike-1",
+   "finding": "R1-7",
+   "markdown": "~~a~~",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>~~a~~</p>\n"
+  },
+  {
+   "id": "r1-strike-2",
+   "finding": "R1-7",
+   "markdown": "cost ~~$5",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>cost ~~$5</p>\n"
+  },
+  {
+   "id": "r1-strike-3",
+   "finding": "R1-7",
+   "markdown": "~x~",
+   "status": "match",
+   "expected": "<p>~x~</p>\n"
+  },
+  {
+   "id": "r1-strike-4",
+   "finding": "R1-7",
+   "markdown": "~~a~~ *b*",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>~~a~~ <em>b</em></p>\n"
+  },
+  {
+   "id": "r1-strike-5",
+   "finding": "R1-7",
+   "markdown": "a ~~b~~ c\n",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>a ~~b~~ c</p>\n"
+  },
+  {
+   "id": "r1-safety-00",
+   "finding": "R1-5",
+   "markdown": "[a](javascript:alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"javascript:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-01",
+   "finding": "R1-5",
+   "markdown": "[a](JaVaScRiPt:alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"JaVaScRiPt:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-02",
+   "finding": "R1-5",
+   "markdown": "[a](vbscript:msgbox(1))",
+   "status": "match",
+   "expected": "<p><a href=\"vbscript:msgbox(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-03",
+   "finding": "R1-5",
+   "markdown": "[a](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)",
+   "status": "match",
+   "expected": "<p><a href=\"data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-04",
+   "finding": "R1-5",
+   "markdown": "![a](data:image/png;base64,AAAA)",
+   "status": "match",
+   "expected": "<p><img src=\"data:image/png;base64,AAAA\" alt=\"a\" /></p>\n"
+  },
+  {
+   "id": "r1-safety-05",
+   "finding": "R1-5",
+   "markdown": "[a](javascript&colon;alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"javascript:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-06",
+   "finding": "R1-5",
+   "markdown": "[a](javascript&#58;alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"javascript:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-07",
+   "finding": "R1-5",
+   "markdown": "[a](java&#x09;script:alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"java%09script:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-08",
+   "finding": "R1-5",
+   "markdown": "[a](<java\tscript:alert(1)>)",
+   "status": "match",
+   "expected": "<p><a href=\"java%09script:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-09",
+   "finding": "R1-5",
+   "markdown": "[a](%6Aavascript:alert(1))",
+   "status": "match",
+   "expected": "<p><a href=\"%6Aavascript:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-10",
+   "finding": "R1-5",
+   "markdown": "[a](<\u0001javascript:alert(1)>)",
+   "status": "match",
+   "expected": "<p><a href=\"%01javascript:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-11",
+   "finding": "R1-5",
+   "markdown": "<javascript:alert(1)>",
+   "status": "match",
+   "expected": "<p><a href=\"javascript:alert(1)\">javascript:alert(1)</a></p>\n"
+  },
+  {
+   "id": "r1-safety-12",
+   "finding": "R1-5",
+   "markdown": "<JAVASCRIPT:alert(1)>",
+   "status": "match",
+   "expected": "<p><a href=\"JAVASCRIPT:alert(1)\">JAVASCRIPT:alert(1)</a></p>\n"
+  },
+  {
+   "id": "r1-safety-13",
+   "finding": "R1-5",
+   "markdown": "[a][r]\n\n[r]: javascript:alert(1)",
+   "status": "match",
+   "expected": "<p><a href=\"javascript:alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-14",
+   "finding": "R1-5",
+   "markdown": "[a](u 'x\" onmouseover=\"alert(1)')",
+   "status": "match",
+   "expected": "<p><a href=\"u\" title=\"x&quot; onmouseover=&quot;alert(1)\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-15",
+   "finding": "R1-5",
+   "markdown": "![x\" onerror=\"alert(1)](y)",
+   "status": "match",
+   "expected": "<p><img src=\"y\" alt=\"x&quot; onerror=&quot;alert(1)\" /></p>\n"
+  },
+  {
+   "id": "r1-safety-16",
+   "finding": "R1-5",
+   "markdown": "[a](u 'it&#39;s')",
+   "status": "match",
+   "expected": "<p><a href=\"u\" title=\"it's\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-17",
+   "finding": "R1-5",
+   "markdown": "```\" onmouseover=\"x\ncode\n```",
+   "status": "match",
+   "expected": "<pre><code class=\"language-&quot;\">code\n</code></pre>\n"
+  },
+  {
+   "id": "r1-safety-18",
+   "finding": "R1-5",
+   "markdown": "```&quot;onx=1\ncode\n```",
+   "status": "match",
+   "expected": "<pre><code class=\"language-&quot;onx=1\">code\n</code></pre>\n"
+  },
+  {
+   "id": "r1-safety-19",
+   "finding": "R1-5",
+   "markdown": "<script>alert(1)</script>",
+   "status": "match",
+   "expected": "<script>alert(1)</script>\n"
+  },
+  {
+   "id": "r1-safety-20",
+   "finding": "R1-5",
+   "markdown": "<img src=x onerror=alert(1)>",
+   "status": "match",
+   "expected": "<img src=x onerror=alert(1)>\n"
+  },
+  {
+   "id": "r1-safety-21",
+   "finding": "R1-5",
+   "markdown": "a <img src=x onerror=alert(1)> b",
+   "status": "match",
+   "expected": "<p>a <img src=x onerror=alert(1)> b</p>\n"
+  },
+  {
+   "id": "r1-safety-22",
+   "finding": "R1-5",
+   "markdown": "<a href=\"javascript:alert(1)\">x</a>",
+   "status": "match",
+   "expected": "<p><a href=\"javascript:alert(1)\">x</a></p>\n"
+  },
+  {
+   "id": "r1-safety-23",
+   "finding": "R1-5",
+   "markdown": "<!-- --><script>alert(1)</script>",
+   "status": "match",
+   "expected": "<!-- --><script>alert(1)</script>\n"
+  },
+  {
+   "id": "r1-safety-24",
+   "finding": "R1-5",
+   "markdown": "<foo@bar.com\" onmouseover=\"x>",
+   "status": "match",
+   "expected": "<p>&lt;foo@bar.com&quot; onmouseover=&quot;x&gt;</p>\n"
+  },
+  {
+   "id": "r1-safety-25",
+   "finding": "R1-5",
+   "markdown": "<http://x.com/\"onmouseover=\"alert(1)>",
+   "status": "match",
+   "expected": "<p><a href=\"http://x.com/%22onmouseover=%22alert(1)\">http://x.com/&quot;onmouseover=&quot;alert(1)</a></p>\n"
+  },
+  {
+   "id": "r1-safety-26",
+   "finding": "R1-5",
+   "markdown": "[a](</x\" onmouseover=\"x>)",
+   "status": "match",
+   "expected": "<p><a href=\"/x%22%20onmouseover=%22x\">a</a></p>\n"
+  },
+  {
+   "id": "r1-safety-27",
+   "finding": "R1-5",
+   "markdown": "`` ` ``",
+   "status": "match",
+   "expected": "<p><code>`</code></p>\n"
+  },
+  {
+   "id": "r2-badge-1",
+   "finding": "R2-1",
+   "markdown": "[![*a](i) b*](u)",
+   "status": "match",
+   "expected": "<p><a href=\"u\"><img src=\"i\" alt=\"*a\" /> b*</a></p>\n"
+  },
+  {
+   "id": "r2-badge-quote",
+   "finding": "R2-1",
+   "markdown": "> [![badge *beta](b.svg) docs*](u)",
+   "status": "match",
+   "expected": "<blockquote>\n<p><a href=\"u\"><img src=\"b.svg\" alt=\"badge *beta\" /> docs*</a></p>\n</blockquote>\n"
+  },
+  {
+   "id": "r2-badge-strong",
+   "finding": "R2-1",
+   "markdown": "**[![**a](i)**](u)",
+   "status": "match",
+   "expected": "<p>**<a href=\"u\"><img src=\"i\" alt=\"**a\" />**</a></p>\n"
+  },
+  {
+   "id": "r2-wrap-alt",
+   "finding": "R2-1",
+   "markdown": "![*a![*a](u)*](u)*",
+   "status": "match",
+   "expected": "<p><img src=\"u\" alt=\"a*a\" />*</p>\n"
+  },
+  {
+   "id": "r2-badge-min",
+   "finding": "R2-1",
+   "markdown": "[![***]()*]()",
+   "status": "match",
+   "expected": "<p><a href=\"\"><img src=\"\" alt=\"***\" />*</a></p>\n"
+  },
+  {
+   "id": "r2-badge-outer",
+   "finding": "R2-1",
+   "markdown": "*[![*a](i)*](u)",
+   "status": "match",
+   "expected": "<p>*<a href=\"u\"><img src=\"i\" alt=\"*a\" />*</a></p>\n"
+  },
+  {
+   "id": "r2-em-around-image",
+   "finding": "R2-1",
+   "markdown": "*a ![b](i) c*",
+   "status": "match",
+   "expected": "<p><em>a <img src=\"i\" alt=\"b\" /> c</em></p>\n"
+  },
+  {
+   "id": "r2-em-around-link",
+   "finding": "R2-1",
+   "markdown": "*a [*b*](u) c*",
+   "status": "match",
+   "expected": "<p><em>a <a href=\"u\"><em>b</em></a> c</em></p>\n"
+  },
+  {
+   "id": "r2-marker-x03",
+   "finding": "R2-6",
+   "markdown": "> a\n\u0003b\n",
+   "status": "match",
+   "expected": "<blockquote>\n<p>a\n\u0003b</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r2-marker-url-1",
+   "finding": "R2-6",
+   "markdown": "[a](<\u0001b>)",
+   "status": "match",
+   "expected": "<p><a href=\"%01b\">a</a></p>\n"
+  },
+  {
+   "id": "r2-marker-url-2",
+   "finding": "R2-6",
+   "markdown": "[a](\u0002)",
+   "status": "match",
+   "expected": "<p><a href=\"%02\">a</a></p>\n"
+  },
+  {
+   "id": "r2-escaped-bang",
+   "finding": "R2-7",
+   "markdown": "\\\\![a](u)",
+   "status": "match",
+   "expected": "<p>\\<img src=\"u\" alt=\"a\" /></p>\n"
+  },
+  {
+   "id": "r2-nested-image-alt",
+   "finding": "R2-7",
+   "markdown": "![![x]](u)",
+   "status": "match",
+   "expected": "<p><img src=\"u\" alt=\"![x]\" /></p>\n"
+  },
+  {
+   "id": "r2-tab-hard-break",
+   "finding": "R2-7",
+   "markdown": "a\t  \nb",
+   "status": "match",
+   "expected": "<p>a<br />\nb</p>\n"
+  },
+  {
+   "id": "r2-tab-after-marker",
+   "finding": "R2-7",
+   "markdown": "  - \ta\nb",
+   "status": "match",
+   "reason": "documented: a tab right after a list marker absorbs the next line into the item",
+   "expected": "<ul>\n<li>\n<pre><code>a\n</code></pre>\n</li>\n</ul>\n<p>b</p>\n"
+  },
+  {
+   "id": "r3-cursor-comment",
+   "finding": "R3-1",
+   "markdown": "a <!-- one --> b --> c <!-- two",
+   "status": "match",
+   "expected": "<p>a <!-- one --> b --&gt; c &lt;!-- two</p>\n"
+  },
+  {
+   "id": "r3-cursor-pi",
+   "finding": "R3-1",
+   "markdown": "a <?x?> b ?> c <?y",
+   "status": "match",
+   "expected": "<p>a <?x?> b ?&gt; c &lt;?y</p>\n"
+  },
+  {
+   "id": "r3-cursor-cdata",
+   "finding": "R3-1",
+   "markdown": "a<![CDATA[x]]>y]]>b<![CDATA[",
+   "status": "match",
+   "expected": "<p>a<![CDATA[x]]>y]]&gt;b&lt;![CDATA[</p>\n"
+  },
+  {
+   "id": "r3-cursor-pi-min",
+   "finding": "R3-1",
+   "markdown": "a<??>?>a<??",
+   "status": "match",
+   "expected": "<p>a<??>?&gt;a&lt;??</p>\n"
+  },
+  {
+   "id": "r3-cursor-min",
+   "finding": "R3-1",
+   "markdown": "'<!-->-->m<!--",
+   "status": "match",
+   "expected": "<p>'<!-->--&gt;m&lt;!--</p>\n"
+  },
+  {
+   "id": "r3-fwd-3deep",
+   "finding": "R3-2",
+   "markdown": "- a\n  - b\n    - c [y]\n\n[y]: /u\n",
+   "status": "match",
+   "expected": "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c <a href=\"/u\">y</a></li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-fwd-chain",
+   "finding": "R3-2",
+   "markdown": "- - - [y]\n\n[y]: /u\n",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li><a href=\"/u\">y</a></li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-fwd-ordered",
+   "finding": "R3-2",
+   "markdown": "1. 1. 1. [y]\n\n[y]: /u\n",
+   "status": "match",
+   "expected": "<ol>\n<li>\n<ol>\n<li>\n<ol>\n<li><a href=\"/u\">y</a></li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n"
+  },
+  {
+   "id": "r3-misnest-1",
+   "finding": "R3-3",
+   "markdown": "*__***]*__",
+   "status": "match",
+   "expected": "<p><em>__</em>*<em>]</em>__</p>\n"
+  },
+  {
+   "id": "r3-misnest-2",
+   "finding": "R3-3",
+   "markdown": "***>**__**!**__",
+   "status": "match",
+   "expected": "<p><em><strong>&gt;</strong>__</em><em>!</em>*__</p>\n"
+  },
+  {
+   "id": "r3-misnest-3",
+   "finding": "R3-3",
+   "markdown": "_*___(_*",
+   "status": "match",
+   "expected": "<p><em>*</em>_<em>(</em>*</p>\n"
+  },
+  {
+   "id": "r3-misnest-4",
+   "finding": "R3-3",
+   "markdown": "**a*)*a**a**",
+   "status": "match",
+   "expected": "<p><em><em>a</em>)*a</em><em>a</em>*</p>\n"
+  },
+  {
+   "id": "r3-tab-break-1",
+   "finding": "R3-4",
+   "markdown": "see the docs \t\nfor `x`",
+   "status": "match",
+   "expected": "<p>see the docs\nfor <code>x</code></p>\n"
+  },
+  {
+   "id": "r3-tab-break-2",
+   "finding": "R3-4",
+   "markdown": "a\t\t\n*b*",
+   "status": "match",
+   "expected": "<p>a\n<em>b</em></p>\n"
+  },
+  {
+   "id": "r3-tab-break-3",
+   "finding": "R3-4",
+   "markdown": "a\t\t\nb",
+   "status": "match",
+   "expected": "<p>a\nb</p>\n"
+  },
+  {
+   "id": "r3-tab-break-4",
+   "finding": "R3-4",
+   "markdown": "x \t\n[",
+   "status": "match",
+   "expected": "<p>x\n[</p>\n"
+  },
+  {
+   "id": "r3-empty-comment-1",
+   "finding": "R3-5",
+   "markdown": "a <!---> b",
+   "status": "match",
+   "expected": "<p>a <!---> b</p>\n"
+  },
+  {
+   "id": "r3-empty-comment-2",
+   "finding": "R3-5",
+   "markdown": "x<!--->",
+   "status": "match",
+   "expected": "<p>x<!---></p>\n"
+  },
+  {
+   "id": "r3-second-span-comment",
+   "finding": "R3-1",
+   "markdown": "a <!-- x --> b\n\nc <!-- d --> e",
+   "status": "match",
+   "expected": "<p>a <!-- x --> b</p>\n<p>c <!-- d --> e</p>\n"
+  },
+  {
+   "id": "r3-listdef-00",
+   "finding": "R3-extra",
+   "markdown": "- [x]: /u\n\n[x]",
+   "status": "match",
+   "expected": "<ul>\n<li></li>\n</ul>\n<p><a href=\"/u\">x</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-01",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-02",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u\n\n- b",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-listdef-03",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u\n  text\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<p>a</p>\n<p>text</p>\n</li>\n</ul>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-04",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u\n  [z]: /v\n\n[y][z]",
+   "status": "match",
+   "expected": "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/v\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-05",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u\n- b\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-06",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n      [y]: /u\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<p>a</p>\n<pre><code>[y]: /u\n</code></pre>\n</li>\n</ul>\n<p>[y]</p>\n"
+  },
+  {
+   "id": "r3-listdef-07",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]:\n  /u\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-08",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u \"t\n  x\"\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\" title=\"t\nx\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-09",
+   "finding": "R3-extra",
+   "markdown": "1. a\n\n   [y]: /u\n2. b\n\n[y]",
+   "status": "match",
+   "expected": "<ol>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ol>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-10",
+   "finding": "R3-extra",
+   "markdown": "> - a\n>\n>   [y]: /u\n\n[y]",
+   "status": "match",
+   "expected": "<blockquote>\n<ul>\n<li>a</li>\n</ul>\n</blockquote>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-11",
+   "finding": "R3-extra",
+   "markdown": "- a\n\n  [y]: /u\n\n  [z]: /v\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-12",
+   "finding": "R3-extra",
+   "markdown": "- [y]: /u\n- [z]: /v\n\n[y] [z]",
+   "status": "match",
+   "expected": "<ul>\n<li></li>\n<li></li>\n</ul>\n<p><a href=\"/u\">y</a> <a href=\"/v\">z</a></p>\n"
+  },
+  {
+   "id": "r3-listdef-13",
+   "finding": "R3-extra",
+   "markdown": "- [y]:\n  /u\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li></li>\n</ul>\n<p><a href=\"/u\">y</a></p>\n"
+  },
+  {
+   "id": "r4-mixed-closer",
+   "finding": "R4-1",
+   "markdown": "[![_a](i) b*_](u)",
+   "status": "match",
+   "expected": "<p><a href=\"u\"><img src=\"i\" alt=\"_a\" /> b*_</a></p>\n"
+  },
+  {
+   "id": "r4-double-close",
+   "finding": "R4-1",
+   "markdown": "[*![*]()***]()",
+   "status": "match",
+   "expected": "<p><a href=\"\"><em><img src=\"\" alt=\"*\" /></em>**</a></p>\n"
+  },
+  {
+   "id": "r4-link-in-image",
+   "finding": "R4-1",
+   "markdown": "![[*]()_*]()",
+   "status": "match",
+   "expected": "<p><img src=\"\" alt=\"*_*\" /></p>\n"
+  },
+  {
+   "id": "r4-mixed-min",
+   "finding": "R4-1",
+   "markdown": "[![_]()*_]()",
+   "status": "match",
+   "expected": "<p><a href=\"\"><img src=\"\" alt=\"_\" />*_</a></p>\n"
+  },
+  {
+   "id": "r4-decl-newline-1",
+   "finding": "R4-3",
+   "markdown": "a <!X \nb>",
+   "status": "match",
+   "expected": "<p>a <!X \nb></p>\n"
+  },
+  {
+   "id": "r4-decl-newline-2",
+   "finding": "R4-3",
+   "markdown": "_*<!X \n?>",
+   "status": "match",
+   "expected": "<p>_*<!X \n?></p>\n"
+  },
+  {
+   "id": "r4-decl-newline-3",
+   "finding": "R4-3",
+   "markdown": "-<!---><!T\n-->",
+   "status": "match",
+   "expected": "<p>-<!---><!T\n--></p>\n"
+  },
+  {
+   "id": "r4-lazy-def-list",
+   "finding": "R4-4",
+   "markdown": "- a\n  [y]: /u\n\n[y]",
+   "status": "match",
+   "expected": "<ul>\n<li>a\n[y]: /u</li>\n</ul>\n<p>[y]</p>\n"
+  },
+  {
+   "id": "r4-lazy-def-quote",
+   "finding": "R4-4",
+   "markdown": "> a\n> [y]: /u\n\n[y]",
+   "status": "match",
+   "expected": "<blockquote>\n<p>a\n[y]: /u</p>\n</blockquote>\n<p>[y]</p>\n"
+  },
+  {
+   "id": "r4-lazy-def-deep",
+   "finding": "R4-4",
+   "markdown": "- * - c\n[x]:]",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>c\n[x]:]</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r4-lazy-def-quote-list",
+   "finding": "R4-4",
+   "markdown": "> - a\n>   [y]: /u\n\n[y]",
+   "status": "match",
+   "expected": "<blockquote>\n<ul>\n<li>a\n[y]: /u</li>\n</ul>\n</blockquote>\n<p>[y]</p>\n"
+  },
+  {
+   "id": "r5-links-comment",
+   "finding": "R5-1",
+   "markdown": "See [docs] and [api].\n\n<!-- links -->\n[docs]: https://example.com/docs\n[api]: https://example.com/api\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a> and <a href=\"https://example.com/api\">api</a>.</p>\n<!-- links -->\n"
+  },
+  {
+   "id": "r5-links-comment-blank",
+   "finding": "R5-1",
+   "markdown": "See [docs].\n\n<!-- links -->\n\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!-- links -->\n"
+  },
+  {
+   "id": "r5-pi-body",
+   "finding": "R5-1",
+   "markdown": "[x]\n\n<?\n[x]: /u\n?>",
+   "status": "match",
+   "expected": "<p>[x]</p>\n<?\n[x]: /u\n?>\n"
+  },
+  {
+   "id": "r5-cdata-body",
+   "finding": "R5-1",
+   "markdown": "[x]\n\n<![CDATA[\n[x]: /u\n]]>",
+   "status": "match",
+   "expected": "<p>[x]</p>\n<![CDATA[\n[x]: /u\n]]>\n"
+  },
+  {
+   "id": "r5-doctype-body",
+   "finding": "R5-1",
+   "markdown": "[x]\n\n<!DOCTYPE\n[x]: /u\n>",
+   "status": "match",
+   "expected": "<p>[x]</p>\n<!DOCTYPE\n[x]: /u\n>\n"
+  },
+  {
+   "id": "r5-script-oneline",
+   "finding": "R5-1",
+   "markdown": "[x]\n\n<script>var a;</script>\n[x]: /u",
+   "status": "match",
+   "expected": "<p><a href=\"/u\">x</a></p>\n<script>var a;</script>\n"
+  },
+  {
+   "id": "r5-style-oneline",
+   "finding": "R5-1",
+   "markdown": "[x]\n\n<style>p{}</style>\n\n[x]: /u",
+   "status": "match",
+   "expected": "<p><a href=\"/u\">x</a></p>\n<style>p{}</style>\n"
+  },
+  {
+   "id": "r5-empty-comment-def",
+   "finding": "R5-1",
+   "markdown": "[x]\n<!-->\n[x]: /u",
+   "status": "match",
+   "expected": "<p><a href=\"/u\">x</a></p>\n<!-->\n"
+  },
+  {
+   "id": "r5-empty-comment-def-2",
+   "finding": "R5-1",
+   "markdown": "[x]\n<!-->\n[x]:]",
+   "status": "match",
+   "expected": "<p><a href=\"%5D\">x</a></p>\n<!-->\n"
+  },
+  {
+   "id": "r5-dashcomment-def",
+   "finding": "R5-1",
+   "markdown": "[x]\n\n<!--->\n[x]: /u",
+   "status": "match",
+   "expected": "<p><a href=\"/u\">x</a></p>\n<!--->\n"
+  },
+  {
+   "id": "r5-paren-depth-30",
+   "finding": "R5-2",
+   "markdown": "[a](u(((((((((((((((((((((((((((((()))))))))))))))))))))))))))))))",
+   "status": "match",
+   "expected": "<p><a href=\"u(((((((((((((((((((((((((((((())))))))))))))))))))))))))))))\">a</a></p>\n"
+  },
+  {
+   "id": "r5-paren-open-30",
+   "finding": "R5-2",
+   "markdown": "[a](u((((((((((((((((((((((((((((((x))",
+   "status": "match",
+   "expected": "<p>[a](u((((((((((((((((((((((((((((((x))</p>\n"
+  },
+  {
+   "id": "r5-paren-depth-31",
+   "finding": "R5-2",
+   "markdown": "[a](u((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))",
+   "status": "match",
+   "expected": "<p><a href=\"u((((((((((((((((((((((((((((((()))))))))))))))))))))))))))))))\">a</a></p>\n"
+  },
+  {
+   "id": "r5-paren-open-31",
+   "finding": "R5-2",
+   "markdown": "[a](u(((((((((((((((((((((((((((((((x))",
+   "status": "match",
+   "expected": "<p>[a](u(((((((((((((((((((((((((((((((x))</p>\n"
+  },
+  {
+   "id": "r5-paren-depth-32",
+   "finding": "R5-2",
+   "markdown": "[a](u(((((((((((((((((((((((((((((((()))))))))))))))))))))))))))))))))",
+   "status": "match",
+   "expected": "<p><a href=\"u(((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))\">a</a></p>\n"
+  },
+  {
+   "id": "r5-paren-open-32",
+   "finding": "R5-2",
+   "markdown": "[a](u((((((((((((((((((((((((((((((((x))",
+   "status": "match",
+   "expected": "<p>[a](u((((((((((((((((((((((((((((((((x))</p>\n"
+  },
+  {
+   "id": "r5-paren-depth-33",
+   "finding": "R5-2",
+   "markdown": "[a](u((((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))))",
+   "status": "match",
+   "expected": "<p>[a](u((((((((((((((((((((((((((((((((())))))))))))))))))))))))))))))))))</p>\n"
+  },
+  {
+   "id": "r5-paren-open-33",
+   "finding": "R5-2",
+   "markdown": "[a](u(((((((((((((((((((((((((((((((((x))",
+   "status": "match",
+   "expected": "<p>[a](u(((((((((((((((((((((((((((((((((x))</p>\n"
+  },
+  {
+   "id": "r5-paren-depth-40",
+   "finding": "R5-2",
+   "markdown": "[a](u(((((((((((((((((((((((((((((((((((((((()))))))))))))))))))))))))))))))))))))))))",
+   "status": "match",
+   "expected": "<p>[a](u(((((((((((((((((((((((((((((((((((((((()))))))))))))))))))))))))))))))))))))))))</p>\n"
+  },
+  {
+   "id": "r5-paren-open-40",
+   "finding": "R5-2",
+   "markdown": "[a](u((((((((((((((((((((((((((((((((((((((((x))",
+   "status": "match",
+   "expected": "<p>[a](u((((((((((((((((((((((((((((((((((((((((x))</p>\n"
+  },
+  {
+   "id": "r5-paren-tail-small",
+   "finding": "R5-2",
+   "markdown": "(](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x]",
+   "status": "match",
+   "expected": "<p>(](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x](](u)[x]</p>\n"
+  },
+  {
+   "id": "r6-cdata-in-quote",
+   "finding": "R5-1 gap",
+   "markdown": "[d]\n><![CDATA[\n[d]:-",
+   "status": "match",
+   "reason": "html block opened in a blockquote hides later top-level definitions (regression in 3d00e68)",
+   "expected": "<p><a href=\"-\">d</a></p>\n<blockquote>\n<![CDATA[\n</blockquote>\n"
+  },
+  {
+   "id": "r6-div-in-quote",
+   "finding": "R5-1 gap",
+   "markdown": "[d]\n\n> <div>\n[d]: /u",
+   "status": "match",
+   "reason": "html block opened in a blockquote hides later top-level definitions",
+   "expected": "<p><a href=\"/u\">d</a></p>\n<blockquote>\n<div>\n</blockquote>\n"
+  },
+  {
+   "id": "r6-comment-in-quote",
+   "finding": "R5-1 gap",
+   "markdown": "[d]\n\n> <!--\n[d]: /u",
+   "status": "match",
+   "reason": "html block opened in a blockquote hides later top-level definitions",
+   "expected": "<p><a href=\"/u\">d</a></p>\n<blockquote>\n<!--\n</blockquote>\n"
+  },
+  {
+   "id": "r6-item-def-1",
+   "finding": "R6-5",
+   "markdown": "[d]\n- [d]: /u",
+   "status": "match",
+   "reason": "definition that is an item's whole content is not collected by the forward scan",
+   "expected": "<p><a href=\"/u\">d</a></p>\n<ul>\n<li></li>\n</ul>\n"
+  },
+  {
+   "id": "r6-item-def-2",
+   "finding": "R6-5",
+   "markdown": "[d]\n\n1. [d]: /u",
+   "status": "match",
+   "reason": "same as r6-item-def-1",
+   "expected": "<p><a href=\"/u\">d</a></p>\n<ol>\n<li></li>\n</ol>\n"
+  },
+  {
+   "id": "r6-item-def-3",
+   "finding": "R6-5",
+   "markdown": "[d]\n1. [d]:u",
+   "status": "match",
+   "reason": "same as r6-item-def-1",
+   "expected": "<p><a href=\"u\">d</a></p>\n<ol>\n<li></li>\n</ol>\n"
+  },
+  {
+   "id": "r6-custom-element-0",
+   "finding": "R6-4",
+   "markdown": "<header-nav>\nx",
+   "status": "match",
+   "reason": "tag name with a block-tag prefix never tried as type 7",
+   "expected": "<header-nav>\nx\n"
+  },
+  {
+   "id": "r6-custom-element-1",
+   "finding": "R6-4",
+   "markdown": "<table-of-contents>\n\nx",
+   "status": "match",
+   "reason": "tag name with a block-tag prefix never tried as type 7",
+   "expected": "<table-of-contents>\n<p>x</p>\n"
+  },
+  {
+   "id": "r6-custom-element-2",
+   "finding": "R6-4",
+   "markdown": "<li-x>\nx",
+   "status": "match",
+   "reason": "tag name with a block-tag prefix never tried as type 7",
+   "expected": "<li-x>\nx\n"
+  },
+  {
+   "id": "r6-custom-element-3",
+   "finding": "R6-4",
+   "markdown": "<pe>",
+   "status": "match",
+   "reason": "tag name with a block-tag prefix never tried as type 7",
+   "expected": "<pe>\n"
+  },
+  {
+   "id": "r6-custom-element-4",
+   "finding": "R6-4",
+   "markdown": "<p->",
+   "status": "match",
+   "reason": "tag name with a block-tag prefix never tried as type 7",
+   "expected": "<p->\n"
+  },
+  {
+   "id": "r6-custom-element-5",
+   "finding": "R6-4",
+   "markdown": "<pn>\nx",
+   "status": "match",
+   "reason": "tag name with a block-tag prefix never tried as type 7",
+   "expected": "<pn>\nx\n"
+  },
+  {
+   "id": "r6-custom-element-ok",
+   "finding": "R6-4",
+   "markdown": "<custom-el>\nx",
+   "status": "match",
+   "expected": "<custom-el>\nx\n"
+  },
+  {
+   "id": "r6-dest-gt",
+   "finding": "R6-misc",
+   "markdown": "[d]\n\n[d]:>",
+   "status": "match",
+   "reason": "'>' in a destination is not percent-encoded (cmark writes %3E)",
+   "expected": "<p><a href=\"%3E\">d</a></p>\n"
+  },
+  {
+   "id": "r6-pre-slash",
+   "finding": "R6-misc",
+   "markdown": "<pre/",
+   "status": "match",
+   "reason": "'<pre/' accepted as a type-1 html block start",
+   "expected": "<p>&lt;pre/</p>\n"
+  },
+  {
+   "id": "r6-backtick-info-para",
+   "finding": "R6-misc",
+   "markdown": "t\n``` `",
+   "status": "match",
+   "reason": "a backtick line whose info string contains a backtick must continue the paragraph",
+   "expected": "<p>t\n``` `</p>\n"
+  },
+  {
+   "id": "r6-tab-code-in-item",
+   "finding": "R6-misc",
+   "markdown": "-   \t>",
+   "status": "match",
+   "reason": "tab column inside a list item's indented code",
+   "expected": "<ul>\n<li>\n<pre><code>  &gt;\n</code></pre>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-ctrl-char-flanking",
+   "finding": "R6-misc",
+   "markdown": "_>_\u0001",
+   "status": "match",
+   "reason": "control characters are treated as punctuation for flanking (spec: only P and S categories)",
+   "expected": "<p>_&gt;_\u0001</p>\n"
+  },
+  {
+   "id": "r6-html-blank-in-item-1",
+   "finding": "R6-misc",
+   "markdown": "* <!T\n\n",
+   "status": "known_open",
+   "reason": "blank line inside an html block in a list item is dropped",
+   "expected": "<ul>\n<li>\n<!T\n\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-html-blank-in-item-2",
+   "finding": "R6-misc",
+   "markdown": "* <!--\n\nx",
+   "status": "known_open",
+   "reason": "same as r6-html-blank-in-item-1",
+   "expected": "<ul>\n<li>\n<!--\n\n</li>\n</ul>\n<p>x</p>\n"
+  },
+  {
+   "id": "r6-html-tab-after-marker",
+   "finding": "R6-misc",
+   "markdown": "-\t<!--\n\n",
+   "status": "known_open",
+   "reason": "tab after list marker: html block gets two extra spaces",
+   "expected": "<ul>\n<li>\n<!--\n\n</li>\n</ul>\n"
+  },
+  {
+   "id": "q-comment-dashes",
+   "finding": "R4",
+   "markdown": "a<!----->",
+   "status": "accepted",
+   "reason": "spec 0.31.2 comment = '<!--' + text without '-->' + '-->'; the cmark binary rejects it",
+   "kind": "cmark_quirk",
+   "fastmd_expected": "<p>a<!-----></p>\n",
+   "expected": "<p>a&lt;!-----&gt;</p>\n"
+  },
+  {
+   "id": "q-comment-trailing-dashes",
+   "finding": "R4",
+   "markdown": "a <!-- x ---> b",
+   "status": "accepted",
+   "reason": "same rule as q-comment-dashes",
+   "kind": "cmark_quirk",
+   "fastmd_expected": "<p>a <!-- x ---> b</p>\n",
+   "expected": "<p>a &lt;!-- x ---&gt; b</p>\n"
+  },
+  {
+   "id": "q-pi-question",
+   "finding": "R4",
+   "markdown": "_<???>",
+   "status": "accepted",
+   "reason": "spec PI = '<?' + text without '?>' + '?>'; the cmark binary rejects it",
+   "kind": "cmark_quirk",
+   "fastmd_expected": "<p>_<???></p>\n",
+   "expected": "<p>_&lt;???&gt;</p>\n"
+  },
+  {
+   "id": "q-decl-after-open-comment",
+   "finding": "R4",
+   "markdown": "a<!--<!x>",
+   "status": "accepted",
+   "reason": "unclosed '<!--' is text, then '<!x>' is a declaration; the cmark binary escapes both",
+   "kind": "cmark_quirk",
+   "fastmd_expected": "<p>a&lt;!--<!x></p>\n",
+   "expected": "<p>a&lt;!--&lt;!x&gt;</p>\n"
+  },
+  {
+   "id": "q-comment-then-pi",
+   "finding": "R5",
+   "markdown": "[<!-----><?-->",
+   "status": "accepted",
+   "reason": "'<!----->' is a complete comment per spec; the cmark binary treats the run as one comment",
+   "kind": "cmark_quirk",
+   "fastmd_expected": "<p>[<!----->&lt;?--&gt;</p>\n",
+   "expected": "<p>[<!-----><?--></p>\n"
+  },
+  {
+   "id": "policy-depth-quote",
+   "finding": "policy",
+   "markdown": ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> a\n",
+   "status": "accepted",
+   "reason": "blockquote nesting past MAX_DEPTH=1000 becomes paragraph text (documented)",
+   "kind": "policy",
+   "expected": "<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<blockquote>\n<p>a</p>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n"
+  },
+  {
+   "id": "policy-depth-list",
+   "finding": "policy",
+   "markdown": "- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - a\n",
+   "status": "accepted",
+   "reason": "list nesting past MAX_DEPTH=1000 becomes paragraph text (documented)",
+   "kind": "policy",
+   "expected": "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-00",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!-- links -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!-- links -->\n"
+  },
+  {
+   "id": "r6-matrix-02",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<script>var a;</script>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<script>var a;</script>\n"
+  },
+  {
+   "id": "r6-matrix-03",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<style>p{}</style>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<style>p{}</style>\n"
+  },
+  {
+   "id": "r6-matrix-04",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<?php ?>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<?php ?>\n"
+  },
+  {
+   "id": "r6-matrix-05",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<![CDATA[x]]>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<![CDATA[x]]>\n"
+  },
+  {
+   "id": "r6-matrix-06",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!DOCTYPE html>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!DOCTYPE html>\n"
+  },
+  {
+   "id": "r6-matrix-07",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<div>x</div>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<div>x</div>\n[docs]: https://example.com/docs\n"
+  },
+  {
+   "id": "r6-matrix-08",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<div>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<div>\n[docs]: https://example.com/docs\n"
+  },
+  {
+   "id": "r6-matrix-09",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<div>\n\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<div>\n"
+  },
+  {
+   "id": "r6-matrix-10",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<span>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<span>\n[docs]: https://example.com/docs\n"
+  },
+  {
+   "id": "r6-matrix-11",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!--\n[docs]: https://example.com/docs\n-->\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<!--\n[docs]: https://example.com/docs\n-->\n"
+  },
+  {
+   "id": "r6-matrix-12",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<?\n[docs]: https://example.com/docs\n?>\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<?\n[docs]: https://example.com/docs\n?>\n"
+  },
+  {
+   "id": "r6-matrix-13",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<![CDATA[\n[docs]: https://example.com/docs\n]]>\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<![CDATA[\n[docs]: https://example.com/docs\n]]>\n"
+  },
+  {
+   "id": "r6-matrix-14",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!DOCTYPE\n[docs]: https://example.com/docs\n>\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<!DOCTYPE\n[docs]: https://example.com/docs\n>\n"
+  },
+  {
+   "id": "r6-matrix-15",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<pre>\n[docs]: https://example.com/docs\n</pre>\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<pre>\n[docs]: https://example.com/docs\n</pre>\n"
+  },
+  {
+   "id": "r6-matrix-16",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<pre>x</pre>\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<pre>x</pre>\n"
+  },
+  {
+   "id": "r6-matrix-17",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!-- a --> trailing\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!-- a --> trailing\n"
+  },
+  {
+   "id": "r6-matrix-18",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!-- a\nb -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!-- a\nb -->\n"
+  },
+  {
+   "id": "r6-matrix-19",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!-- a -->\n<!-- b\n[docs]: https://example.com/docs\n-->\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<!-- a -->\n<!-- b\n[docs]: https://example.com/docs\n-->\n"
+  },
+  {
+   "id": "r6-matrix-20",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> <!-- links -->\n> [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<blockquote>\n<!-- links -->\n</blockquote>\n"
+  },
+  {
+   "id": "r6-matrix-21",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> <!--\n> [docs]: https://example.com/docs\n> -->\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<blockquote>\n<!--\n[docs]: https://example.com/docs\n-->\n</blockquote>\n"
+  },
+  {
+   "id": "r6-matrix-22",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- <!-- links -->\n  [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ul>\n<li>\n<!-- links -->\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-23",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- <!--\n  [docs]: https://example.com/docs\n  -->\n",
+   "status": "match",
+   "reason": "definition inside a comment inside a list item is collected",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>\n<!--\n[docs]: https://example.com/docs\n-->\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-24",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n\n  <!-- x -->\n  [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ul>\n<li>\n<p>a</p>\n<!-- x -->\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-25",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n1. <script>x</script>\n   [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ol>\n<li>\n<script>x</script>\n</li>\n</ol>\n"
+  },
+  {
+   "id": "r6-matrix-26",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> - <!-- x -->\n>   [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<blockquote>\n<ul>\n<li>\n<!-- x -->\n</li>\n</ul>\n</blockquote>\n"
+  },
+  {
+   "id": "r6-matrix-27",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n\t<!-- x -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<pre><code>&lt;!-- x --&gt;\n</code></pre>\n"
+  },
+  {
+   "id": "r6-matrix-28",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n   <!-- x -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n   <!-- x -->\n"
+  },
+  {
+   "id": "r6-matrix-29",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n    <!-- x -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<pre><code>&lt;!-- x --&gt;\n</code></pre>\n"
+  },
+  {
+   "id": "r6-matrix-30",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n-\t<!-- x -->\n\t[docs]: https://example.com/docs\n",
+   "status": "match",
+   "reason": "tab after marker: definition lost, html block gets extra spaces",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ul>\n<li>\n<!-- x -->\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-31",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n-\t<!--\n\t[docs]: https://example.com/docs\n\t-->\n",
+   "status": "match",
+   "reason": "tab after marker: html block gets extra spaces",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>\n<!--\n[docs]: https://example.com/docs\n-->\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-32",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> a\n<!-- x -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<blockquote>\n<p>a</p>\n</blockquote>\n<!-- x -->\n"
+  },
+  {
+   "id": "r6-matrix-33",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n<!-- x -->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ul>\n<li>a</li>\n</ul>\n<!-- x -->\n"
+  },
+  {
+   "id": "r6-matrix-34",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n  b\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>a\nb\n[docs]: https://example.com/docs</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-35",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n\t[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>a\n[docs]: https://example.com/docs</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-36",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n-\ta\n\t[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>a\n[docs]: https://example.com/docs</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-37",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n    [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>a\n[docs]: https://example.com/docs</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-38",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n      [docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>a\n[docs]: https://example.com/docs</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-39",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> a\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<blockquote>\n<p>a\n[docs]: https://example.com/docs</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r6-matrix-40",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> a\n>\t[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<blockquote>\n<p>a\n[docs]: https://example.com/docs</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r6-matrix-41",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n1.\ta\n\n\t[docs]: https://example.com/docs\n",
+   "status": "match",
+   "reason": "definition at the end of a tab-indented item does not resolve",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ol>\n<li>a</li>\n</ol>\n"
+  },
+  {
+   "id": "r6-matrix-42",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n  - a\n\n    [docs]: https://example.com/docs\n",
+   "status": "match",
+   "reason": "definition at the end of an indented item does not resolve",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ul>\n<li>a</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-43",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- - a\n\n    [docs]: https://example.com/docs\n",
+   "status": "match",
+   "reason": "definition at the end of a nested item does not resolve",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-44",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- a\n\n\t\t[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>\n<p>a</p>\n<pre><code>  [docs]: https://example.com/docs\n</code></pre>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-45",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n```\n[docs]: https://example.com/docs\n```\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<pre><code>[docs]: https://example.com/docs\n</code></pre>\n"
+  },
+  {
+   "id": "r6-matrix-46",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n- ```\n  [docs]: https://example.com/docs\n  ```\n",
+   "status": "match",
+   "reason": "definition inside a fence inside a list item is collected",
+   "expected": "<p>See [docs].</p>\n<ul>\n<li>\n<pre><code>[docs]: https://example.com/docs\n</code></pre>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r6-matrix-47",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n> ```\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "reason": "fence in a quote then a top-level definition: definition hidden",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<blockquote>\n<pre><code></code></pre>\n</blockquote>\n"
+  },
+  {
+   "id": "r6-matrix-48",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<div>\n\n[docs]: https://example.com/docs\n</div>\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<div>\n</div>\n"
+  },
+  {
+   "id": "r6-matrix-49",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<textarea>\n\n[docs]: https://example.com/docs\n</textarea>\n",
+   "status": "match",
+   "expected": "<p>See [docs].</p>\n<textarea>\n\n[docs]: https://example.com/docs\n</textarea>\n"
+  },
+  {
+   "id": "r6-matrix-50",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!-->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!-->\n"
+  },
+  {
+   "id": "r6-matrix-51",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!--->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!--->\n"
+  },
+  {
+   "id": "r6-matrix-52",
+   "finding": "R5-1 matrix",
+   "markdown": "See [docs].\n\n<!---->\n[docs]: https://example.com/docs\n",
+   "status": "match",
+   "expected": "<p>See <a href=\"https://example.com/docs\">docs</a>.</p>\n<!---->\n"
+  },
+  {
+   "id": "r3-fuzzreg-00",
+   "finding": "R3 fuzz regressions",
+   "markdown": "[**> 1. * * a  - \t\r\n---<b>http://e.com|   >      xx  \n* ' b foo===",
+   "status": "match",
+   "expected": "<p>[**&gt; 1. * * a  -\n---<b>http://e.com|   &gt;      xx</p>\n<ul>\n<li>' b foo===</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-fuzzreg-01",
+   "finding": "R3 fuzz regressions",
+   "markdown": "2) ---1.:# \\>      [\"<!-- x --><!-- x -->\\\n\r\n:-<b>~~~\r\n\t<span>2) <!-- x -->",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<ol start=\"2\">\n<li>---1.:# &gt;      [&quot;<!-- x --><!-- x -->\\</li>\n</ol>\n<p>:-<b>~~~\n<span>2) <!-- x --></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-02",
+   "finding": "R3 fuzz regressions",
+   "markdown": "*_***[*a*]_a__a_]<http://x>*!\u00e9_[.\n[r] <http://x>](u \"t\")(</b>\\******)_``a (</b><http://x>\n\\__*a****`\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><em>_</em><em><em>[<em>a</em>]<em>a__a</em>]<a href=\"http://x\">http://x</a></em>!\u00e9_[.\n<a href=\"/ref\">r</a> <a href=\"http://x\">http://x</a>](u &quot;t&quot;)(</b>*</em>****)<em>``a (</b><a href=\"http://x\">http://x</a>\n_</em><em>a</em>***`</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-03",
+   "finding": "R3 fuzz regressions",
+   "markdown": "(*a*_a_**<b>___******``__a**a\n``[\n]\u00e9*![.](u \"t\")</b>[_<http://x>\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>(<em>a</em><em>a</em><strong><b>___</strong>***<em><code>__a**a </code>[\n]\u00e9</em><img src=\"u\" alt=\".\" title=\"t\" /></b>[_<a href=\"http://x\">http://x</a></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-04",
+   "finding": "R3 fuzz regressions",
+   "markdown": " **___a_[&amp;(![r][_a_***``)!\n_a_a\\`\u00e9](u \"t\")\u00e9[r]](u \"t\")<http://x>).a``aa**__``_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><strong>__<em>a</em>[&amp;(![r][<em>a</em></strong><em><code>)! _a_a\\`\u00e9](u &quot;t&quot;)\u00e9[r]](u &quot;t&quot;)&lt;http://x&gt;).a</code>aa</em>*__``_</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-05",
+   "finding": "R3 fuzz regressions",
+   "markdown": ")**a*&amp;__[](u)\\**_a__!)&amp;a*a*a_a_[r]***](u)](u \"t\")***<http://x></b>![![[![`](u)***![__*``\u00e9*a*\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>)<em><em>a</em>&amp;_<em><a href=\"u\"></a>**<em>a</em></em>!)&amp;a<em>a</em>a_a_<a href=\"/ref\">r</a></em><strong>](u)](u &quot;t&quot;)</strong><em><a href=\"http://x\">http://x</a></b>![![[<img src=\"u\" alt=\"`\" /></em><em><em>![__</em>``\u00e9</em>a*</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-06",
+   "finding": "R3 fuzz regressions",
+   "markdown": "a!\\*a*\n***b&amp;!)<b><http://x>_a_\\*.!._a)![.****</b>**  \\**_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>a!*a*\n<em><strong>b&amp;!)<b><a href=\"http://x\">http://x</a><em>a</em>*.!._a)![.</strong></em><em></b>**  *</em>_</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-07",
+   "finding": "R3 fuzz regressions",
+   "markdown": "**[_***__)***[![\\``![*a*[**`____( *a\\![*``![(`\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><strong>[_</strong><em>__)</em>**[![`<code>![*a*[**</code>____( <em>a![</em>``![(`</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-08",
+   "finding": "R3 fuzz regressions",
+   "markdown": ":a@b.c]&amp;\r\n<<!-- x -->#---   > + ![\r\n\r\n===- <!-- x -->[x]: /u![",
+   "status": "match",
+   "expected": "<p>:a@b.c]&amp;\n&lt;<!-- x -->#---   &gt; + ![</p>\n<p>===- <!-- x -->[x]: /u![</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-09",
+   "finding": "R3 fuzz regressions",
+   "markdown": "a@b.cfoo```<div>![]-)foofoo<!-- x -->\n\n\n- 2) + #<!-- x -->+ ***",
+   "status": "match",
+   "expected": "<p>a@b.cfoo```<div>![]-)foofoo<!-- x --></p>\n<ul>\n<li>\n<ol start=\"2\">\n<li>\n<ul>\n<li>#<!-- x -->+ ***</li>\n</ul>\n</li>\n</ol>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-fuzzreg-10",
+   "finding": "R3 fuzz regressions",
+   "markdown": "(\\__a<http://x>**a*_b](u \"t\")![\n](u)****([r]*a*</b>)***.&amp;*a**a*](u \"t\")]\\.b[r]***\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>(__a<a href=\"http://x\">http://x</a><em><em>a</em>_b](u &quot;t&quot;)<img src=\"u\" alt=\" \" />*<em><strong>(<a href=\"/ref\">r</a><em>a</em></b>)</strong></em>.&amp;*a</em><em>a*](u &quot;t&quot;)].b<a href=\"/ref\">r</a></em>**</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-11",
+   "finding": "R3 fuzz regressions",
+   "markdown": ")&amp;&amp;## \t\r\nxxx&**    \"bar baz<b>2) )|[x]: /u## </b>* [</b>#",
+   "status": "match",
+   "expected": "<p>)&amp;&amp;##\nxxx&amp;**    &quot;bar baz<b>2) )|[x]: /u## </b>* [</b>#</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-12",
+   "finding": "R3 fuzz regressions",
+   "markdown": "a[](u)*)**_a_]a\u00e9`**.__*a*\\``](u)``***[r]&amp;](u) ***][r]](u \"t\")\\ &amp;]&amp;._a_****__](u)\n\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>a<a href=\"u\"></a><em>)<strong><em>a</em>]a\u00e9`</strong>.__<em>a</em>``](u)``</em>*<em><a href=\"/ref\">r</a>&amp;](u) <em><strong>]<a href=\"/ref\">r</a>](u &quot;t&quot;)\\ &amp;]&amp;.<em>a</em></strong></em></em>__](u)</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-13",
+   "finding": "R3 fuzz regressions",
+   "markdown": "**_a_](u \"t\")__![``)&amp;b)[r])***![](u \"t\")[__)<http://x>**![_a__)*a*(\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><strong><em>a</em>](u &quot;t&quot;)__![``)&amp;b)<a href=\"/ref\">r</a>)</strong><em><img src=\"u\" alt=\"\" title=\"t\" />[__)<a href=\"http://x\">http://x</a></em>*![<em>a</em>_)<em>a</em>(</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-14",
+   "finding": "R3 fuzz regressions",
+   "markdown": "<b>a```b<b>*a*](u \"t\")<http://x>b``**___a_[</b>)\\![.***]*a**a*<b>_a_(&amp;__)__]</b>\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><b>a```b<b><em>a</em>](u &quot;t&quot;)<a href=\"http://x\">http://x</a>b``<strong>__<em>a</em>[</b>)![.</strong><em>]*a</em>*a*<b><em>a</em>(&amp;<strong>)</strong>]</b></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-15",
+   "finding": "R3 fuzz regressions",
+   "markdown": "bar baza@b.c*])\u0001= b \\\n'><!-- x -->--->\u00e9http://e.com<!-- x -->  ===-a@b.c  \n\"",
+   "status": "match",
+   "expected": "<p>bar baza@b.c*])\u0001= b <br />\n'&gt;<!-- x -->---&gt;\u00e9http://e.com<!-- x -->  ===-a@b.c<br />\n&quot;</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-16",
+   "finding": "R3 fuzz regressions",
+   "markdown": "\"bar baz&  a**xxhttp://e.com<!-- x --># \t\r\ns=[x]: /u   > <div>a@b.c=",
+   "status": "match",
+   "expected": "<p>&quot;bar baz&amp;  a**xxhttp://e.com<!-- x -->#\ns=[x]: /u   &gt; <div>a@b.c=</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-17",
+   "finding": "R3 fuzz regressions",
+   "markdown": " # >```  - bar baz[![<!-- x -->[x]: /u[x]: /u\r\n<[x]: /u# -# &<!-- x -->_)<b>\r\n<div>",
+   "status": "match",
+   "expected": "<h1>&gt;```  - bar baz[![<!-- x -->[x]: /u[x]: /u</h1>\n<p>&lt;[x]: /u# -# &amp;<!-- x -->_)<b></p>\n<div>\n"
+  },
+  {
+   "id": "r3-fuzzreg-18",
+   "finding": "R3 fuzz regressions",
+   "markdown": "\\b*a!_](u)__``](u)a(``&amp;__&amp; &amp;_a_\u00e9]***](u \"t\")!*![b\\*a*!](u)!\u00e9__](u \"t\")!\n__.\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>\\b<em>a!_](u)<strong><code>](u)a(</code>&amp;</strong>&amp; &amp;_a_\u00e9]</em>*<em>](u &quot;t&quot;)!</em><img src=\"u\" alt=\"b*a*!\" />!\u00e9__](u &quot;t&quot;)!\n__.</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-19",
+   "finding": "R3 fuzz regressions",
+   "markdown": "*b)(__***![**\\]b[__``a\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><em>b)(__</em><strong>![</strong>]b[__``a</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-20",
+   "finding": "R3 fuzz regressions",
+   "markdown": "</b>=- ]<div>[x]: /u[x]: /ua<!-- x --><]_<!-- x -->#b \u00a0\n\n=---\u00df\u00df==='<!-- x -->",
+   "status": "match",
+   "expected": "<p></b>=- ]<div>[x]: /u[x]: /ua<!-- x -->&lt;]_<!-- x -->#b \u00a0</p>\n<p>=---\u00df\u00df==='<!-- x --></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-21",
+   "finding": "R3 fuzz regressions",
+   "markdown": "  - )</b>e# \t\r\nxxxxxx<span>===>",
+   "status": "match",
+   "expected": "<ul>\n<li>)</b>e#\nxxxxxx<span>===&gt;</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-fuzzreg-22",
+   "finding": "R3 fuzz regressions",
+   "markdown": "b\u00e9_a_``\u00e9(\n``**__a**!</b>__[r]_a_`<http://x>_a_!(*<http://x>___(__***](u \"t\")**&amp;bb***</b><http://x>** \n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>b\u00e9_a_<code>\u00e9( </code><strong>__a</strong>!</b><strong><a href=\"/ref\">r</a><em>a</em>`<a href=\"http://x\">http://x</a><em>a</em>!(*<a href=\"http://x\">http://x</a></strong><em>(</em>_<em><strong>](u &quot;t&quot;)</strong>&amp;bb</em>**</b><a href=\"http://x\">http://x</a>**</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-23",
+   "finding": "R3 fuzz regressions",
+   "markdown": "))b``](u)**&amp;[r].)`\\.__a_!***](u \"t\")\n[b__.!\\_**(*a*[r]*a*](<http://x>****.__](u)\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>))b``](u)<strong>&amp;<a href=\"/ref\">r</a>.)`._<em>a</em>!</strong><em>](u &quot;t&quot;)\n[b__.!_</em>*(<em>a</em><a href=\"/ref\">r</a><em>a</em>](<a href=\"http://x\">http://x</a>****.__](u)</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-24",
+   "finding": "R3 fuzz regressions",
+   "markdown": "http://e.com#*_# </b>  (1.bar baz[x]  - \t\r\n***<!-- x -->",
+   "status": "match",
+   "expected": "<p>http://e.com#*_# </b>  (1.bar baz[x]  -\n***<!-- x --></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-25",
+   "finding": "R3 fuzz regressions",
+   "markdown": "<http://e.com>- \t\n</b>_2) a&amp;\n***a@b.ca@b.c\u00df |</div><span><``)http://e.com  - ",
+   "status": "match",
+   "expected": "<p><a href=\"http://e.com\">http://e.com</a>-\n</b>_2) a&amp;\n***a@b.ca@b.c\u00df |</div><span>&lt;``)http://e.com  -</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-26",
+   "finding": "R3 fuzz regressions",
+   "markdown": "|<http://e.com>``+ `> > \t\n\u00df~~~][x]\\[x]: /u\\\n*   > bar baz[</div>aa<===",
+   "status": "accepted",
+   "kind": "strikethrough",
+   "reason": "~~ is a GFM extension fastmd enables; cmark 0.31.2 has no strikethrough",
+   "expected": "<p>|<a href=\"http://e.com\">http://e.com</a>``+ `&gt; &gt;\n\u00df~~~][x][x]: /u\\</p>\n<ul>\n<li>\n<blockquote>\n<p>bar baz[</div>aa&lt;===</p>\n</blockquote>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r3-fuzzreg-27",
+   "finding": "R3 fuzz regressions",
+   "markdown": "\n=a******bar bazs<!-- x --></b>\r\n## <!-- x -->_1. 1.  \n*<b>[x]: /u<b>",
+   "status": "match",
+   "expected": "<p>=a******bar bazs<!-- x --></b></p>\n<h2><!-- x -->_1. 1.</h2>\n<p>*<b>[x]: /u<b></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-28",
+   "finding": "R3 fuzz regressions",
+   "markdown": "***\n)<http://x>***_](u \"t\")\\\\!!*<http://x>***(](u \"t\")\n[r])__](u)**![[r]\n_\u00e9***&amp;__**`![\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<hr />\n<p>)<a href=\"http://x\">http://x</a><strong><em>_](u &quot;t&quot;)\\!!</em><a href=\"http://x\">http://x</a></strong><em>(](u &quot;t&quot;)\n<a href=\"/ref\">r</a>)__](u)</em><em>![<a href=\"/ref\">r</a>\n_\u00e9</em>**&amp;__**`![</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-29",
+   "finding": "R3 fuzz regressions",
+   "markdown": "\n'> \u00a0http://e.com\t\t\r\n---[x]*`<span>\\\"<http://e.com>  - <\\\u00a0   > &bar baz",
+   "status": "match",
+   "expected": "<p>'&gt; \u00a0http://e.com\n---[x]*`<span>&quot;<a href=\"http://e.com\">http://e.com</a>  - &lt;\\\u00a0   &gt; &amp;bar baz</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-30",
+   "finding": "R3 fuzz regressions",
+   "markdown": ")\n. **`!_***](u)\u00e9\\ \\](u \"t\") !](u)(__\\aa\\[)**!(***[b__*a*\n _a_\n\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>)\n. <strong>`!_</strong><em>](u)\u00e9\\ ](u &quot;t&quot;) !](u)(__\\aa[)</em><em>!(</em>**[b__<em>a</em>\n<em>a</em></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-31",
+   "finding": "R3 fuzz regressions",
+   "markdown": "_**[r]</b>!)a![.b[r]b](u \"t\")</b></b> ]!!_a_\u00e9(_***__``](u \"t\")****_a_*](u \"t\")__](u \"t\")***a*</b>![\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>_<strong><a href=\"/ref\">r</a></b>!)a<img src=\"u\" alt=\".brb\" title=\"t\" /></b></b> ]!!<em>a_\u00e9(</em></strong><em>__``](u &quot;t&quot;)</em>**<em><em>a</em></em>](u &quot;t&quot;)__](u &quot;t&quot;)**<em>a</em></b>![</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-32",
+   "finding": "R3 fuzz regressions",
+   "markdown": "s\n**1.2) xxa@b.c===__+ \t\n#`# :<span>* (  - __a@b.c",
+   "status": "match",
+   "expected": "<p>s\n*<em>1.2) xxa@b.c===__+\n#`# :<span></em> (  - __a@b.c</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-33",
+   "finding": "R3 fuzz regressions",
+   "markdown": "<span>```<div>):</b><!-- x -->  \n> &***<!-- x -->  ===a![>  - a@b.cfoo",
+   "status": "match",
+   "expected": "<p><span>```<div>):</b><!-- x --></p>\n<blockquote>\n<p>&amp;***<!-- x -->  ===a![&gt;  - a@b.cfoo</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r3-fuzzreg-34",
+   "finding": "R3 fuzz regressions",
+   "markdown": "<span>_<s-     \\x<http://e.com><!-- x -->1. s\"\n\n``bar baz   > _ ***# |&amp;# <!-- x -->",
+   "status": "match",
+   "expected": "<p><span>_&lt;s-     \\x<a href=\"http://e.com\">http://e.com</a><!-- x -->1. s&quot;</p>\n<p>``bar baz   &gt; _ ***# |&amp;# <!-- x --></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-35",
+   "finding": "R3 fuzz regressions",
+   "markdown": ")  - \t\n*===<div>",
+   "status": "match",
+   "expected": "<p>)  -\n*===<div></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-36",
+   "finding": "R3 fuzz regressions",
+   "markdown": "\u00dffoobar baz```+ \t\n()http://e.com===\r\n>:#\u00df]:",
+   "status": "match",
+   "expected": "<p>\u00dffoobar baz```+\n()http://e.com===</p>\n<blockquote>\n<p>:#\u00df]:</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r3-fuzzreg-37",
+   "finding": "R3 fuzz regressions",
+   "markdown": "!.](u).]***a** ](u \"t\")&amp;*a**a*](u \"t\")*a*](u)].(\n`_**<http://x>\n](u)![**  \n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>!.](u).]<em><strong>a</strong> ](u &quot;t&quot;)&amp;*a</em><em>a*](u &quot;t&quot;)<em>a</em>](u)].(\n`_</em><em><a href=\"http://x\">http://x</a>\n](u)![</em>*</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-38",
+   "finding": "R3 fuzz regressions",
+   "markdown": "_](u \"t\")</b>**[[r]]](u)<http://x>__(\n)***](u \"t\")<http://x>`&amp;.](u)<http://x>]*a*](u \"t\")____\\``![\u00e9____*\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><em>](u &quot;t&quot;)</b><strong>[<a href=\"/ref\">r</a>]](u)<a href=\"http://x\">http://x</a>__(\n)</strong>*](u &quot;t&quot;)<a href=\"http://x\">http://x</a>`&amp;.](u)<a href=\"http://x\">http://x</a>]<em>a</em>](u &quot;t&quot;)</em><em><strong>``![\u00e9</strong></em>_*</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-39",
+   "finding": "R3 fuzz regressions",
+   "markdown": "**](u \"t\")[r]\u00e9\\<b>(`\u00e9`\u00e9<http://x>.&amp; </b>]! _]]]*a*<b>[r]***````a***]<b>_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><strong>](u &quot;t&quot;)<a href=\"/ref\">r</a>\u00e9&lt;b&gt;(<code>\u00e9</code>\u00e9<a href=\"http://x\">http://x</a>.&amp; </b>]! _]]]<em>a</em><b><a href=\"/ref\">r</a></strong><em>````a</em>**]<b>_</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-40",
+   "finding": "R3 fuzz regressions",
+   "markdown": "](u \"t\")**\u00e9)_```&amp;!](u)bb!*a*[r]*a*](u)](u)&amp;***&amp;_`&amp;![.*a**a*](u)***a*&amp;](u)``&amp;*[r]**_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>](u &quot;t&quot;)<strong>\u00e9)_```&amp;!](u)bb!<em>a</em><a href=\"/ref\">r</a><em>a</em>](u)](u)&amp;</strong><em>&amp;_`&amp;<img src=\"u\" alt=\".a**a\" /><em><em><em>a</em>&amp;](u)``&amp;</em><a href=\"/ref\">r</a></em></em>_</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-41",
+   "finding": "R3 fuzz regressions",
+   "markdown": "[](u \"t\")](u) *_a)*a*(!&amp;******[*\u00e9\na__a`**\\a``b``_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><a href=\"u\" title=\"t\"></a>](u) <em>_a)<em>a</em>(!&amp;</em>***<strong>[*\u00e9\na__a`</strong>\\a<code>b</code>_</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-42",
+   "finding": "R3 fuzz regressions",
+   "markdown": "-_<!-- x -->- 2) # e```1. \\http://e.com<!-- x -->\t2) \t(xxhttp://e.com[x]```[x]: /u&amp;</b><!-- x -->",
+   "status": "match",
+   "expected": "<p>-_<!-- x -->- 2) # e<code>1. \\http://e.com&lt;!-- x --&gt;\t2) \t(xxhttp://e.com[x]</code>[x]: /u&amp;</b><!-- x --></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-43",
+   "finding": "R3 fuzz regressions",
+   "markdown": "[<!-- x -->* 2)   \n\t1.]   > x- b     #[* |\n\n#<!-- x -->e",
+   "status": "match",
+   "expected": "<p>[<!-- x -->* 2)<br />\n1.]   &gt; x- b     #[* |</p>\n<p>#<!-- x -->e</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-44",
+   "finding": "R3 fuzz regressions",
+   "markdown": "<<!-- x --><div>[x]: /u|_> *\\\n`==='b xx# ===\n > \t>1.<!-- x -->(",
+   "status": "match",
+   "expected": "<p>&lt;<!-- x --><div>[x]: /u|_&gt; *<br />\n`==='b xx# ===</p>\n<blockquote>\n<blockquote>\n<p>1.<!-- x -->(</p>\n</blockquote>\n</blockquote>\n"
+  },
+  {
+   "id": "r3-fuzzreg-45",
+   "finding": "R3 fuzz regressions",
+   "markdown": "[x]<div>xx   > xx \t\nhttp://e.com\"  - \"<!-- x -->## <!-- x --><!-- x -->xx> <!-- x -->``![",
+   "status": "match",
+   "expected": "<p>[x]<div>xx   &gt; xx\nhttp://e.com&quot;  - &quot;<!-- x -->## <!-- x --><!-- x -->xx&gt; <!-- x -->``![</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-46",
+   "finding": "R3 fuzz regressions",
+   "markdown": "<__<!-- x -->e<) * bar baz[x]: /u``   > a(\t```---=\n# <!-- x -->foo",
+   "status": "match",
+   "expected": "<p>&lt;__<!-- x -->e&lt;) * bar baz[x]: /u``   &gt; a(\t```---=</p>\n<h1><!-- x -->foo</h1>\n"
+  },
+  {
+   "id": "r3-fuzzreg-47",
+   "finding": "R3 fuzz regressions",
+   "markdown": "#[#<!-- x -->    \n\ne<!-- x --><\r\n```<**-\\\ns]]s=== 2) ea> ",
+   "status": "match",
+   "expected": "<p>#[#<!-- x --></p>\n<p>e<!-- x -->&lt;</p>\n<pre><code class=\"language-&lt;**-\\\">s]]s=== 2) ea&gt; \n</code></pre>\n"
+  },
+  {
+   "id": "r3-fuzzreg-48",
+   "finding": "R3 fuzz regressions",
+   "markdown": "&<!-- x -->`s\n\n&foo(<!-- x -->][x]&(> 2) ``",
+   "status": "match",
+   "expected": "<p>&amp;<!-- x -->`s</p>\n<p>&amp;foo(<!-- x -->][x]&amp;(&gt; 2) ``</p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-49",
+   "finding": "R3 fuzz regressions",
+   "markdown": "_ <__[x]: /u__1.\r\n:   > <!-- x -->``)\n\ns=> =+ + \\\n1.***\t<!-- x -->",
+   "status": "match",
+   "expected": "<p>_ &lt;__[x]: /u__1.\n:   &gt; <!-- x -->``)</p>\n<p>s=&gt; =+ + <br />\n1.***\t<!-- x --></p>\n"
+  },
+  {
+   "id": "r3-fuzzreg-50",
+   "finding": "R3 fuzz regressions",
+   "markdown": "x<!-- x -->* ---``1.:\n># <!-- x -->__> ",
+   "status": "match",
+   "expected": "<p>x<!-- x -->* ---``1.:</p>\n<blockquote>\n<h1><!-- x -->__&gt;</h1>\n</blockquote>\n"
+  },
+  {
+   "id": "r3-fuzzreg-51",
+   "finding": "R3 fuzz regressions",
+   "markdown": "xxx   > :[   > a<b>foo  \nb \t\r\n<span>  - e    ##    - ",
+   "status": "match",
+   "expected": "<p>xxx   &gt; :[   &gt; a<b>foo<br />\nb\n<span>  - e    ##    -</p>\n"
+  },
+  {
+   "id": "r4-fuzzreg-00",
+   "finding": "R4-1 fuzz regressions",
+   "markdown": "\n\\_b[r]</b> </b>a \\](u \"t\")a![![___](u \"t\")***__](u \"t\")***](u \"t\")``)&amp;)&amp;\\``!<http://x>![\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>_b<a href=\"/ref\">r</a></b> </b>a ](u &quot;t&quot;)a<img src=\"u\" alt=\"___***__\" title=\"t\" />***](u &quot;t&quot;)<code>)&amp;amp;)&amp;amp;\\</code>!<a href=\"http://x\">http://x</a>![</p>\n"
+  },
+  {
+   "id": "r4-fuzzreg-01",
+   "finding": "R4-1 fuzz regressions",
+   "markdown": ")<http://x>][*![***``![*[a]![_a_`]_*&amp;*a*![](u)<http://x>***](u)``](u \"t\")&amp;.***<http://x>`](u)*a**a*_a_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p>)<a href=\"http://x\">http://x</a>]<a href=\"u\"><em><img src=\"u\" alt=\"***![*[a]![_a_`]_*&amp;amp;*a*![](u)&lt;http://x&gt;***](u)\" title=\"t\" />&amp;.</em>**<a href=\"http://x\">http://x</a>`</a><em>a**a</em><em>a</em></p>\n"
+  },
+  {
+   "id": "r4-fuzzreg-02",
+   "finding": "R4-1 fuzz regressions",
+   "markdown": "![`\nb***\u00e9![\n**)&amp;](u \"t\")[r]b<http://x>***\n](u \"t\")(<http://x>b](u)]*\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><img src=\"u\" alt=\"` b\u00e9 **)&amp;rbhttp://x \" title=\"t\" />(<a href=\"http://x\">http://x</a>b](u)]*</p>\n"
+  },
+  {
+   "id": "r4-fuzzreg-03",
+   "finding": "R4-1 fuzz regressions",
+   "markdown": "![[*```](u \"t\"))\u00e9__`a*)![`_a_*__](u \"t\")_a_)***a*]\\`](u)_a_\n\n[r]: /ref\n",
+   "status": "match",
+   "expected": "<p><img src=\"u\" alt=\"*```)\u00e9__a*)![a*__\" title=\"t\" /><em>a</em>)**<em>a</em>]`](u)<em>a</em></p>\n"
+  },
+  {
+   "id": "r4-defreg-00",
+   "finding": "r4-defreg",
+   "markdown": "- *   -    -   [y]*e*\t[y]: /v \"t\"> *e*\u0001b a\t[x]:- \t[y]: /v \"t\"\t<!-- c -->[x]: /u<!-- c -->\n[x]:   [x]\n\n[x] [y]\n",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>[y]<em>e</em>\t[y]: /v &quot;t&quot;&gt; <em>e</em>\u0001b a\t[x]:- \t[y]: /v &quot;t&quot;\t<!-- c -->[x]: /u<!-- c -->\n[x]:   [x]</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n<p>[x] [y]</p>\n"
+  },
+  {
+   "id": "r5-defreg-00",
+   "finding": "r5-defreg",
+   "markdown": "> [y]: /v \"t\"- [x]/w   [y]\n\n<!-- c -->   *e*\n\n\n[x]:\u0001* \nb        a\n\n[x]\"t\"[x]:   \n\n[x] [y]\n",
+   "status": "match",
+   "expected": "<blockquote>\n<p>[y]: /v &quot;t&quot;- <a href=\"%01*\">x</a>/w   [y]</p>\n</blockquote>\n<!-- c -->   *e*\n<p>b        a</p>\n<p><a href=\"%01*\">x</a>&quot;t&quot;<a href=\"%01*\">x</a>:</p>\n<p><a href=\"%01*\">x</a> [y]</p>\n"
+  },
+  {
+   "id": "r5-defreg-01",
+   "finding": "r5-defreg",
+   "markdown": "[x]: /u*e*[x][y][x][y]: /v \"t\"\n    [x][x]:\u0001[y]: /v \"t\"a\n\na[x]\n\n> \"t\"<!-- c -->\n<!-- c -->\"t\"<!-- c -->  \u0001\n[x]:- \n\n[x] [y]\n",
+   "status": "match",
+   "expected": "<p><a href=\"-\">x</a>: /u<em>e</em>[x]<a href=\"-\">y</a>[y]: /v &quot;t&quot;\n<a href=\"-\">x</a>:\u0001[y]: /v &quot;t&quot;a</p>\n<p>a<a href=\"-\">x</a></p>\n<blockquote>\n<p>&quot;t&quot;<!-- c --></p>\n</blockquote>\n<!-- c -->\"t\"<!-- c -->  \u0001\n<p><a href=\"-\">x</a> [y]</p>\n"
+  },
+  {
+   "id": "r7-1-quote-then-indented-def",
+   "finding": "R7-1",
+   "markdown": "> [y]\n\n    [x]: /u\n\n[x]",
+   "status": "match",
+   "expected": "<blockquote>\n<p>[y]</p>\n</blockquote>\n<pre><code>[x]: /u\n</code></pre>\n<p>[x]</p>\n"
+  },
+  {
+   "id": "r7-2-nested-tab-marker",
+   "finding": "R7-2",
+   "markdown": "* 1.   \t]",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<ol>\n<li>]</li>\n</ol>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r7-2b-nested-tab-marker",
+   "finding": "R7-2",
+   "markdown": "- 1.  \t]",
+   "status": "match",
+   "expected": "<ul>\n<li>\n<ol>\n<li>]</li>\n</ol>\n</li>\n</ul>\n"
+  },
+  {
+   "id": "r7-3-lazy-marker-def",
+   "finding": "R7-3",
+   "markdown": "[x]\na\n2) [x]: /u",
+   "status": "match",
+   "expected": "<p>[x]\na\n2) [x]: /u</p>\n"
+  },
+  {
+   "id": "r7-3b-item-def-dest-next-container",
+   "finding": "R7-3",
+   "markdown": "- [x]:\n-",
+   "status": "match",
+   "expected": "<ul>\n<li>[x]:</li>\n<li></li>\n</ul>\n"
+  },
+  {
+   "id": "r7-3c-item-def-dest-next-quote",
+   "finding": "R7-3",
+   "markdown": "1. [x]:\n>",
+   "status": "match",
+   "expected": "<ol>\n<li>[x]:</li>\n</ol>\n<blockquote>\n</blockquote>\n"
+  },
+  {
+   "id": "r7-4-type7-after-def",
+   "finding": "R7-4",
+   "markdown": "[x]:u\n<pe>",
+   "status": "match",
+   "expected": "<p><pe></p>\n"
+  },
+  {
+   "id": "r7-4b-type7-lazy-in-quote",
+   "finding": "R7-4",
+   "markdown": "> v\n> <pe>\nb",
+   "status": "match",
+   "expected": "<blockquote>\n<p>v\n<pe>\nb</p>\n</blockquote>\n"
+  }
+ ]
+}
