@@ -102,6 +102,47 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     s.len()
 }
 
+/// does `s` hold a carriage return or any of the bytes 0, 1, 2? the three
+/// control bytes are one unsigned range test (min(x, 2) == x), so this costs
+/// half the compares of a four-needle simd_find, and to_html runs it over the
+/// whole document before anything else
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn any_cr_or_low(s: &[u8]) -> bool {
+    use std::arch::x86_64::*;
+    let n = s.len();
+    let mut i = 0;
+    unsafe {
+        let cr = _mm_set1_epi8(b'\r' as i8);
+        let two = _mm_set1_epi8(2);
+        let hit = |ch: __m128i| -> u32 {
+            let m = _mm_or_si128(
+                _mm_cmpeq_epi8(ch, cr),
+                _mm_cmpeq_epi8(_mm_min_epu8(ch, two), ch),
+            );
+            _mm_movemask_epi8(m) as u32
+        };
+        while i + 16 <= n {
+            if hit(_mm_loadu_si128(s.as_ptr().add(i) as *const __m128i)) != 0 {
+                return true;
+            }
+            i += 16;
+        }
+        if i < n && n >= 16 {
+            let base = n - 16;
+            let ch = _mm_loadu_si128(s.as_ptr().add(base) as *const __m128i);
+            return hit(ch) & (0xFFFFu32 << (i - base)) & 0xFFFF != 0;
+        }
+    }
+    s[i..].iter().any(|&b| b == b'\r' || b <= 2)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(crate) fn any_cr_or_low(s: &[u8]) -> bool {
+    s.iter().any(|&b| b == b'\r' || b <= 2)
+}
+
 /// like simd_find but looks for the first byte NOT in the set
 #[cfg(target_arch = "x86_64")]
 #[inline]
@@ -1682,6 +1723,22 @@ mod simd_tests {
 
     // every length, start offset and hit position around the 16-byte block
     // edges, against the obvious byte loop
+    #[test]
+    fn any_cr_or_low_matches_the_byte_loop_at_every_boundary() {
+        for len in 0..=70usize {
+            for pos in 0..=len {
+                for &b in &[b'\r', 0u8, 1, 2, 3, b'\n', b' ', 0xFF, 0x80] {
+                    let mut s = vec![b'a'; len];
+                    if pos < len {
+                        s[pos] = b;
+                    }
+                    let want = s.iter().any(|&x| x == b'\r' || x <= 2);
+                    assert_eq!(super::any_cr_or_low(&s), want, "len {len} pos {pos} byte {b}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn simd_find_matches_the_byte_loop_at_every_boundary() {
         const SET: [u8; 3] = *b"*_<";

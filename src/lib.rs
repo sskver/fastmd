@@ -37,8 +37,10 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     //   two-byte lazy-continuation marker \x01\x00 (NUL is gone by now,
     //   mapped to U+FFFD above) can never be confused with text
     let b0 = src.as_bytes();
-    let needs = inline::simd_find(b0, 0, [b'\r', 0, 1, 2]) < b0.len();
-    let esc = inline::simd_find(b0, 0, [1, 2]) < b0.len();
+    let needs = inline::any_cr_or_low(b0);
+    // the escape bytes are a rarer subset of those, so only look for them
+    // when the first pass found something
+    let esc = needs && inline::simd_find(b0, 0, [1, 2]) < b0.len();
     let owned;
     let bytes = if needs {
         let mut v = Vec::with_capacity(src.len());
@@ -95,7 +97,8 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // tight paragraph renders its buffer straight to inline(), markers
     // and all). finding the second case costs one SSE2 pass over the
     // output, and only when the first case did not already force the pass
-    if esc || inline::simd_find(c.out.as_bytes(), 0, [1u8; 1]) < c.out.len() {
+    // a lazy marker can only be in the output if blocks() wrote one
+    if esc || (c.lazy_marked && inline::simd_find(c.out.as_bytes(), 0, [1u8; 1]) < c.out.len()) {
         unmark(&mut c.out);
     }
     c.out
@@ -231,6 +234,9 @@ struct Converter {
     /// container nesting depth of the blocks() recursion; capped so a
     /// pathological input cannot overflow the stack (see MAX_DEPTH)
     depth: u32,
+    /// set when a \x01\x00 lazy marker was written to an internal buffer, so
+    /// the output only gets scanned for a leaked one if that happened
+    lazy_marked: bool,
     /// absolute visual column of column 0 of the buffer blocks() is working
     /// on: nested item and quote buffers are stripped copies, so a tab stop
     /// after a marker has to be computed against this, not against the copy
@@ -266,6 +272,7 @@ impl Converter {
             consumed: 0,
             scanned: false,
             depth: 0,
+            lazy_marked: false,
             base: 0,
         }
     }
@@ -481,6 +488,7 @@ impl Converter {
                         pos = after;
                         let (ltext, _) = strip_lazy_marker(&l2[k2..]);
                         self.scratch.extend_from_slice(b"\x01\x00");
+                        self.lazy_marked = true;
                         self.scratch.extend_from_slice(ltext.trim_ascii_end());
                         self.scratch.push(b'\n');
                     } else {
@@ -717,6 +725,7 @@ impl Converter {
                         // too deep to be a new block: mark it as lazy text
                         // so reparsing the item keeps it in the paragraph
                         item.extend_from_slice(b"\x01\x00");
+                        self.lazy_marked = true;
                     }
                     item.extend_from_slice(r.trim_ascii_end());
                     item.push(b'\n');
