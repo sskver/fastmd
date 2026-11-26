@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Profile-guided build. Needs llvm-profdata matching rustc's LLVM version
-# (rustc --version --verbose); e.g. nix shell nixpkgs#llvmPackages_23.llvm.
+# (rustc --version --verbose); for rustc 1.99: nix shell nixpkgs#llvmPackages_23.llvm.
 # Usage: scripts/pgo.sh [bench|build|...]   (default: bench)
 set -euo pipefail
 PGO=${PGO:-/tmp/fastmd-pgo}
@@ -12,5 +12,5 @@ for _ in $(seq 1 "${REPS:-30}"); do
   done
 done
 llvm-profdata merge -o "$PGO/all.profdata" "$PGO"/*.profraw
-exec env RUSTFLAGS="-Cprofile-use=$PGO/all.profdata -Cprofile-error-report=warn" \
+exec env RUSTFLAGS="-Cprofile-use=$PGO/all.profdata" \
   cargo "${@:-bench}"
