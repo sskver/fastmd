@@ -97,7 +97,12 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     c.out
 }
 
-/// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02
+/// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02.
+/// a lone leading \x01 (a lazy marker that reached the top level) is
+/// dropped. destinations are the one place these bytes get
+/// percent-encoded before this pass runs, so refs::unescape_into folds
+/// the pairs back at encoding time instead - output text only ever
+/// carries the raw pairs
 fn unmark(out: &mut String) {
     let bytes = std::mem::take(out).into_bytes();
     let mut v = Vec::with_capacity(bytes.len());
@@ -117,6 +122,12 @@ fn unmark(out: &mut String) {
                 }
                 _ => {}
             }
+        }
+        // a top-level line-start \x01 with no escape byte behind it is a
+        // leaked lazy marker
+        if bytes[i] == 1 && (i == 0 || bytes[i - 1] == b'\n') {
+            i += 1;
+            continue;
         }
         v.push(bytes[i]);
         i += 1;
@@ -1548,6 +1559,26 @@ mod tests {
         let t = std::time::Instant::now();
         let _ = to_html(&big);
         assert!(t.elapsed().as_millis() < 500, "comment scan went quadratic");
+    }
+
+    #[test]
+    fn control_bytes_in_destinations_survive() {
+        // the marker-escape scheme must not leak into percent-encoded
+        // URLs (R2-6): destinations fold the escape pairs back before
+        // encoding, so a literal \x01 stays %01 and \x02 stays %02
+        check("[a](<\x01b>)", "<p><a href=\"%01b\">a</a></p>");
+        check("[c](\x02)", "<p><a href=\"%02\">c</a></p>");
+        check("[d](\x01)", "<p><a href=\"%01\">d</a></p>");
+        // raw control bytes in text pass through as they did
+        check("a\u{3}b", "<p>a\u{3}b</p>");
+        // lazy markers still strip and literal line-start control bytes
+        // still survive (the round-1 guarantees, re-checked)
+        check("a\n\x01# b", "<p>a\n\u{1}# b</p>");
+        // known limitation (R2-6, low severity): a lazy continuation line
+        // that itself begins with a raw \x02 reads as marker + escaped
+        // pair and leaks one \x01 - the two encodings are byte-identical
+        // in the output stream
+        check("> a\n\x03b", "<blockquote>\n<p>a\n\u{1}\u{3}b</p>\n</blockquote>");
     }
 
     #[test]
