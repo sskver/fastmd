@@ -465,9 +465,13 @@ impl Converter {
         if saw_emph {
             let mut ms = std::mem::take(&mut self.matchbuf);
             ms.clear();
-            process_emphasis(&mut nodes, 0, nlen, &mut ms, false, 0);
+            let mut dl = std::mem::take(&mut self.dlbuf);
+            dl.clear();
+            process_emphasis(&mut nodes, 0, nlen, &mut ms, &mut dl, false, 0);
+            debug_assert!(dl.len() >= 2 || dl.is_empty());
             self.emit(t, &mut nodes, &ms, 0, nlen, 0);
             self.matchbuf = ms;
+            self.dlbuf = dl;
         } else {
             self.emit(t, &mut nodes, &[], 0, nlen, 0);
         }
@@ -1120,6 +1124,7 @@ fn process_emphasis(
     lo: usize,
     hi: usize,
     ms: &mut Vec<M>,
+    dl: &mut Vec<(u32, u32)>,
     own_linked: bool,
     depth: u32,
 ) {
@@ -1129,20 +1134,31 @@ fn process_emphasis(
     let mut bottom = [-1isize; 18];
     let mstart = ms.len(); // this level's entries start here
     let mut ci = lo;
-    // link/image ranges this walk has passed, in increasing order: their
-    // delimiters belong to the child, never to a closer outside (the old
-    // drain made that physical; here the search hops over them)
+    let dstart = dl.len(); // this range's delimiters start here
+    // link/image ranges are opaque: their delimiters belong to the
+    // child's own pass, so this walk never pushes them and the search
+    // below filters them by index (spans, recorded in increasing order)
     let mut spans: Vec<(u32, u32)> = Vec::new();
     let mut si = 0;
     while ci < hi {
         let ck = nodes[ci].k;
         if ck == Kind::Link || ck == Kind::Image {
             let ce = (nodes[ci].e as usize).min(hi);
-            process_emphasis(nodes, ci + 1, ce, ms, true, depth + 1);
+            process_emphasis(nodes, ci + 1, ce, ms, dl, true, depth + 1);
             spans.push((ci as u32, ce as u32));
             si = spans.len();
             ci = ce;
             continue;
+        }
+        if ck == Kind::Delim {
+            if nodes[ci].flags & F_LINKED != 0 && !own_linked {
+                // captured by an enclosing link: invisible to searches
+                // from here, and the walk below would otherwise stop at
+                // its dead-closer floor
+                ci += 1;
+                continue;
+            }
+            dl.push((ci as u32, NO_NEXT));
         }
         if ck != Kind::Delim || !nodes[ci].close() || nodes[ci].n == 0 {
             ci += 1;
@@ -1157,23 +1173,26 @@ fn process_emphasis(
         let cls = delim_class(&nodes[ci]);
         let floor = bottom[cls];
         let mut found = None;
-        let mut j = ci;
-        'search: while j > lo {
-            j -= 1;
-            if j as isize <= floor {
-                break;
+        // walk this range's delimiter chain backwards: text and link
+        // nodes are never visited (the chain skips deeper ranges'
+        // delimiters entirely, the way the old drain made physical)
+        // walk this range's delimiter list backwards; child-link
+        // interiors are filtered by index (spans, in increasing order)
+        // and captured pairs by the hop below
+        let mut k = dl.len();
+        'search: while k > dstart {
+            k -= 1;
+            let j = dl[k].0 as usize;
+            if j < lo || (j as isize) <= floor || j >= ci {
+                continue;
             }
-            loop {
-                // inside a child link/image range: hop to its opener node
-                while si > 0 && spans[si - 1].0 as usize >= j {
-                    si -= 1;
-                }
-                if si > 0 && j < spans[si - 1].1 as usize {
-                    // land on the link node itself; openers before it are
-                    // still reachable, so the class floor is not raised
-                    j = spans[si - 1].0 as usize;
-                    continue;
-                }
+            while si > 0 && spans[si - 1].0 as usize >= j {
+                si -= 1;
+            }
+            if si > 0 && j < spans[si - 1].1 as usize {
+                continue; // inside a child link/image range
+            }
+            {
                 let od = &nodes[j];
                 if od.k == Kind::Delim
                     && od.open()
@@ -1189,23 +1208,21 @@ fn process_emphasis(
                         break 'search;
                     }
                 }
-                // j is the closer of an already matched pair: everything
-                // between it and its opener is captured (the old drain),
-                // hop to the outermost opener and re-check there
-                if od.k == Kind::Delim && od.flags & F_SPAN != 0 {
-                    // s caches the outermost (smallest) opener matched;
-                    // matches for one closer chain strictly leftward
-                    let p = od.s as usize;
-                    if p < j {
-                        j = p;
-                        continue;
+                if od.flags & F_SPAN != 0 {
+                    // everything between the outermost opener and this
+                    // closer is captured: jump the chain behind it
+                    let p = od.orig;
+                    while k > dstart && dl[k - 1].0 > p {
+                        k -= 1;
                     }
+                    continue;
                 }
-                break;
             }
         }
         let Some(oi) = found else {
-            bottom[delim_class(&nodes[ci])] = ci as isize - 1;
+            // openers at or before ci are dead for this class; ci itself
+            // may still open for a later closer
+            bottom[delim_class(&nodes[ci])] = ci as isize;
             if !nodes[ci].open() {
                 nodes[ci].set_close(false); // dead closer
             }
@@ -1264,7 +1281,7 @@ fn process_emphasis(
         }
         let (a, b) = (ms[k].oi as usize, ms[k].ci as usize);
         if b - a > 1 {
-            process_emphasis(nodes, a + 1, b, ms, own_linked, depth + 1);
+            process_emphasis(nodes, a + 1, b, ms, dl, own_linked, depth + 1);
         }
     }
 }
