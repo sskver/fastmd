@@ -51,7 +51,7 @@ SHAPES = [
     ("image tail", lambda k: nest("![ \n", "a", "](u)", 20000 * k), 3.0, 1.0, None, False),
     ("cdata tail", lambda k: rep("](u)<?<![CDATA[", 10000 * k), 3.0, 1.0, None, False),
     ("backtick runs", lambda k: "".join("`" * (i % 64 + 1) + "a " for i in range(20000 * k)), 3.0, 1.0, None, False),
-    # known quadratic (README "known remaining", review R6-2)
+    # known quadratic (see the pathological inputs section of the README)
     ("badge flood", lambda k: nest("*[_a", "", "_](u)*", 4000 * k), 5.5, 5.0, "known quadratic (badge flood)", False),
     ("escaped backtick", lambda k: rep(")\\````", 13332 * k), 5.5, 5.0, "known quadratic", False),
     ("star backtick tail", lambda k: nest("**", "a", "!`***", 20000 * k), 5.5, 5.0, "known quadratic", False),
