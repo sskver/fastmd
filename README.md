@@ -219,7 +219,14 @@ review/run_cases.sh            # golden cases against cmark
 FUZZ_N=4000 review/fuzz.sh <base-commit>   # differential fuzz, lists inputs newly wrong
 review/patho.sh                # slow and crashing shapes
 cargo bench --bench convert    # vs pulldown-cmark
+scripts/bench.sh cargo bench --bench convert   # same, on quiet cores (see below)
 ```
+
+`scripts/bench.sh <command>` pins the command to cores 2-5 (`BENCH_CPUS` to
+change), moves all your other threads off those cores and their SMT
+siblings while it runs, pauses baloo, and restores everything on exit. no
+root needed. with a browser and a chat client open it reproduces the
+numbers of a fully idle machine to within 1-3%.
 
 a change is ready when clippy is clean, the tests and the kit pass, the
 fuzz has 0 newly wrong inputs and 0 panics, and (for a speed change) an
