@@ -90,7 +90,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // the full definition scan is lazy: it only runs if blocks() meets a
     // reference it cannot resolve from definitions it has already consumed
     c.scanned = !may_have_defs(body);
-    c.blocks(body);
+    c.blocks(body, 0);
     if esc {
         unmark(&mut c.out);
     }
@@ -173,8 +173,9 @@ struct Converter {
     scratch: Vec<u8>,
     /// shared buffer holding gathered list item contents (ranges in items)
     itembuf: Vec<u8>,
-    /// item ranges into itembuf, reused across (nested) lists
-    itemspans: Vec<(u32, u32)>,
+    /// (document offset or usize::MAX, item range in itembuf),
+    /// reused across (nested) lists
+    itemspans: Vec<(usize, u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
     /// cached next `-->`/`]]>` position, reused across inline scans
@@ -247,16 +248,20 @@ impl Converter {
         }
     }
 
-    fn blocks(&mut self, src: &[u8]) {
+    fn blocks(&mut self, src: &[u8], base: usize) {
         let n = src.len();
         let mut pos = 0;
-        // the lazy definition scan needs our position within the original
-        // document; nested calls work on synthesized buffers instead
-        let top = std::ptr::eq(src, self.doc);
+        // `base` maps buffer positions to document positions: 0 at the
+        // top level, the byte offset of a blockquote's content inside the
+        // document when recursing (so the lazy definition scan starts
+        // after the enclosing container has been consumed). buffers that
+        // are copies - list item content - pass usize::MAX: no forward
+        // scan is possible from them
+        let top = base == 0;
         while pos < n {
             let ls = pos;
             if top {
-                self.consumed = ls;
+                self.consumed = base + ls;
             }
             let le = line_end(src, pos);
             pos = if le < n { le + 1 } else { le };
@@ -395,6 +400,11 @@ impl Converter {
 
             // blockquote (at the depth cap the marker is just text)
             if rest[0] == b'>' && self.depth < MAX_DEPTH {
+                // the quote's content buffer is a strip of `src` lines, so
+                // its byte i corresponds to document byte ls + i as long
+                // as every line keeps its newline (the loop below pushes
+                // one per line, including lazy lines)
+                let bq_base = if top { Some(ls) } else { None };
                 let mark = self.scratch.len();
                 bq_strip(line, indent, &mut self.scratch);
                 self.scratch.push(b'\n');
@@ -444,7 +454,11 @@ impl Converter {
                 let buf = std::mem::take(&mut self.scratch);
                 let tight = std::mem::replace(&mut self.in_tight, false);
                 self.depth += 1;
-                self.blocks(&buf[mark..end]);
+                let bq_off = match bq_base {
+                    Some(b) if self.scratch.len() > mark => b,
+                    _ => usize::MAX,
+                };
+                self.blocks(&buf[mark..end], bq_off);
                 self.depth -= 1;
                 self.in_tight = tight;
                 self.scratch = buf;
@@ -463,7 +477,7 @@ impl Converter {
             // lists (at the depth cap the marker is just text)
             if self.depth < MAX_DEPTH {
                 if let Some((ordered, _marker_len, content_off, delim)) = list_marker(rest) {
-                    self.list(src, &mut pos, indent, rest, ordered, delim, indent + content_off);
+                    self.list(src, top, &mut pos, indent, rest, ordered, delim, indent + content_off);
                     continue;
                 }
             }
@@ -493,6 +507,7 @@ impl Converter {
     fn list(
         &mut self,
         src: &[u8],
+        top: bool,
         pos: &mut usize,
         mut marker_indent: usize,
         first_rest: &[u8],
@@ -527,6 +542,7 @@ impl Converter {
         let list_col = marker_indent; // this list container's column
         loop {
             let istart = self.itembuf.len();
+            let idoc = if top { Some(*pos) } else { None };
             let first_empty;
             let first_para;
             {
@@ -709,7 +725,14 @@ impl Converter {
                 break;
             }
 
-            self.itemspans.push((istart as u32, self.itembuf.len() as u32));
+            self.itemspans.push((
+                match idoc {
+                    Some(d) => d,
+                    None => usize::MAX,
+                },
+                istart as u32,
+                self.itembuf.len() as u32,
+            ));
 
             // sibling item? blank lines between items make the list loose
             let mut scan = *pos;
@@ -752,8 +775,9 @@ impl Converter {
         let buf = std::mem::take(&mut self.itembuf);
         let end = self.itemspans.len();
         for i in imark..end {
-            let (s, e) = self.itemspans[i]; // copy: nested lists push more spans
-            self.list_item(&buf[s as usize..e as usize], loose);
+            // copy: nested lists push more spans while we render ours
+            let (b, s, e) = self.itemspans[i];
+            self.list_item(&buf[s as usize..e as usize], loose, b);
         }
         self.itemspans.truncate(imark);
         self.itembuf = buf;
@@ -761,7 +785,7 @@ impl Converter {
         self.out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
     }
 
-    fn list_item(&mut self, content: &[u8], loose: bool) {
+    fn list_item(&mut self, content: &[u8], loose: bool, base: usize) {
         self.cr();
         self.out.push_str("<li>");
         if content.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
@@ -779,7 +803,15 @@ impl Converter {
             }
             let saved = std::mem::replace(&mut self.in_tight, !loose);
             self.depth += 1;
-            self.blocks(content);
+            // the item's content is a copy we just made, so its bytes are
+            // already accounted for in `consumed`: suppress the
+            // forward-reference scan while descending (a definition
+            // defined inside a list and referenced from inside the same
+            // list is a rare loss; the stack overflow was certain)
+            let saved_scan = self.scanned;
+            self.scanned = base == usize::MAX || self.scanned;
+            self.blocks(content, base);
+            self.scanned = saved_scan;
             self.depth -= 1;
             self.in_tight = saved;
         }
