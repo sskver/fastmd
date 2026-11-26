@@ -86,6 +86,73 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     s.len()
 }
 
+/// like simd_find but looks for the first byte NOT in the set
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
+    use std::arch::x86_64::*;
+    let n = s.len();
+    let mut i = from;
+    let (mut lo, mut hi) = (0u64, 0u64);
+    {
+        let mut k = 0;
+        while k < N {
+            let b = needles[k];
+            if b < 64 {
+                lo |= 1 << b;
+            } else if b < 128 {
+                hi |= 1 << (b - 64);
+            }
+            k += 1;
+        }
+    }
+    unsafe {
+        let vs: [__m128i; N] = std::array::from_fn(|k| _mm_set1_epi8(needles[k] as i8));
+        while i + 16 <= n {
+            let ch = _mm_loadu_si128(s.as_ptr().add(i) as *const __m128i);
+            let mut m = _mm_cmpeq_epi8(ch, vs[0]);
+            let mut k = 1;
+            while k < N {
+                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, vs[k]));
+                k += 1;
+            }
+            let bits = !(_mm_movemask_epi8(m) as u32) & 0xFFFF;
+            if bits != 0 {
+                return i + bits.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+    }
+    while i < n {
+        let b = s[i];
+        let in_set = if b < 64 {
+            (lo >> b) & 1 != 0
+        } else if b < 128 {
+            (hi >> (b - 64)) & 1 != 0
+        } else {
+            false
+        };
+        if !in_set {
+            return i;
+        }
+        i += 1;
+    }
+    n
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
+    let mut i = from;
+    while i < s.len() {
+        if !needles.contains(&s[i]) {
+            return i;
+        }
+        i += 1;
+    }
+    s.len()
+}
+
 const ESC_SET: [u8; 4] = [b'&', b'<', b'>', b'"'];
 const NL: [u8; 1] = [b'\n'];
 

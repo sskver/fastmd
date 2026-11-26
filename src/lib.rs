@@ -1020,15 +1020,21 @@ fn is_thematic(rest: &[u8]) -> bool {
     if c != b'-' && c != b'*' && c != b'_' {
         return false;
     }
+    // one SIMD pass finds the first byte that is neither the marker char
+    // nor a space: any such byte kills the break
+    if inline::simd_find_not(rest, 0, [c, b' ', b'\t', b'\r']) != rest.len() {
+        return false;
+    }
     let mut count = 0;
     for &b in rest {
         if b == c {
             count += 1;
-        } else if b != b' ' && b != b'\t' {
-            return false;
+            if count >= 3 {
+                return true;
+            }
         }
     }
-    count >= 3
+    false
 }
 
 /// For a line's content (indent stripped): (ordered, marker width, content
@@ -1123,9 +1129,26 @@ fn opens_paragraph(line: &[u8]) -> bool {
             };
             continue;
         }
-        if let Some((_, _, ci, _)) = list_marker(t) {
-            r = &t[ci.min(t.len())..];
+        // cheap container-marker strip: full list_marker() would re-run
+        // the thematic scan over the whole remainder at every level,
+        // turning deeply nested lists quadratic; a thematic line simply
+        // is not a container prefix, so skipping that test is safe here
+        if matches!(t.first(), Some(b'-') | Some(b'*') | Some(b'+'))
+            && matches!(t.get(1), Some(b' ') | Some(b'\t') | None)
+        {
+            r = &t[2.min(t.len())..];
             continue;
+        }
+        if t[0].is_ascii_digit() {
+            let d = byte_run_digits(t);
+            if d > 0
+                && d <= 9
+                && matches!(t.get(d), Some(b'.') | Some(b')'))
+                && matches!(t.get(d + 1), Some(b' ') | Some(b'\t') | None)
+            {
+                r = &t[(d + 2).min(t.len())..];
+                continue;
+            }
         }
         return !t.is_empty() && !starts_block(t);
     }
