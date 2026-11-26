@@ -295,7 +295,12 @@ pub(crate) fn is_ascii_punct(b: u8) -> bool {
 enum Kind {
     Text,     // raw text, t[s..e]
     Esc,      // escaped single char (c)
-    Delim,    // delimiter run: c, n remaining, orig length, open/close flags
+    Delim,    // delimiter run: c, n remaining, orig run length (the
+              // rule-of-three test), open/close flags. After matching,
+              // two fields are reused as scratch: an opener's `e` heads
+              // its match chain and `s` caches its outermost closer; a
+              // closer's `s` caches its outermost opener (the search
+              // hop, see F_SPAN)
     Code,     // code span content t[s..e]
     Html,     // raw html passthrough t[s..e]
     Autolink, // autolink inner t[s..e]
@@ -352,8 +357,9 @@ const F_OPEN: u8 = 1;
 const F_CLOSE: u8 = 2;
 const F_ACTIVE: u8 = 4;
 const F_AFTER: u8 = 8;
-/// set on a closer node once it has matched: `s` then holds its opener's
-/// node index, so later opener searches can hop over the captured range
+/// set on a closer node once it has matched: `s` then holds the
+/// outermost (smallest) opener index it matched, so captured-range
+/// searches hop over the pair in O(1)
 const F_SPAN: u8 = 16;
 /// set on delimiters inside a resolved link/image: they belong to the
 /// link's own emphasis pass and are invisible to searches from outside
@@ -555,6 +561,7 @@ impl Converter {
                         // strikethrough: pairs only
                         let mut nd = N::new(Kind::Delim, i, i + k);
                         nd.e = NO_NEXT; // open-match chain head
+                        nd.s = NO_NEXT; // outermost closer (set on match)
                         nd.c = c;
                         nd.n = (k / 2) as u32;
                         nd.orig = k as u32;
@@ -572,6 +579,7 @@ impl Converter {
                     } else {
                         let mut nd = N::new(Kind::Delim, i, i + k);
                         nd.e = NO_NEXT; // open-match chain head
+                        nd.s = NO_NEXT; // outermost closer (set on match)
                         nd.c = c;
                         nd.n = k as u32;
                         nd.orig = k as u32;
@@ -873,16 +881,18 @@ impl Converter {
     /// the split remnants of a run that closes one pair and opens another.
     fn emit(&mut self, t: &[u8], nodes: &mut [N], ms: &[M], lo: usize, hi: usize, depth: u32) {
         let mut i = lo;
+        // monotone pointer into ms for the close runs (match order =
+        // closer order, so runs appear in increasing i)
+        let mut p = 0usize;
         while i < hi {
             // close tags due at this node (innermost first)
-            {
-                let nd = &nodes[i];
-                if nd.k == Kind::Delim && nd.flags & F_SPAN != 0 {
-                    let mut k = nd.s as usize;
-                    while k < ms.len() && ms[k].ci == i as u32 {
-                        self.wrap_tag(ms[k].tag, true);
-                        k += 1;
-                    }
+            if nodes[i].k == Kind::Delim && nodes[i].flags & F_SPAN != 0 {
+                while p < ms.len() && ms[p].ci < i as u32 {
+                    p += 1; // deeper-level entries consumed by recursion
+                }
+                while p < ms.len() && ms[p].ci == i as u32 {
+                    self.wrap_tag(ms[p].tag, true);
+                    p += 1;
                 }
             }
             let nd = &mut nodes[i];
@@ -1133,8 +1143,14 @@ fn process_emphasis(
             ci += 1;
             continue;
         }
+        if nodes[ci].flags & F_LINKED != 0 && !own_linked {
+            // captured by a link at an enclosing level: invisible here
+            ci += 1;
+            continue;
+        }
         let c = nodes[ci].c;
-        let floor = bottom[delim_class(&nodes[ci])];
+        let cls = delim_class(&nodes[ci]);
+        let mut floor = bottom[cls];
         let mut found = None;
         let mut j = ci;
         'search: while j > lo {
@@ -1148,6 +1164,8 @@ fn process_emphasis(
                     si -= 1;
                 }
                 if si > 0 && j < spans[si - 1].1 as usize {
+                    // land on the link node itself; openers before it are
+                    // still reachable, so the class floor is not raised
                     j = spans[si - 1].0 as usize;
                     continue;
                 }
@@ -1170,11 +1188,9 @@ fn process_emphasis(
                 // between it and its opener is captured (the old drain),
                 // hop to the outermost opener and re-check there
                 if od.k == Kind::Delim && od.flags & F_SPAN != 0 {
-                    let mut k = od.s as usize;
-                    while k + 1 < ms.len() && ms[k + 1].ci == j as u32 {
-                        k += 1;
-                    }
-                    let p = ms[k].oi as usize;
+                    // s caches the outermost (smallest) opener matched;
+                    // matches for one closer chain strictly leftward
+                    let p = od.s as usize;
                     if p < j {
                         j = p;
                         continue;
@@ -1209,15 +1225,21 @@ fn process_emphasis(
         };
         nodes[oi].n -= used as u32;
         nodes[ci].n -= used as u32;
-        // the closer's `s` heads its run of matches (entries with equal
-        // ci, always consecutive in ms); the run's last entry holds the
-        // outermost opener that later searches hop to
+        // the closer's `s` caches the outermost opener its run matched
+        // (the search hop target); later matches of the same closer
+        // chain strictly leftward, so keep the minimum
         if nodes[ci].flags & F_SPAN == 0 {
             nodes[ci].flags |= F_SPAN;
-            nodes[ci].s = ms.len() as u32;
+            nodes[ci].s = oi as u32;
+        } else if (oi as u32) < nodes[ci].s {
+            nodes[ci].s = oi as u32;
         }
+        // chain the match onto the opener: `e` heads the chain (newest
+        // first) and `s` caches the outermost closer, which is always
+        // this entry's ci (later matches close further right)
         let head = nodes[oi].e;
         nodes[oi].e = ms.len() as u32;
+        nodes[oi].s = ci as u32;
         ms.push(M { oi: oi as u32, ci: ci as u32, tag, depth, next: head });
         // a closer with characters left can match again immediately
         if nodes[ci].n == 0 {
