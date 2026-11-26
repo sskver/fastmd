@@ -279,14 +279,20 @@ fn tag_end(s: &[u8], mut j: usize) -> Option<usize> {
             match s.get(j) {
                 Some(&q @ (b'"' | b'\'')) => {
                     j += 1;
-                    while j < n && s[j] != q {
-                        if s[j] == b'\n' && s.get(j + 1) == Some(&b'\n') {
+                    // jump to the next closing quote or newline: a newline is
+                    // only a problem when the next byte is another one
+                    loop {
+                        j = crate::inline::simd_find(s, j, [q, b'\n']);
+                        if j >= n {
+                            return None;
+                        }
+                        if s[j] == q {
+                            break;
+                        }
+                        if s.get(j + 1) == Some(&b'\n') {
                             return None; // blank line inside attribute value
                         }
                         j += 1;
-                    }
-                    if j >= n {
-                        return None;
                     }
                     j += 1;
                 }

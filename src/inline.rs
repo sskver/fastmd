@@ -1661,6 +1661,17 @@ fn parse_quoted_full(s: &[u8]) -> Option<(&[u8], usize)> {
 fn encode_dest(out: &mut String, s: &[u8]) {
     let mut i = 0;
     while i < s.len() {
+        // a run of bytes that go out as they are (all ASCII), copied whole
+        let st = i;
+        while i < s.len() && URL_RAW[s[i] as usize] {
+            i += 1;
+        }
+        if i > st {
+            push_run(out, &s[st..i]);
+        }
+        if i >= s.len() {
+            break;
+        }
         if s[i] == b'&' {
             if let Some((consumed, decoded)) = try_entity(&s[i..]) {
                 for &b in decoded.bytes() {
@@ -1690,6 +1701,26 @@ fn is_url_safe(b: u8) -> bool {
             | b'~'
         )
 }
+
+/// bytes encode_dest copies verbatim: the URL-safe set without `&`, which has
+/// its own handling (a character reference, or `&amp;`)
+static URL_RAW: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut b = 0;
+    while b < 256 {
+        let c = b as u8;
+        t[b] = c != b'&'
+            && (c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    b'!' | b'#' | b'$' | b'%' | b'\'' | b'(' | b')' | b'*' | b'+'
+                    | b',' | b'-' | b'.' | b'/' | b':' | b';' | b'=' | b'?' | b'@' | b'_'
+                    | b'~'
+                ));
+        b += 1;
+    }
+    t
+};
 
 fn push_url_byte(out: &mut String, b: u8) {
     if b == b'&' {
@@ -1746,6 +1777,13 @@ mod simd_tests {
 
     // every length, start offset and hit position around the 16-byte block
     // edges, against the obvious byte loop
+    #[test]
+    fn url_raw_table_is_the_url_safe_set_without_ampersand() {
+        for b in 0..=255u8 {
+            assert_eq!(super::URL_RAW[b as usize], super::is_url_safe(b) && b != b'&', "byte {b}");
+        }
+    }
+
     #[test]
     fn any_cr_or_low_matches_the_byte_loop_at_every_boundary() {
         for len in 0..=70usize {
