@@ -89,18 +89,11 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
 const ESC_SET: [u8; 4] = [b'&', b'<', b'>', b'"'];
 const NL: [u8; 1] = [b'\n'];
 
-/// push a verified-ASCII run: short runs copy byte-wise inlined, long runs
-/// go through one memcpy call where the overhead amortizes
+/// push a verified-UTF-8 run (slices are always split at ASCII bytes)
 #[inline]
 fn push_run(out: &mut String, s: &[u8]) {
-    if s.len() > 12 {
-        // SAFETY: caller guarantees s is valid UTF-8 (split at ASCII)
-        out.push_str(unsafe { std::str::from_utf8_unchecked(s) });
-    } else {
-        for &b in s {
-            out.push(b as char);
-        }
-    }
+    // SAFETY: caller guarantees s is valid UTF-8 (split at ASCII)
+    out.push_str(unsafe { std::str::from_utf8_unchecked(s) });
 }
 
 /// bytes that force the full inline scanner
@@ -399,6 +392,9 @@ impl Converter {
                             lit.c = b'~';
                             out.push(lit);
                         }
+                        if k >= 2 {
+                            saw_emph = true; // resolution needed for ~~ pairs
+                        }
                     } else {
                         let mut nd = N::new(Kind::Delim, i, i + k);
                         nd.c = c;
@@ -679,7 +675,9 @@ impl Converter {
                     }
                 }
                 Kind::Delim => {
-                    for _ in 0..nd.n {
+                    // for '~' the count is pairs; '*' and '_' count chars
+                    let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
+                    for _ in 0..rep {
                         self.out.push(nd.c as char);
                     }
                 }
@@ -788,15 +786,22 @@ impl Converter {
                 }
                 Kind::Delim => {
                     let bytes = [nd.c];
-                    for _ in 0..nd.n {
+                    // for '~' the count is pairs; '*' and '_' count chars
+                    let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
+                    for _ in 0..rep {
                         escape_html_to(&bytes, &mut self.out, ESC_TEXT);
                     }
                 }
                 Kind::Open => self.out.push('['),
                 Kind::Code => write_code_content(&mut self.out, &t[nd.s as usize..nd.e as usize]),
-                Kind::Html | Kind::Autolink => self.out.push_str(unsafe {
-                    std::str::from_utf8_unchecked(&t[nd.s as usize..nd.e as usize])
-                }),
+                // cmark's render_plain: raw HTML contributes nothing to
+                // alt text; an autolink contributes its escaped URL
+                Kind::Html => {}
+                Kind::Autolink => escape_html_to(
+                    &t[nd.s as usize..nd.e as usize],
+                    &mut self.out,
+                    ESC_TITLE,
+                ),
                 Kind::Link
                 | Kind::Image
                 | Kind::Emph
@@ -815,12 +820,13 @@ impl Converter {
 /// emphasis class floors (commonmark.js openers_bottom): after a closer
 /// fails, openers at or before it are dead for closers of the same class
 fn delim_class(nd: &N) -> usize {
+    // six distinct buckets per delimiter char: (open|close) x (orig % 3)
     let base = if nd.c == b'_' {
-        2
+        0
     } else if nd.c == b'*' {
-        8
+        6
     } else {
-        13
+        12
     };
     base + if nd.open() { 3 } else { 0 } + (nd.orig % 3) as usize
 }
