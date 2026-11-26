@@ -1,6 +1,11 @@
 //! character reference decoding: named entities via the generated table,
 //! numeric via direct parse.
 
+// the generated table's entity values include real invisible codepoints
+// (soft hyphen, word joiner, zero width space); clippy's lint would ask
+// us to escape data that is byte-exact reference material
+#![allow(clippy::invisible_characters)]
+
 use std::borrow::Cow;
 
 include!("entities_table.rs");

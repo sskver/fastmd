@@ -153,9 +153,9 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
     s.len()
 }
 
-const ESC_SET: [u8; 4] = [b'&', b'<', b'>', b'"'];
-const NL: [u8; 1] = [b'\n'];
-const RP: [u8; 1] = [b')'];
+const ESC_SET: [u8; 4] = *b"&<>\"";
+const NL: [u8; 1] = *b"\n";
+const RP: [u8; 1] = *b")";
 
 /// first byte equal to `needle` or at or below 0x20, the terminator set
 /// of an autolink scan; a monotone cursor over this turns the scan from
@@ -215,9 +215,9 @@ fn push_run(out: &mut String, s: &[u8]) {
 }
 
 /// bytes that force the full inline scanner
-const INLINE_SET: [u8; 9] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'<'];
+const INLINE_SET: [u8; 9] = *b"\\`*_~[]!<";
 /// INLINE_SET plus newline: every byte the scanner itself must visit
-const SCAN_SET: [u8; 10] = [b'\\', b'`', b'*', b'_', b'~', b'[', b']', b'!', b'<', b'\n'];
+const SCAN_SET: [u8; 10] = *b"\\`*_~[]!<\n";
 
 /// a newline preceded by a space: the soft/hard break handling must trim
 /// it, so the plain fast path cannot be used
@@ -405,6 +405,7 @@ impl N {
     /// grab a Pay box, recycling one from the pool when possible so the
     /// inner Vecs keep their capacity across paragraphs
     #[inline]
+    #[allow(clippy::vec_box)] // the pool recycles the boxes themselves
     fn new_pay(pool: &mut Vec<Box<Pay>>) -> Box<Pay> {
         match pool.pop() {
             Some(p) => {
@@ -419,6 +420,7 @@ impl N {
 }
 
 /// return every Pay box in the node range (a link's children) to the pool
+#[allow(clippy::vec_box)] // the pool recycles the boxes themselves
 fn recycle(nodes: &mut [N], lo: usize, hi: usize, pool: &mut Vec<Box<Pay>>) {
     let mut i = lo;
     while i < hi {
@@ -545,10 +547,10 @@ impl Converter {
                         nd.c = c;
                         nd.n = (k / 2) as u32;
                         nd.orig = k as u32;
-                        nd.set_open(can_open && k % 2 == 0);
-                        nd.set_close(can_close && k % 2 == 0);
+                        nd.set_open(can_open && k.is_multiple_of(2));
+                        nd.set_close(can_close && k.is_multiple_of(2));
                         out.push(nd);
-                        if k % 2 == 1 {
+                        if !k.is_multiple_of(2) {
                             let mut lit = N::new(Kind::Esc, i + k - 1, i + k);
                             lit.c = b'~';
                             out.push(lit);
@@ -683,7 +685,7 @@ impl Converter {
     fn try_link(
         &mut self,
         t: &[u8],
-        out: &mut Vec<N>,
+        out: &mut [N],
         brackets: &mut Vec<usize>,
         i: usize,
         rp: usize,
@@ -1111,8 +1113,8 @@ fn process_emphasis(
                     && (own_linked || od.flags & F_LINKED == 0)
                 {
                     let odd_match = (nodes[ci].open() || od.close())
-                        && nodes[ci].orig % 3 != 0
-                        && (od.orig + nodes[ci].orig) % 3 == 0;
+                        && !nodes[ci].orig.is_multiple_of(3)
+                        && (od.orig + nodes[ci].orig).is_multiple_of(3);
                     if !odd_match {
                         found = Some(j);
                         break 'search;
@@ -1237,12 +1239,12 @@ fn char_after(t: &[u8], j: usize) -> Option<char> {
 }
 
 fn c_ws(c: Option<char>) -> bool {
-    c.map_or(true, |c| c.is_whitespace())
+    c.is_none_or(|c| c.is_whitespace())
 }
 
 /// spec's Unicode punctuation/symbol categories, approximated
 fn c_punct(c: Option<char>) -> bool {
-    c.map_or(true, |c| !c.is_alphanumeric() && !c.is_whitespace())
+    c.is_none_or(|c| !c.is_alphanumeric() && !c.is_whitespace())
 }
 
 /// (left-flanking, right-flanking) for a delimiter run t[i..j]
@@ -1349,7 +1351,9 @@ fn match_bracket(t: &[u8], i: usize, open: u8, close: u8, limit: usize) -> Optio
 
 /// parse `( dest [title] )` starting just past the '('; returns
 /// (dest, title, index past the closing ')') as borrowed slices
-fn parse_inline_tail(t: &[u8], pos: usize) -> Option<(&[u8], Option<&[u8]>, usize)> {
+type Tail<'a> = (&'a [u8], Option<&'a [u8]>, usize);
+
+fn parse_inline_tail(t: &[u8], pos: usize) -> Option<Tail<'_>> {
     let j = skip_ws(t, pos);
     let (dest, after_dest) = if t.get(j) == Some(&b')') {
         (&b""[..], j)

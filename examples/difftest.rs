@@ -1,7 +1,7 @@
 use pulldown_cmark::{html, Options, Parser};
 fn main() {
     let dir = std::env::args().nth(1).unwrap();
-    let fm = std::env::args().nth(2).map_or(false, |a| a == "fm");
+    let fm = std::env::args().nth(2).is_some_and(|a| a == "fm");
     let mut fails = 0;
     let mut total = 0;
     let mut pdl_opts = Options::all();
@@ -9,7 +9,7 @@ fn main() {
     pdl_opts.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     for f in std::fs::read_dir(dir).unwrap() {
         let path = f.unwrap().path();
-        if path.extension().map_or(true, |e| e != "md") { continue; }
+        if path.extension().is_none_or(|e| e != "md") { continue; }
         total += 1;
         let src = std::fs::read_to_string(&path).unwrap();
         let ours = if fm {

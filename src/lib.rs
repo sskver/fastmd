@@ -177,7 +177,9 @@ struct Converter {
     itemspans: Vec<(u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
-    /// recycled payload boxes from the node tree
+    /// recycled payload boxes from the node tree (the boxes themselves are
+    /// the resource: reusing them avoids an allocation per link)
+    #[allow(clippy::vec_box)]
     paypool: Vec<Box<inline::Pay>>,
     /// bracket-opener index stack, reused across inline scans
     bracketbuf: Vec<usize>,
@@ -484,6 +486,7 @@ impl Converter {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
         src: &[u8],
@@ -594,7 +597,7 @@ impl Converter {
                         let le2 = line_end(src, scan2);
                         let l2 = &src[scan2..le2];
                         let ind2 = vis_indent(l2);
-                        let nested = inner_ci.map_or(false, |n_ci| ind2 >= n_ci);
+                        let nested = inner_ci.is_some_and(|n_ci| ind2 >= n_ci);
                         if nested {
                             // the blank lines are inside the nested block:
                             // its looseness is decided when it is parsed

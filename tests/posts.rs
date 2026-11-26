@@ -24,7 +24,7 @@ fn posts_match_pulldown() {
     let mut checked = 0;
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().map_or(true, |e| e != "md") {
+        if path.extension().is_none_or(|e| e != "md") {
             continue;
         }
         let src = std::fs::read_to_string(&path).unwrap();

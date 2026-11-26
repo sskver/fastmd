@@ -32,7 +32,7 @@ fn parse_cases(spec: &str) -> Vec<Case> {
         }
         let mut block = Vec::new();
         let mut closed = false;
-        while let Some(l) = lines.next() {
+        for l in lines.by_ref() {
             if l.starts_with(FENCE) {
                 closed = true;
                 break;

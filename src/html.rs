@@ -106,7 +106,7 @@ fn type1_tag(rest: &[u8]) -> Option<&'static [u8]> {
     BLOCK_TAGS
         .iter()
         .find(|tag| {
-            rest.len() >= tag.len() + 1
+            rest.len() > tag.len()
                 && eq_ci(&rest[1..1 + tag.len()], tag)
                 && (rest.len() == tag.len() + 1
                     || matches!(rest[1 + tag.len()], b' ' | b'\t' | b'\n' | b'>' | b'/'))
@@ -143,7 +143,7 @@ fn html_block_type(rest: &[u8], complete: bool) -> u8 {
     }
     if let Some(name_len) = block_tagname_at(rest, j) {
         let after = rest.get(j + name_len).copied();
-        if after == None
+        if after.is_none()
             || matches!(after, Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'>'))
             || (after == Some(b'/') && rest.get(j + name_len + 1) == Some(&b'>'))
         {
@@ -260,10 +260,11 @@ fn tag_end(s: &[u8], mut j: usize) -> Option<usize> {
             }
             // an attribute value must be followed by whitespace or the
             // end of the tag: `href='bar'title=x` is not a valid open tag
-            if j < n && !matches!(s[j], b' ' | b'\t' | b'\n' | b'>') {
-                if !(s[j] == b'/' && s.get(j + 1) == Some(&b'>')) {
-                    return None;
-                }
+            if j < n
+                && !matches!(s[j], b' ' | b'\t' | b'\n' | b'>')
+                && !(s[j] == b'/' && s.get(j + 1) == Some(&b'>'))
+            {
+                return None;
             }
         } else {
             // valueless attribute; any whitespace we skipped before the
@@ -328,12 +329,8 @@ pub(crate) fn html_block(
     // for type 7 the tag must be complete and followed only by spaces + EOL
     if ty == 7 {
         match tag_end(rest, 1) {
-            Some(e) => {
-                if !rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r') {
-                    return false;
-                }
-            }
-            None => return false,
+            Some(e) if rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r') => {}
+            _ => return false,
         }
     }
 

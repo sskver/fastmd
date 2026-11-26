@@ -34,12 +34,12 @@ impl Hasher for FxHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
         let mut h = self.hash;
-        let mut c = bytes.chunks_exact(8);
-        for chunk in &mut c {
-            h = fxmix(h, u64::from_le_bytes(chunk.try_into().unwrap()));
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            h = fxmix(h, u64::from_le_bytes(*chunk));
         }
         let mut last = 0u64;
-        for &b in c.remainder() {
+        for &b in rem {
             last = (last << 8) | b as u64;
         }
         self.hash = fxmix(h, last);
@@ -69,10 +69,7 @@ pub(crate) fn normalize_into<'a>(label: &[u8], out: &'a mut Vec<u8>) -> &'a [u8]
         // overwhelmingly common case: plain ASCII, byte lowering suffices
         None
     } else {
-        match std::str::from_utf8(label) {
-            Ok(s) => Some(s),
-            Err(_) => None,
-        }
+        std::str::from_utf8(label).ok()
     };
     let s = match s {
         None => {
@@ -247,11 +244,7 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             Some(b'#') | Some(b'>') | Some(b'`') | Some(b'~') | Some(b'<')
                 | Some(b'-') | Some(b'*') | Some(b'+') | Some(b'_') | Some(b'0'..=b'9')
         );
-        if k0 >= line.len() || stripped || (blockish && super::starts_block(rest)) {
-            in_paragraph = false;
-        } else {
-            in_paragraph = true;
-        }
+        in_paragraph = !(k0 >= line.len() || stripped || (blockish && super::starts_block(rest)));
         pos = after;
     }
     map
@@ -458,11 +451,8 @@ pub(crate) fn parse_def(rest: &[u8]) -> Option<(Vec<u8>, Def)> {
             k += 1;
         }
         if k > j {
-            if let Some(t) = parse_title_only(&rest[k..]) {
-                title = Some(t);
-            } else {
-                return None; // trailing junk invalidates the definition
-            }
+            // trailing junk after the destination invalidates the definition
+            title = Some(parse_title_only(&rest[k..])?);
         } else if j < n {
             return None;
         }

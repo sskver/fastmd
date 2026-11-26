@@ -1,4 +1,8 @@
 // Generated from html.spec.whatwg.org/entities.json - do not edit.
+// the table legitimately contains invisible codepoints (soft hyphen,
+// word joiner, zero width space) as entity *values*; the lint is allowed
+// in the including module (entities.rs) because include! forbids inner
+// attributes here
 pub(crate) static NAMED_ENTITIES: &[(&str, &str)] = &[
     ("AElig", "Æ"),
     ("AMP", "&"),
