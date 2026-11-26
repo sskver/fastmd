@@ -75,6 +75,15 @@ fn image_alt_and_src_cannot_break_out() {
         "![a](x\"y\"z)",
         "<p><img src=\"x%22y%22z\" alt=\"a\" /></p>",
     );
+    // raw HTML inside alt is escaped into the attribute, not dropped
+    // (cmark 0.31.2 render_plain behavior; it can never close the alt)
+    check(
+        "![<b>x</b>](i.png)",
+        "<p><img src=\"i.png\" alt=\"&lt;b&gt;x&lt;/b&gt;\" /></p>",
+    );
+    let out = to_html(r#"![<x y='"onerror=alert(1) z">](i.png)"#);
+    assert!(!out.contains("onerror=\"alert"), "raw quote in alt: {out}");
+    assert!(out.starts_with("<p><img src=\"i.png\" alt=\"&lt;x"), "{out}");
 }
 
 #[test]

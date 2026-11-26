@@ -1023,9 +1023,12 @@ impl Converter {
                 }
                 Kind::Open => self.out.push('['),
                 Kind::Code => write_code_content(&mut self.out, &t[nd.s as usize..nd.e as usize]),
-                // cmark's render_plain: raw HTML contributes nothing to
-                // alt text; an autolink contributes its escaped URL
-                Kind::Html => {}
+                // cmark 0.31.2's render_plain escapes raw HTML into the
+                // alt attribute (it is not dropped); an autolink
+                // contributes its escaped URL
+                Kind::Html => {
+                    escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, ESC_TITLE)
+                }
                 Kind::Autolink => escape_html_to(
                     &t[nd.s as usize..nd.e as usize],
                     &mut self.out,
