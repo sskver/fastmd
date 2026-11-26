@@ -610,7 +610,7 @@ fn recycle(
     }
 }
 
-impl Converter {
+impl Converter<'_> {
     pub(crate) fn inline(&mut self, t: &[u8]) {
         // fast path: no inline syntax at all -> straight escape+decode
         let plain =
