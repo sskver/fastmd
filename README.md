@@ -45,9 +45,11 @@ or the CLI: `fastmd file.md > out.html` (reads stdin with no argument).
   schemes: a document that mixes untrusted `javascript:` links with a
   browser is not a static site build.
 - everything markdown *generates* is escaped: text, code, titles, info
-  strings, alt text, and `&` in every href/src (cmark escapes it too).
-  quotes in destinations are percent-encoded, so generated markup can
-  never break out of the attribute or element it lands in.
+  strings, alt text (raw HTML inside alt is escaped into the attribute,
+  exactly like cmark 0.31.2's render_plain), and `&` in every href/src
+  (cmark escapes it too). quotes in destinations are percent-encoded, so
+  generated markup can never break out of the attribute or element it
+  lands in.
 - NUL becomes U+FFFD (spec 2.3 insecure characters); CRLF and lone CR
   line endings normalize to LF.
 - `~~strikethrough~~` (a GFM extension, not CommonMark) is always on.
@@ -110,29 +112,43 @@ drift between sessions):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~570us | ~637us         | 1.12x   |
-| readme (3 KB) | ~4.8us | ~7.9us         | 1.65x   |
-| posts (44 KB) | ~32us  | ~64us          | 2.0x    |
+| spec (205 KB) | ~525us | ~560us         | 1.07x   |
+| readme (3 KB) | ~4.4us | ~7.4us         | 1.67x   |
+| posts (44 KB) | ~30us  | ~57us          | 1.9x    |
 
 the spec corpus is the adversarial worst case (entity dense, reference
 dense, html block dense); real world documents run closer to 2x.
 
 pathological shapes are where the no-splice design pays off (release,
-`examples/patho.rs`, fastmd before -> after the flat-arena work;
-pulldown-cmark in parens):
+`examples/patho.rs`; "before" is the pre-arena build round 1 reviewed,
+"after" is HEAD):
 
-| input                | before | after | pulldown |
-|----------------------|--------|-------|----------|
-| `"- " * 4000 + "a"`  | 6.55s  | 13ms  | 0.4ms    |
-| `"*a* " * 50000`     | 5.44s  | 5ms   | 10ms     |
-| `"*a" * 50000`       | 1.39s  | 1.6ms | 2.5ms    |
-| `"[" + "][[" * 50k`  | 2.03s  | 32ms  | 5ms      |
-| `"[](" * 50000`      | 2.43s  | 1.5ms | 7ms      |
-| `"<http://" * 50000` | 4.05s  | 0.9ms | 3.3ms    |
-| 20k nested `>`       | stack overflow | 60ms | (nests fine) |
+| input                    | before | after | pulldown |
+|--------------------------|--------|-------|----------|
+| `"- " * 4000 + "a"`      | 6.55s  | 12ms  | 0.4ms    |
+| `"*a* " * 50000`         | 5.44s  | 5ms   | 9ms      |
+| `"*a" * 50000`           | 1.39s  | 1.6ms | 2.4ms    |
+| `"[" + "][[" * 50k`      | 2.03s  | 31ms  | 5ms      |
+| `"[](" * 50000`          | 2.43s  | 1.3ms | 6ms      |
+| `"<http://" * 50000`     | 4.05s  | 0.8ms | 3ms      |
+| `"a <!-- " * 50000`      | 15.3s  | 1.5ms | 3ms      |
+| `"a <?" * 50000`         | 8.3s   | 0.6ms | 3ms      |
+| `"a <![CDATA[" * 12500`  | 1.4s   | 1.5s  | 1.5ms    |
+| badge flood n=8000       | 0.15s* | 0.5s  | 1.7ms    |
+| 800-level indented list  | -      | 0.38s | 2.6ms    |
+| 800x800 marker list      | -      | 1.0s  | 1.9ms    |
+| 20k nested `>`           | stack overflow | 60ms | (nests fine) |
 
-two of these (deep nested lists, the bracket flood) remain slower than
-pulldown - both are linear-times-container-depth, not quadratic.
+*the badge flood (`"*[_a" * n + "_](u)*" * n`) was faster before the
+arena work but overflowed the stack by n=20000; HEAD is 3.4s -> 0.5s
+within the round and still grows superlinearly.
+
+known remaining superlinear shapes, honestly: unclosed `<![CDATA[`
+floods (the cross-line `]]>` scan is amortized but not linear), the
+badge flood, and deep nested lists (linear x container-depth, worst
+when the input is a repetition of one deep prefix line). none abort the
+process any more; all are pinned by `shapes_scale_linearly` in the unit
+tests so they cannot regress silently.
 
 for another ~14% across the board, build with profile guided
 optimization: `scripts/pgo.sh` (needs llvm-profdata matching
