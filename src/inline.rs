@@ -361,9 +361,13 @@ const F_AFTER: u8 = 8;
 /// outermost (smallest) opener index it matched, so captured-range
 /// searches hop over the pair in O(1)
 const F_SPAN: u8 = 16;
-/// set on delimiters inside a resolved link/image: they belong to the
-/// link's own emphasis pass and are invisible to searches from outside
-const F_LINKED: u8 = 32;
+// (there used to be a seventh flag, F_LINKED, set on every delimiter
+// inside a resolved link by a pass over the node array at link time. it
+// made that shape quadratic - a chain of nested images re-marked the whole
+// tail per link - and it was only ever a backstop for the child-range hop
+// below, which is what actually keeps a closer from reaching into a
+// resolved link. with the hop correct (round 4's R4-1 fix) the flag was
+// dead weight, and 652/652 plus the fuzz agree without it)
 
 impl N {
     fn new(k: Kind, s: usize, e: usize) -> N {
@@ -466,7 +470,7 @@ impl Converter {
         if saw_emph {
             let mut ms = std::mem::take(&mut self.matchbuf);
             ms.clear();
-            process_emphasis(&mut nodes, 0, nlen, &mut ms, false, 0);
+            process_emphasis(&mut nodes, 0, nlen, &mut ms, 0);
             self.emit(t, &mut nodes, &ms, 0, nlen, 0);
             self.matchbuf = ms;
         } else {
@@ -484,6 +488,7 @@ impl Converter {
         let n = t.len();
         let mut brackets = std::mem::take(&mut self.bracketbuf);
         brackets.clear();
+        self.dead_upto = 0;
         let mut ts = 0; // text run start
         let mut i = simd_find(t, 0, SCAN_SET);
         let mut saw_emph = false; // any */_ delimiter seen
@@ -736,6 +741,9 @@ impl Converter {
         let oi = *brackets.last()?;
         if !out[oi].active() {
             brackets.pop(); // dead opener: ']' is literal, opener stays '[' text
+            // the stack only shrinks from the top, so a watermark above the
+            // new end covers entries that are all still deactivated
+            self.dead_upto = self.dead_upto.min(brackets.len());
             return None;
         }
         let is_image = out[oi].n == 1;
@@ -802,20 +810,24 @@ impl Converter {
                 // are nodes[oi+1 .. out.len()), recorded in `e`, so nothing
                 // moves and later appends land past the range
                 brackets.pop();
+                self.dead_upto = self.dead_upto.min(brackets.len());
                 if !is_image {
-                    for &b in brackets.iter() {
+                    // no links inside links: every earlier link opener
+                    // dies. the whole prefix under the opener we just
+                    // resolved is already dead from an earlier link, so the
+                    // walk starts at the watermark instead of at the bottom:
+                    // from the top of the stack each opener is deactivated
+                    // once, where walking all of it per link was quadratic
+                    // on "[]()[" * n (R5-2 family, 840ms -> cmark's 20ms)
+                    let from = self.dead_upto;
+                    for &b in brackets.iter().skip(from) {
                         if out[b].k == Kind::Open && out[b].n == 0 {
                             out[b].set_active(false);
                         }
                     }
+                    self.dead_upto = brackets.len();
                 }
                 let ce = out.len() as u32;
-                // delimiters in the label belong to the link, not here
-                for c in out.iter_mut().skip(oi + 1) {
-                    if c.k == Kind::Delim {
-                        c.flags |= F_LINKED;
-                    }
-                }
                 let nd = &mut out[oi];
                 nd.k = if is_image { Kind::Image } else { Kind::Link };
                 nd.s = opener_s as u32;
@@ -825,6 +837,7 @@ impl Converter {
             }
             None => {
                 brackets.pop(); // failed: opener becomes literal '[' text
+                self.dead_upto = self.dead_upto.min(brackets.len());
                 None
             }
         }
@@ -1093,12 +1106,15 @@ impl Converter {
                     &mut self.out,
                     ESC_TITLE,
                 ),
-                Kind::Link | Kind::Image => {
-                    let ce = (nd.e as usize).min(hi);
-                    self.emit_alt(t, nodes, i + 1, ce, depth + 1);
-                    i = ce;
-                    continue; // the node at ce is a sibling, not a child
-                }
+                // a nested link or image contributes its children's text,
+                // and those children sit right here in the array: the walk
+                // simply continues through them. recursing instead re-walks
+                // the range once per nesting level, which is quadratic on a
+                // chain of nested images ("![ \n"*n + "a" + "](u)"*n ran
+                // 480ms for a 1 KB result, R5-2), and it needed the depth
+                // cap to keep that recursion off the stack. cmark's
+                // render_plain is one flat pass too
+                Kind::Link | Kind::Image => {}
                 Kind::Soft | Kind::Br => self.out.push(' '),
             }
             i += 1;
@@ -1130,15 +1146,11 @@ fn delim_class(nd: &N) -> usize {
 /// `emit` at the opener/closer positions. link/image children form their
 /// own ranges and get their own opener stack, exactly like cmark's
 /// per-container recursion.
-/// `own_linked`: F_LINKED marks delimiters captured by a resolved link.
-/// inside that link's own range they are the local delimiters again, so
-/// the recursion into a link passes true; everywhere else they hide.
 fn process_emphasis(
     nodes: &mut [N],
     lo: usize,
     hi: usize,
     ms: &mut Vec<M>,
-    own_linked: bool,
     depth: u32,
 ) {
     if depth >= super::MAX_DEPTH {
@@ -1155,17 +1167,12 @@ fn process_emphasis(
         let ck = nodes[ci].k;
         if ck == Kind::Link || ck == Kind::Image {
             let ce = (nodes[ci].e as usize).min(hi);
-            process_emphasis(nodes, ci + 1, ce, ms, true, depth + 1);
+            process_emphasis(nodes, ci + 1, ce, ms, depth + 1);
             spans.push((ci as u32, ce as u32));
             ci = ce;
             continue;
         }
         if ck != Kind::Delim || !nodes[ci].close() || nodes[ci].n == 0 {
-            ci += 1;
-            continue;
-        }
-        if nodes[ci].flags & F_LINKED != 0 && !own_linked {
-            // captured by a link at an enclosing level: invisible here
             ci += 1;
             continue;
         }
@@ -1208,7 +1215,6 @@ fn process_emphasis(
                     && od.open()
                     && od.c == c
                     && od.n != 0
-                    && (own_linked || od.flags & F_LINKED == 0)
                 {
                     let odd_match = (nodes[ci].open() || od.close())
                         && !nodes[ci].orig.is_multiple_of(3)
@@ -1304,7 +1310,7 @@ fn process_emphasis(
         }
         let (a, b) = (ms[k].oi as usize, ms[k].ci as usize);
         if b - a > 1 {
-            process_emphasis(nodes, a + 1, b, ms, own_linked, depth + 1);
+            process_emphasis(nodes, a + 1, b, ms, depth + 1);
         }
     }
 }

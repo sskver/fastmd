@@ -92,6 +92,23 @@ fn main() {
         ("***\\ flood 160KB", "***\\".repeat(40000), 1),
         ("***]*** flood 280KB", "***]***".repeat(40000), 1),
         ("autolink cand 280KB", "__<?".repeat(40000) + "a" + &"]]>".repeat(40000), 1),
+        // round 5's sweep: the link-tail family (fixed) and the emphasis
+        // shapes from the same sweep (still quadratic). these feed the
+        // round-5 table in the README, all sized to ~320 KB
+        ("(](u)[x] tail", "(](u)[x]".repeat(40000), 1),
+        ("(](u)-->[x] tail", "(](u)-->[x]".repeat(29090), 1),
+        ("[]()[ dead opener", "[]()[".repeat(50000), 1),
+        ("![ tail + ](u)", "![ \n".repeat(40000) + "a" + &"](u)".repeat(40000), 1),
+        ("[x]: /u then [", "[x]: /u\n[".repeat(40000), 1),
+        ("[x]: /u then __![", "[x]: /u\n__![".repeat(32000), 1),
+        ("([x] then comment", "([x]".repeat(17000) + "a" + &"<!-- c -->\n](u)<".repeat(17000), 1),
+        ("<http://](u)[[", "<http://](u)[[".repeat(22857), 1),
+        ("[x]: /u ( then -->[x]", "[x]: /u\n([".repeat(20000) + "a" + &"-->[x]".repeat(20000), 1),
+        ("** then !`***", "**".repeat(29000) + "a" + &"!`***".repeat(29000), 1),
+        ("*** then ]<a@b.c*", "***".repeat(29000) + "a" + &"]<a@b.c*".repeat(29000), 1),
+        ("__1. <http:// then __", "__1. <http://".repeat(20000) + "a" + &"__".repeat(20000), 1),
+        ("- a then blank lines", "- ".repeat(80000) + "a" + &"\n".repeat(80000), 1),
+        ("> a then backticks", ">".repeat(100000) + "a" + &"<`".repeat(100000), 1),
         ("**/backtick n=20001", "**".repeat(20001) + "a" + &"`**".repeat(20001), 1),
         ("indented list 800", (0..800).map(|i| " ".repeat(2 * i) + "- a\n").collect(), 3),
         ("marker list 800x800", format!("{}a", "  - ".repeat(800)).repeat(800), 1),
@@ -139,6 +156,34 @@ fn main() {
     scale("escaped-star emph", |n| "***\\".repeat(n), 20000, 3);
     scale("star-bracket emph", |n| "***]***".repeat(n), 10000, 3);
     scale("autolink candidates", |n| "__<?".repeat(n) + "a" + &"]]>".repeat(n), 20000, 3);
+    // the round-5 link-tail family (linear now) and the three shapes from
+    // the same sweep that are not
+    scale("unbalanced link tail", |n| "(](u)[x]".repeat(n), 10000, 3);
+    scale("dead opener link", |n| "[]()[".repeat(n), 10000, 3);
+    scale("image tail", |n| {
+        "![ \n".repeat(n) + "a" + &"](u)".repeat(n)
+    }, 20000, 3);
+    scale("def-line bracket bare", |n| "[x]: /u\n[".repeat(n), 10000, 3);
+    scale("def-line paren", |n| {
+        "[x]: /u\n([".repeat(n) + "a" + &"-->[x]".repeat(n)
+    }, 8000, 3);
+    scale("def-line image", |n| "[x]: /u\n__![".repeat(n), 10000, 3);
+    scale("comment tail link", |n| {
+        "([x]".repeat(n) + "a" + &"<!-- c -->\n](u)<".repeat(n)
+    }, 10000, 3);
+    scale("autolink bracket", |n| "<http://](u)[[".repeat(n), 10000, 3);
+    scale("star backtick tail", |n| {
+        "**".repeat(n) + "a" + &"!`***".repeat(n)
+    }, 3000, 3);
+    scale("autolink star", |n| {
+        "***".repeat(n) + "a" + &"]<a@b.c*".repeat(n)
+    }, 3000, 3);
+    scale("quote-list star", |n| {
+        "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
+    }, 3000, 3);
+    // linear but a slow constant: 30-40x pulldown at the same size
+    scale("list plus blank lines", |n| "- ".repeat(n) + "a" + &"\n".repeat(n), 20000, 3);
+    scale("quote plus backticks", |n| ">".repeat(n) + "a" + &"<`".repeat(n), 20000, 3);
     scale("list chain", |n| "- ".repeat(n) + "a", 2000, 3);
     scale("quote chain", |n| "> ".repeat(n) + "a", 4000, 3);
     scale("quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 3);
