@@ -333,7 +333,7 @@ impl Converter {
                         self.normbuf.clear();
                         refs::unescape_into(lang, &mut self.normbuf);
                         self.out.push_str(" class=\"language-");
-                        escape_html_to(&self.normbuf, &mut self.out, ESC_ATTR | ESC_DECODE);
+                        escape_html_to(&self.normbuf, &mut self.out, Esc::Entities);
                         self.out.push('"');
                     }
                     self.out.push('>');
@@ -354,7 +354,7 @@ impl Converter {
                         for _ in 0..sp {
                             self.out.push(' ');
                         }
-                        escape_html_to(&l2[b..], &mut self.out, ESC_TEXT);
+                        escape_html_to(&l2[b..], &mut self.out, Esc::Raw);
                         self.out.push('\n');
                     }
                     self.out.push_str("</code></pre>\n");
@@ -887,9 +887,18 @@ impl Converter {
 // helpers
 // ----------------------------------------------------------------------
 
-pub(crate) const ESC_TEXT: u8 = 0b000; // escape & < > "
-pub(crate) const ESC_ATTR: u8 = 0b111; // same (quotes are escaped unconditionally)
-pub(crate) const ESC_DECODE: u8 = 0b1000; // additionally decode char references
+/// escaping mode for text that goes into the output: `&`, `<`, `>` and
+/// `"` are always escaped (cmark escapes quotes in text too, so one rule
+/// covers text and attribute contexts); the modes differ only in whether
+/// character references are decoded first
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Esc {
+    /// escape only (already-decoded content: code spans, plain text)
+    Raw,
+    /// decode character references, then escape (text that is "content
+    /// again": paragraph text, titles, info strings)
+    Entities,
+}
 
 #[inline]
 fn line_end(src: &[u8], from: usize) -> usize {
@@ -898,15 +907,6 @@ fn line_end(src: &[u8], from: usize) -> usize {
 
 fn is_blank(line: &[u8]) -> bool {
     line.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
-}
-
-#[allow(dead_code)]
-fn leading_spaces(line: &[u8]) -> usize {
-    let mut i = 0;
-    while i < line.len() && (line[i] == b' ' || line[i] == b'\r') {
-        i += 1;
-    }
-    i
 }
 
 /// (visual indent column, byte index of the first non-whitespace byte);
@@ -1010,10 +1010,7 @@ fn bq_strip(line: &[u8], indent: usize, out: &mut Vec<u8>) {
         }
         i += 1;
     }
-    // one column of the whitespace belongs to the marker's optional space
-    let start = if i > 0 { 1 } else { 0 };
     let rel = col.saturating_sub(base);
-    let _ = start;
     for _ in 0..rel {
         out.push(b' ');
     }
@@ -1234,7 +1231,7 @@ fn emit_code_line(out: &mut String, line: &[u8], cols: usize) {
     for _ in 0..sp {
         out.push(' ');
     }
-    escape_html_to(&line[b..], out, ESC_TEXT);
+    escape_html_to(&line[b..], out, Esc::Raw);
     out.push('\n');
 }
 

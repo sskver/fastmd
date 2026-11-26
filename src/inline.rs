@@ -3,15 +3,16 @@
 //! then emit straight into the output buffer.
 
 use super::entities::try_entity;
-use super::{html, refs, Converter, ESC_ATTR, ESC_DECODE, ESC_TEXT};
+use super::{html, refs, Converter, Esc};
 
-const ESC_INLINE: u8 = ESC_TEXT | ESC_DECODE;
-const ESC_TITLE: u8 = ESC_ATTR | ESC_DECODE;
+const ESC_INLINE: Esc = Esc::Entities; // paragraph text: content again
+const ESC_TITLE: Esc = Esc::Entities; // titles decode references too
 
-/// Escape `&`, `<`, `>` (and `"` when `mask` includes ESC_ATTR).
+/// Escape `&`, `<`, `>` and `"` (cmark escapes quotes in text
+/// as well, so the result is safe in both text and attribute contexts).
 pub fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    escape_html_to(s.as_bytes(), &mut out, ESC_TEXT);
+    escape_html_to(s.as_bytes(), &mut out, Esc::Raw);
     out
 }
 
@@ -232,8 +233,8 @@ fn has_trailing_space_nl(t: &[u8]) -> bool {
     false
 }
 
-pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mask: u8) {
-    let decode = mask & ESC_DECODE != 0;
+pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mode: Esc) {
+    let decode = mode == Esc::Entities;
     let mut start = 0;
     let mut i = simd_find(s, 0, ESC_SET);
     while i < s.len() {
@@ -867,7 +868,7 @@ impl Converter {
                     // escaped punctuation is ordinary text: `"` `<` `>` come
                     // back as entities, never raw
                     let bytes = [nd.c];
-                    escape_html_to(&bytes, &mut self.out, ESC_TEXT);
+                    escape_html_to(&bytes, &mut self.out, Esc::Raw);
                 }
                 Kind::Open => {
                     if nd.n == 1 {
@@ -903,7 +904,7 @@ impl Converter {
                     }
                     encode_dest(&mut self.out, inner);
                     self.out.push_str("\">");
-                    escape_html_to(inner, &mut self.out, ESC_TEXT);
+                    escape_html_to(inner, &mut self.out, Esc::Raw);
                     self.out.push_str("</a>");
                 }
                 Kind::Link => {
@@ -1009,14 +1010,14 @@ impl Converter {
                 }
                 Kind::Esc => {
                     let bytes = [nd.c];
-                    escape_html_to(&bytes, &mut self.out, ESC_TEXT);
+                    escape_html_to(&bytes, &mut self.out, Esc::Raw);
                 }
                 Kind::Delim => {
                     let bytes = [nd.c];
                     // for '~' the count is pairs; '*' and '_' count chars
                     let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
                     for _ in 0..rep {
-                        escape_html_to(&bytes, &mut self.out, ESC_TEXT);
+                        escape_html_to(&bytes, &mut self.out, Esc::Raw);
                     }
                 }
                 Kind::Open => self.out.push('['),
@@ -1456,12 +1457,12 @@ fn write_code_content(out: &mut String, content: &[u8]) {
     let mut start = 0;
     let mut k = simd_find(content, 0, NL);
     while k < content.len() {
-        escape_html_to(&content[start..k], out, ESC_TEXT);
+        escape_html_to(&content[start..k], out, Esc::Raw);
         out.push(' ');
         start = k + 1;
         k = simd_find(content, start, NL);
     }
-    escape_html_to(&content[start..], out, ESC_TEXT);
+    escape_html_to(&content[start..], out, Esc::Raw);
 }
 
 fn run_len(t: &[u8], i: usize, b: u8) -> usize {

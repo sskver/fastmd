@@ -1,7 +1,11 @@
-//! real-world differential test: our output must match pulldown-cmark
-//! (pure CommonMark mode) on the skver.space blog posts. pulldown does
-//! not escape `"` in text where cmark and the spec do, so normalize that
-//! difference away; everything else must be byte-identical.
+//! real-world differential test: our output must match pulldown-cmark on
+//! the skver.space blog posts. pulldown runs with Options::all() minus
+//! smart punctuation and YAML metadata - that is MORE than plain
+//! CommonMark (tables, footnotes, heading attributes and other GFM-style
+//! extensions stay on), which makes it a harder target, not an easier
+//! one. pulldown does not escape `"` in text where cmark and the spec do,
+//! so normalize that difference away; everything else must be
+//! byte-identical.
 
 use pulldown_cmark::{html, Options, Parser};
 
