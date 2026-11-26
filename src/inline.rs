@@ -26,7 +26,7 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     debug_assert!(N > 0);
     let n = s.len();
     let mut i = from;
-    // bitmap for the sub-16-byte tail (constant-folded at literal call sites)
+    // bitmap for the scalar tail loop below (constant-folded at literal sites)
     let (mut lo, mut hi) = (0u64, 0u64);
     {
         let mut k = 0;
@@ -426,10 +426,9 @@ enum Kind {
     Text,     // raw text, t[s..e]
     Esc,      // escaped single char (c)
     Delim,    // delimiter run: c, n remaining, orig run length (the
-              // rule-of-three test), open/close flags. After matching,
-              // two fields are reused as scratch: an opener's `e` heads
-              // its match chain, and a closer's `s` caches its outermost
-              // opener (the search hop, see F_SPAN)
+              // rule-of-three test), open/close flags. after matching, two
+              // fields are scratch: an opener's `e` heads its match chain, a
+              // closer's `s` caches its outermost opener (see F_SPAN)
     Code,     // code span content t[s..e]
     Html,     // raw html passthrough t[s..e]
     Autolink, // autolink inner t[s..e]
@@ -440,13 +439,11 @@ enum Kind {
     Open, // literal '[' or '![', n = is_image
 }
 
-/// one resolved emphasis pair: the closer node index and which wrapper to
-/// emit (0=em, 1=strong, 2=del). matches are recorded in
-/// match order, which is closer order (closers are scanned left to right),
-/// and are always properly nested, so each container range owns a
-/// contiguous block of the array: a link or image child range sits between
-/// its own matches, and a matched pair's interior was resolved before the
-/// pair was recorded (see process_emphasis).
+/// one resolved emphasis pair: the closer node index and which wrapper to emit
+/// (0=em, 1=strong, 2=del). matches are recorded inner-first in closer order
+/// and are always properly nested, so each container range owns a contiguous
+/// block of the array: a link's child range sits between its own matches
+/// (see process_emphasis).
 #[derive(Clone, Copy)]
 pub(crate) struct M {
     ci: u32, // the opener needs no field: this entry is hung on it in nodes[oi].e
@@ -459,11 +456,11 @@ pub(crate) struct M {
 
 const NO_NEXT: u32 = u32::MAX;
 
-/// compact inline node: 32 bytes; the payload (dest/title) is boxed only
-/// for links and images, so text runs and delimiter runs allocate nothing.
-/// the node array is append-only: resolving a link turns the opener node
-/// in place into the Link/Image node (children stay where they are, `e`
-/// records where they end), and emphasis matches never move nodes at all.
+/// compact inline node: 32 bytes; the payload (dest/title) is boxed only for
+/// links and images, so text and delimiter runs allocate nothing. the array is
+/// append-only: resolving a link turns its opener node in place into the
+/// Link/Image node (children stay put, `e` records where they end), and
+/// emphasis matches never move nodes at all.
 pub(crate) struct N {
     k: Kind,
     c: u8,
@@ -488,13 +485,9 @@ const F_AFTER: u8 = 8;
 /// outermost (smallest) opener index it matched, so captured-range
 /// searches hop over the pair in O(1)
 const F_SPAN: u8 = 16;
-// (there used to be a seventh flag, F_LINKED, set on every delimiter
-// inside a resolved link by a pass over the node array at link time. it
-// made that shape quadratic - a chain of nested images re-marked the whole
-// tail per link - and it was only ever a backstop for the child-range hop
-// below, which is what actually keeps a closer from reaching into a
-// resolved link. with the hop correct (round 4's R4-1 fix) the flag was
-// dead weight, and 652/652 plus the fuzz agree without it)
+// no "inside a resolved link" flag: the child-range hop is what keeps a
+// closer from reaching into a link, and a pass that marked every delimiter in
+// the tail per link made nested images quadratic
 
 impl N {
     fn new(k: Kind, s: usize, e: usize) -> N {
@@ -558,15 +551,11 @@ impl N {
     }
 }
 
-/// return every Pay box in the node range (a link's children) to the pool.
-/// one flat walk with an explicit stack of resume points: the recursive form
-/// used one call frame per nesting level, and a chain of nested images is
-/// exactly that - `"!["*n + "a" + "](u)"*n` aborted the process at 50000
-/// levels on a 2 MB thread and 150000 on the 8 MB main one, because a stack
-/// overflow is not a panic and cannot be caught (R6-1). the walk order, and
-/// so the order boxes reach the pool, is outer-first now instead of inner-
-/// first; the pool is a capacity cache, not a queue, so nothing reads that
-/// back
+/// return every Pay box in the node range (a link's children) to the pool. one
+/// flat walk with an explicit stack of resume points: the recursive form used a
+/// call frame per nesting level, and a stack overflow is not a panic and cannot
+/// be caught. the walk is outer-first now, and the pool is a capacity cache
+/// rather than a queue, so nothing reads that back
 #[allow(clippy::vec_box)] // the pool recycles the boxes themselves
 fn recycle(
     nodes: &mut [N],
@@ -588,8 +577,7 @@ fn recycle(
                     p.dest.clear();
                     p.title = None;
                     pool.push(p);
-                    // descend into the children, and resume at `ce` (the node
-                    // past them) once they are done
+                    // descend into the children, resuming at `ce` past them
                     stack.push((ce, hi));
                     i += 1;
                     hi = ce;
@@ -658,11 +646,10 @@ impl Converter<'_> {
         // without autolinks or `](` never pay for the pre-scan
         let mut gt = usize::MAX;
         let mut rp = usize::MAX;
-        // unclosed `<!--`/`<?`/`<![CDATA[` at the end of a line: the
-        // terminator may sit on a later line of the same span, and each
-        // form has its own first position
-        // lazily primed (usize::MAX = not scanned yet): documents without
-        // an unclosed `<!--`/`<?` never pay for these scans
+        // unclosed `<!--`/`<?`/`<![CDATA[` at the end of a line: the terminator
+        // may sit on a later line of the same span, and each form has its own
+        // first position. lazily primed (usize::MAX = not scanned yet), so
+        // documents without an unclosed `<!--`/`<?` never pay for these scans
         let mut cmt = usize::MAX;
         let mut pi = usize::MAX;
 
@@ -757,10 +744,9 @@ impl Converter<'_> {
                     ts = i;
                 }
                 b'!' if t.get(i + 1) == Some(&b'[') => {
-                    // image opener: the '!' belongs to the link node. a
-                    // backslash before the '!' escapes the backslash, not
-                    // the '!': the image still forms and the '!' (and the
-                    // backslash) disappear from the output (cmark agrees)
+                    // image opener: the '!' belongs to the link node, and a
+                    // backslash before it escapes the backslash, not the '!':
+                    // the image still forms and both marks vanish (cmark agrees)
                     let esc = i > 0 && t[i - 1] == b'\\';
                     if i > ts {
                         out.push(N::new(Kind::Text, ts, if esc { i - 1 } else { i }));
@@ -812,10 +798,9 @@ impl Converter<'_> {
                     if gt == usize::MAX || gt <= i {
                         gt = simd_find_stop(t, i, b'>');
                     }
-                    // an unclosed comment or PI on this line may still
-                    // terminate on a later line of the same span; the
-                    // Cursor3 slots hold the same positions, refreshed
-                    // when a previous construct consumed past them
+                    // an unclosed comment or PI on this line may still end on a
+                    // later line of the same span; the Cursor3 slots hold the
+                    // same positions, refreshed when one was consumed past them
                     if t[i..].starts_with(b"<!--") && (cmt == usize::MAX || cmt <= i + 4) {
                         cmt = c3.at(t, b"-->", i + 4);
                     } else if t.get(i + 1) == Some(&b'?') && (pi == usize::MAX || pi <= i + 2) {
@@ -971,13 +956,11 @@ impl Converter<'_> {
                 brackets.pop();
                 self.dead_upto = self.dead_upto.min(brackets.len());
                 if !is_image {
-                    // no links inside links: every earlier link opener
-                    // dies. the whole prefix under the opener we just
-                    // resolved is already dead from an earlier link, so the
-                    // walk starts at the watermark instead of at the bottom:
-                    // from the top of the stack each opener is deactivated
-                    // once, where walking all of it per link was quadratic
-                    // on "[]()[" * n (R5-2 family, 840ms -> cmark's 20ms)
+                    // no links inside links: every earlier link opener dies.
+                    // the whole prefix under the opener just resolved is
+                    // already dead, so the walk starts at the watermark: each
+                    // opener is deactivated once, where walking the whole stack
+                    // per link was quadratic on "[]()[" * n
                     let from = self.dead_upto;
                     for &b in brackets.iter().skip(from) {
                         if out[b].k == Kind::Open && out[b].n == 0 {
@@ -1029,13 +1012,11 @@ impl Converter<'_> {
         if j >= t.len() || t[j] != b'>' {
             return None;
         }
-        // neither autolink form may contain a `<` (the stop scan above
-        // already broke on whitespace and control bytes), so the next `<`
-        // ends this candidate. asking that first keeps a `<` flood linear:
-        // the scan stops at the next `<`, so consecutive ones cover
-        // disjoint bytes, while the content checks below would otherwise
-        // re-examine the whole rest of the span per `<` (R4-6, quadratic
-        // on "__<?"*n + "a" + "]]>"*n)
+        // neither autolink form may contain a `<` (the stop scan above already
+        // broke on whitespace and control bytes), so the next `<` ends this
+        // candidate. asking for it first keeps a `<` flood linear: consecutive
+        // ones cover disjoint bytes, where the content checks below would
+        // re-examine the whole rest of the span per `<`
         if simd_find(t, i + 1, LT) < j {
             return None;
         }
@@ -1254,9 +1235,8 @@ impl Converter<'_> {
                     }
                 }
                 Kind::Code => write_code_content(&mut self.out, &t[nd.s as usize..nd.e as usize]),
-                // cmark 0.31.2's render_plain escapes raw HTML into the
-                // alt attribute (it is not dropped); an autolink
-                // contributes its escaped URL
+                // cmark's render_plain escapes raw HTML into the alt attribute
+                // (it is not dropped); an autolink contributes its escaped URL
                 Kind::Html => {
                     escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, ESC_TITLE)
                 }
@@ -1265,14 +1245,11 @@ impl Converter<'_> {
                     &mut self.out,
                     ESC_TITLE,
                 ),
-                // a nested link or image contributes its children's text,
-                // and those children sit right here in the array: the walk
-                // simply continues through them. recursing instead re-walks
-                // the range once per nesting level, which is quadratic on a
-                // chain of nested images ("![ \n"*n + "a" + "](u)"*n ran
-                // 480ms for a 1 KB result, R5-2), and it needed the depth
-                // cap to keep that recursion off the stack. cmark's
-                // render_plain is one flat pass too
+                // a nested link or image contributes its children's text, and
+                // those children sit right here in the array, so the walk just
+                // continues through them: recursing re-walks the range once per
+                // nesting level, which is quadratic on a chain of nested
+                // images, and cmark's render_plain is one flat pass too
                 Kind::Link | Kind::Image => {}
                 Kind::Soft | Kind::Br => self.out.push(' '),
             }
@@ -1299,25 +1276,15 @@ fn delim_class(nd: &N) -> usize {
     base + if nd.open() { 3 } else { 0 } + (nd.orig % 3) as usize
 }
 
-/// resolve emphasis within nodes[lo..hi], appending matches (in match
-/// order) to `ms`. no nodes move: openers and closers just lose characters
-/// from `n`, and the wrapper tags live in the match list, emitted by
-/// `emit` at the opener/closer positions. link/image children form their
-/// own ranges and get their own opener stack, exactly like cmark's
-/// per-container recursion.
-///
-/// one left-to-right pass settles the whole range, with no second pass over
-/// the inside of a matched pair. every closer in the range is visited by the
-/// walk, and a closer that has already matched keeps its hop target, so a
-/// later closer can only reach an opener outside the pairs to its left -
-/// which is cmark's flat delimiter stack with the matched nodes moved into
-/// the emphasis node. an opener left over inside a pair cannot pair with a
-/// closer outside it either (that would cross), so the interior is settled
-/// by the time the pair is recorded. the flat arena (dc31e96) kept a
-/// post-pass that recursed into every matched range anyway: it changed no
-/// output in 216000 fuzz documents, and it made a chain of n nested pairs
-/// cost O(n^2), 3.7s at 300 KB and 58s at 1.2 MB for
-/// `"*a "*n + "b" + " a*"*n` (R6-2).
+/// resolve emphasis within nodes[lo..hi], appending matches (in match order) to
+/// `ms`. no nodes move: openers and closers just lose characters from `n`, and
+/// the wrapper tags live in the match list. link/image children form their own
+/// ranges with their own opener stack, like cmark's per-container recursion.
+/// one left-to-right pass settles the whole range, with no second pass over the
+/// inside of a matched pair: a closer that already matched keeps its hop target,
+/// so a later closer can only reach an opener outside the pairs to its left, and
+/// an opener left inside a pair cannot pair with a closer outside it either
+/// (that would cross), so the interior is settled when the pair is recorded
 fn process_emphasis(
     nodes: &mut [N],
     lo: usize,
@@ -1331,8 +1298,8 @@ fn process_emphasis(
     let mut bottom = [-1isize; 18];
     let mut ci = lo;
     // link/image ranges this walk has passed, in increasing order: their
-    // delimiters belong to the child, never to a closer outside (the old
-    // drain made that physical; here the search hops over them)
+    // delimiters belong to the child, never to a closer outside, so the search
+    // hops over them
     let mut spans: Vec<(u32, u32)> = Vec::new();
     while ci < hi {
         let ck = nodes[ci].k;
@@ -1352,15 +1319,11 @@ fn process_emphasis(
         let floor = bottom[cls];
         let mut found = None;
         let mut j = ci;
-        // the child-range pointer restarts for every closer: `j` only
-        // moves left within one search, so ranges behind it can be
-        // dropped as it goes, but a pointer popped by this closer's walk
-        // must not be there for the next one. it was shared, and once a
-        // search reached a link's opener node every later closer at this
-        // level stopped hopping over that child: it reached the
-        // delimiters inside it and matched across the boundary (R4-1,
-        // `[![_a](i) b*_](u)` ate the `_` out of the alt and closed an
-        // `<em>` that was never opened)
+        // the child-range pointer restarts for every closer: `j` only moves
+        // left within one search, so ranges behind it can be dropped as it
+        // goes, but a pointer popped by this closer must not be there for the
+        // next one - sharing them let a closer reach the delimiters inside a
+        // child link and match across its boundary
         let mut si = spans.len();
         'search: while j > lo {
             j -= 1;
@@ -1396,8 +1359,8 @@ fn process_emphasis(
                     }
                 }
                 // j is the closer of an already matched pair: everything
-                // between it and its opener is captured (the old drain),
-                // hop to the outermost opener and re-check there
+                // between it and its opener is captured, so hop to the
+                // outermost opener and re-check there
                 if od.k == Kind::Delim && od.flags & F_SPAN != 0 {
                     // s caches the outermost (smallest) opener matched;
                     // matches for one closer chain strictly leftward
@@ -1405,12 +1368,10 @@ fn process_emphasis(
                     if p < j {
                         j = p;
                         // the hop jumps left, past whatever the outer loop
-                        // would have stopped at. pairs nest, so following
-                        // these hops without re-checking the class floor
+                        // would have stopped at, so the class floor must be
+                        // re-checked here too: following these hops without it
                         // walks the whole chain of earlier pairs on every
-                        // closer: quadratic on "***\\" * n (R4-2). an opener
-                        // at or below the floor is dead for this class, so
-                        // the search is over here just as it is up top
+                        // closer, quadratic on "***\\" * n
                         if (j as isize) <= floor {
                             break 'search;
                         }
@@ -1455,11 +1416,10 @@ fn process_emphasis(
         } else if (oi as u32) < nodes[ci].s {
             nodes[ci].s = oi as u32;
         }
-        // chain the match onto the opener: `e` heads the chain (newest
-        // first). `s` is NOT touched here: a run that closes one pair and
-        // opens another (the `***` in `*a***b*c`) keeps its hop target,
-        // the outermost opener it closed against, and overwriting it lets
-        // a later closer reach inside the captured range and misnest
+        // chain the match onto the opener: `e` heads the chain (newest first).
+        // `s` is NOT touched here: a run that closes one pair and opens another
+        // (the `***` in `*a***b*c`) keeps its hop target, and overwriting it
+        // lets a later closer reach inside the captured range and misnest
         let head = nodes[oi].e;
         nodes[oi].e = ms.len() as u32;
         ms.push(M { ci: ci as u32, tag, next: head });
@@ -1520,12 +1480,10 @@ fn c_ws(c: Option<char>) -> bool {
 
 /// spec's Unicode punctuation/symbol categories, approximated. the ASCII half
 /// is not an approximation: cmark's `cmark_ispunct` is exactly the four
-/// printable ranges `is_ascii_punct` already encodes, so a control byte is
-/// *neither* whitespace nor punctuation. treating every non-alphanumeric
-/// non-space char as punctuation made `_>_\x01` emphasize, where cmark keeps
-/// both underscores literal: the closing `_` is followed by a byte that is
-/// neither space nor punctuation, and its left-flanking is true, so
-/// `can_close` for `_` fails
+/// printable ranges `is_ascii_punct` encodes, so a control byte is *neither*
+/// whitespace nor punctuation - treating every non-alphanumeric non-space char
+/// as punctuation made `_>_\x01` emphasize, where cmark keeps both underscores
+/// literal because its `can_close` for `_` fails
 fn c_punct(c: Option<char>) -> bool {
     c.is_none_or(|c| match c {
         ch if ch.is_ascii() => is_ascii_punct(ch as u8),
@@ -1670,10 +1628,9 @@ fn skip_ws(t: &[u8], mut j: usize) -> usize {
     j
 }
 
-/// a quoted string `"..."`, `'...'`, `(...)` at the start of `s`;
-/// returns (inner, bytes consumed). a parenthesized title may not contain
-/// unescaped parens (spec: "including a ( or ) character only if it is
-/// backslash-escaped"), so `(t(x))` is no title at all - cmark agrees
+/// a quoted string `"..."`, `'...'`, `(...)` at the start of `s`; (inner, bytes
+/// consumed). a parenthesized title may not contain unescaped parens, so
+/// `(t(x))` is no title at all (spec, and cmark agrees)
 fn parse_quoted_full(s: &[u8]) -> Option<(&[u8], usize)> {
     let close = match s.first()? {
         b'"' => b'"',
@@ -1724,12 +1681,10 @@ fn encode_dest(out: &mut String, s: &[u8]) {
     }
 }
 
-/// the bytes cmark's URL encoder leaves alone. Neither pointy bracket is one
-/// of them: a bare destination may hold a `>` (`[a](x>y)`, and the definition
-/// `[d]:>`) and a wrapped one may hold a `<` behind a backslash
-/// (`[a](<a\<b>)`), and cmark writes `%3E` and `%3C` for both. it does keep
-/// `!`, `=`, `?`, `'` and the rest of this list verbatim, which is what the
-/// sweep over every printable ASCII byte in both destination forms checked
+/// the bytes cmark's URL encoder leaves alone. Neither pointy bracket is one of
+/// them: a bare destination may hold a `>` (`[a](x>y)`, and the definition
+/// `[d]:>`) and a wrapped one may hold a `<` behind a backslash (`[a](<a\<b>)`),
+/// and cmark writes `%3E` and `%3C` for both
 fn is_url_safe(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
@@ -1813,8 +1768,9 @@ fn has_uri_scheme(s: &[u8]) -> bool {
 mod simd_tests {
     use super::{simd_find, simd_find_not};
 
-    // every length, start offset and hit position around the 16-byte block
-    // edges, against the obvious byte loop
+    // the simd scanners are checked against the obvious byte loop at every
+    // length and offset around the 16-byte block edges
+
     #[test]
     fn url_raw_table_is_the_url_safe_set_without_ampersand() {
         for b in 0..=255u8 {
@@ -1866,7 +1822,7 @@ mod simd_tests {
                 if hit < len {
                     s[hit] = SET[hit % 3];
                 }
-                // a decoy before `from` that must be ignored
+                // a hit before `from` must be ignored
                 for from in 0..=len {
                     let want_find = (from..len).find(|&k| SET.contains(&s[k])).unwrap_or(len);
                     assert_eq!(simd_find(&s, from, SET), want_find, "find len {len} hit {hit} from {from}");
