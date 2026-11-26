@@ -1,14 +1,12 @@
-//! times the reviewer's pathological inputs (REVIEW.md finding 4) for
-//! fastmd, with pulldown-cmark as the control, and measures how each
-//! shape scales when its parameter doubles. run in release mode:
-//! `cargo run --release --example patho`.
+//! times the pathological inputs for fastmd, with pulldown-cmark as the control,
+//! and measures how each shape scales when its parameter doubles. run in release
+//! mode: `cargo run --release --example patho`.
 //!
-//! the scaling table is the honest version of the `shapes_scale_linearly`
-//! test: every size is generated from the shape's own generator (never
-//! `small.repeat(2)`, which doubles the *text* of a nested shape and not
-//! its depth), each timing is the best of several runs (interference only
-//! adds time), and the inputs are big enough that the smaller one costs
-//! milliseconds rather than timer noise.
+//! the scaling table is the honest version of the `shapes_scale_linearly` test:
+//! every size comes from the shape's own generator (never `small.repeat(2)`,
+//! which doubles the *text* of a nested shape and not its depth), each timing is
+//! the best of several runs, and the inputs are big enough that the smaller one
+//! costs milliseconds rather than timer noise.
 
 use std::time::{Duration, Instant};
 
@@ -87,14 +85,12 @@ fn main() {
         ("cdata flood", "a <![CDATA[".repeat(12500), 1),
         ("decl flood", "a <!X ".repeat(50000), 1),
         ("escaped backtick 160KB", ")\\````".repeat(26664), 1),
-        // the two round-4 shapes: emphasis runs broken by an escape, and
-        // `<` openers with their `>` far behind
+        // emphasis runs broken by an escape, and `<` openers with `>` far behind
         ("***\\ flood 160KB", "***\\".repeat(40000), 1),
         ("***]*** flood 280KB", "***]***".repeat(40000), 1),
         ("autolink cand 280KB", "__<?".repeat(40000) + "a" + &"]]>".repeat(40000), 1),
-        // round 5's sweep: the link-tail family (fixed) and the emphasis
-        // shapes from the same sweep (still quadratic). these feed the
-        // round-5 table in the README, all sized to ~320 KB
+        // the link-tail family (linear) and the emphasis shapes that are not:
+        // these feed the README table, all sized to ~320 KB
         ("(](u)[x] tail", "(](u)[x]".repeat(40000), 1),
         ("(](u)-->[x] tail", "(](u)-->[x]".repeat(29090), 1),
         ("[]()[ dead opener", "[]()[".repeat(50000), 1),
@@ -106,11 +102,11 @@ fn main() {
         ("[x]: /u ( then -->[x]", "[x]: /u\n([".repeat(20000) + "a" + &"-->[x]".repeat(20000), 1),
         ("** then !`***", "**".repeat(29000) + "a" + &"!`***".repeat(29000), 1),
         ("*** then ]<a@b.c*", "***".repeat(29000) + "a" + &"]<a@b.c*".repeat(29000), 1),
-        // round 6's two: a chain of nested emphasis pairs, and the `_`/`*\(`
-        // shape whose cost switched on at particular n
+        // a chain of nested emphasis pairs, and the `_`/`*\(` shape whose cost
+        // switches on at particular n
         ("nested emphasis 300KB", "*a ".repeat(50000) + "b" + &" a*".repeat(50000), 3),
         ("_ then *\\(_ 160KB", "_".repeat(32001) + "a" + &"*\\(_".repeat(32001), 3),
-        // the R6-1 abort shapes: 40000 and 150000 levels of image nesting
+        // the abort shapes: 40000 and 150000 levels of image nesting
         ("image chain 150k levels", "![".repeat(150000) + "a" + &"](u)".repeat(150000), 3),
         ("__1. <http:// then __", "__1. <http://".repeat(20000) + "a" + &"__".repeat(20000), 1),
         ("- a then blank lines", "- ".repeat(80000) + "a" + &"\n".repeat(80000), 1),
@@ -120,8 +116,8 @@ fn main() {
         ("marker list 800x800", format!("{}a", "  - ".repeat(800)).repeat(800), 1),
         ("quote-list 10k", "> - ".repeat(10000) + "a", 1),
         (
-            // the R3-2 shape: the definition scan must run once for the
-            // document, not once per level of nesting
+            // the definition scan must run once for the document, not once per
+            // level of nesting
             "deep list + fwd ref",
             {
                 let mut s = String::new();
@@ -162,8 +158,8 @@ fn main() {
     scale("escaped-star emph", |n| "***\\".repeat(n), 20000, 3);
     scale("star-bracket emph", |n| "***]***".repeat(n), 10000, 3);
     scale("autolink candidates", |n| "__<?".repeat(n) + "a" + &"]]>".repeat(n), 20000, 3);
-    // the round-5 link-tail family (linear now) and the three shapes from
-    // the same sweep that are not
+    // the link-tail family (linear now) and the shapes from the same sweep that
+    // are not
     scale("unbalanced link tail", |n| "(](u)[x]".repeat(n), 10000, 3);
     scale("dead opener link", |n| "[]()[".repeat(n), 10000, 3);
     scale("image tail", |n| {
@@ -187,8 +183,8 @@ fn main() {
     scale("quote-list star", |n| {
         "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
     }, 3000, 3);
-    // round 6: the nested-pair chain and the `_`/`*\(` shape, both quadratic
-    // under the per-pair post-pass over captured ranges and linear without it
+    // the nested-pair chain and the `_`/`*\(` shape: both quadratic under a
+    // per-pair post-pass over captured ranges, linear without it
     scale("nested emphasis", |n| {
         "*a ".repeat(n) + "b" + &" a*".repeat(n)
     }, 25000, 3);
@@ -217,7 +213,7 @@ fn main() {
     }, 10000, 3);
     scale("indented list depth", |n| (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect(), 200, 3);
     scale("marker list width", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 3);
-    // the three quadratic shapes round 4's sweep turned up, unfixed
+    // three shapes that are still quadratic, kept so a fix shows up here
     scale("def-line bracket flood", |n| "  [x]: /u\n[".repeat(n), 4000, 3);
     scale("image tail flood", |n| {
         "![ \n".repeat(n) + "a" + &"](u)".repeat(n)
