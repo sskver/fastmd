@@ -291,6 +291,9 @@ pub(crate) fn html_block(
             Some(cur) => cur,
             None => return true,
         };
+        // an absorbed lazy line carries our internal marker: strip it, the
+        // html block takes the text verbatim either way
+        let (cur, _) = super::strip_lazy_marker(cur);
         c.out.push_str(unsafe { std::str::from_utf8_unchecked(cur) });
         c.out.push('\n');
         let done = match &end {

@@ -28,28 +28,47 @@ pub struct Options {
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // CommonMark counts both \r\n and a lone \r as line endings; normalize
     // to \n once so every later stage sees plain newlines (skipped entirely
-    // for the overwhelmingly common LF-only input)
+    // for the overwhelmingly common LF-only input). the same pass escapes
+    // the control bytes used for internal line markers: a literal \x01 at
+    // the start of a line becomes \x01\x02, a literal \x02 \x01\x03, and a
+    // lone leading \x01 in an internal buffer is then unambiguously a
+    // lazy-continuation marker (removed again by `unmark` at the end)
+    let b0 = src.as_bytes();
+    let needs = inline::simd_find(b0, 0, [b'\r', 1, 2]) < b0.len();
+    let esc = inline::simd_find(b0, 0, [1, 2]) < b0.len();
     let owned;
-    let bytes = if inline::simd_find(src.as_bytes(), 0, [b'\r'; 1]) < src.len() {
+    let bytes = if needs {
         let mut v = Vec::with_capacity(src.len());
-        let b = src.as_bytes();
         let mut i = 0;
-        while i < b.len() {
-            if b[i] == b'\r' {
-                v.push(b'\n');
-                i += 1;
-                if i < b.len() && b[i] == b'\n' {
+        while i < b0.len() {
+            match b0[i] {
+                b'\r' => {
+                    v.push(b'\n');
+                    i += 1;
+                    if i < b0.len() && b0[i] == b'\n' {
+                        i += 1;
+                    }
+                }
+                1 => {
+                    v.push(1);
+                    v.push(2);
                     i += 1;
                 }
-            } else {
-                v.push(b[i]);
-                i += 1;
+                2 => {
+                    v.push(1);
+                    v.push(3);
+                    i += 1;
+                }
+                c => {
+                    v.push(c);
+                    i += 1;
+                }
             }
         }
         owned = v;
         &owned[..]
     } else {
-        src.as_bytes()
+        b0
     };
     let body = if opt.front_matter {
         skip_front_matter(bytes).unwrap_or(bytes)
@@ -64,7 +83,47 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // reference it cannot resolve from definitions it has already consumed
     c.scanned = !may_have_defs(body);
     c.blocks(body);
+    if esc {
+        unmark(&mut c.out);
+    }
     c.out
+}
+
+/// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02
+fn unmark(out: &mut String) {
+    let bytes = std::mem::take(out).into_bytes();
+    let mut v = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 1 && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                2 => {
+                    v.push(1);
+                    i += 2;
+                    continue;
+                }
+                3 => {
+                    v.push(2);
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        v.push(bytes[i]);
+        i += 1;
+    }
+    *out = String::from_utf8(v).expect("output was valid utf8");
+}
+
+/// a leading lone \x01 (not \x01\x02 / \x01\x03, which are escaped literal
+/// control bytes) marks a lazy continuation line in internal buffers
+fn strip_lazy_marker(line: &[u8]) -> (&[u8], bool) {
+    if line.first() == Some(&1) && !matches!(line.get(1), Some(&2) | Some(&3)) {
+        (&line[1..], true)
+    } else {
+        (line, false)
+    }
 }
 
 /// if the document opens with a `---` line that is later closed by another
@@ -343,12 +402,9 @@ impl Converter {
                         // it - lazy lines can't be setext underlines. a line
                         // already marked at a deeper level keeps one marker
                         pos = after;
-                        let mut s0 = k2;
-                        while l2.get(s0) == Some(&0x01) {
-                            s0 += 1;
-                        }
+                        let (ltext, _) = strip_lazy_marker(&l2[k2..]);
                         self.scratch.push(0x01);
-                        self.scratch.extend_from_slice(l2[s0..].trim_ascii_end());
+                        self.scratch.extend_from_slice(ltext.trim_ascii_end());
                         self.scratch.push(b'\n');
                     } else {
                         break;
@@ -697,6 +753,9 @@ impl Converter {
 
     fn paragraph(&mut self, src: &[u8], pos: &mut usize, first_line: &[u8]) {
         let n = src.len();
+        // a marker on our first line comes from an enclosing buffer; the
+        // line itself is ordinary text at this level either way
+        let (first_line, _) = strip_lazy_marker(first_line);
         // fast path: one-line paragraph (next line blank or EOF) - no need
         // to join anything through the scratch buffer
         if *pos >= n || is_blank(&src[*pos..line_end(src, *pos)]) {
@@ -719,12 +778,8 @@ impl Converter {
                 break;
             }
             let le = line_end(src, *pos);
-            let mut line = &src[*pos..le];
-            let mut lazy = false;
-            if line.first() == Some(&b'\x01') {
-                line = &line[1..];
-                lazy = true;
-            }
+            let (l0, lazy) = strip_lazy_marker(&src[*pos..le]);
+            let line = l0;
             if is_blank(line) {
                 break;
             }
