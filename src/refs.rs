@@ -540,11 +540,14 @@ pub(crate) fn unescape_into(s: &[u8], out: &mut Vec<u8>) {
     // the input-escaping pairs fold back first: a destination containing
     // a literal \x01/\x02 arrives as \x01\x02 / \x01\x03 (the whole
     // document was escaped), and percent-encoding must see the original
-    // byte so `[a](<\x01b>)` yields %01, never %01%02
+    // byte so `[a](<\x01b>)` yields %01, never %01%02. a \x01\x00 pair is
+    // a lazy-continuation marker on a definition line: it is not content
     let mut i = 0;
     while i < s.len() {
-        if s[i] == 1 && i + 1 < s.len() && matches!(s[i + 1], 2 | 3) {
-            out.push(if s[i + 1] == 2 { 1 } else { 2 });
+        if s[i] == 1 && i + 1 < s.len() && matches!(s[i + 1], 0 | 2 | 3) {
+            if s[i + 1] != 0 {
+                out.push(if s[i + 1] == 2 { 1 } else { 2 });
+            }
             i += 2;
             continue;
         }

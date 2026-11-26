@@ -33,10 +33,9 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     //   normalize to \n
     // - spec 2.3 "insecure characters": NUL becomes U+FFFD
     // - the control bytes used for internal line markers are escaped: a
-    //   literal \x01 at the start of a line becomes \x01\x02, a literal
-    //   \x02 \x01\x03, and a lone leading \x01 in an internal buffer is
-    //   then unambiguously a lazy-continuation marker (removed again by
-    //   `unmark` at the end)
+    //   literal \x01 becomes \x01\x02, a literal \x02 \x01\x03, so the
+    //   two-byte lazy-continuation marker \x01\x00 (NUL is gone by now,
+    //   mapped to U+FFFD above) can never be confused with text
     let b0 = src.as_bytes();
     let needs = inline::simd_find(b0, 0, [b'\r', 0, 1, 2]) < b0.len();
     let esc = inline::simd_find(b0, 0, [1, 2]) < b0.len();
@@ -90,19 +89,23 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // the full definition scan is lazy: it only runs if blocks() meets a
     // reference it cannot resolve from definitions it has already consumed
     c.scanned = !may_have_defs(body);
-    c.blocks(body, 0);
-    if esc {
+    c.blocks(body);
+    // the fold-back pass runs when the input carried bytes that need it,
+    // or when a lazy marker leaked into the output (an item that is one
+    // tight paragraph renders its buffer straight to inline(), markers
+    // and all). finding the second case costs one SSE2 pass over the
+    // output, and only when the first case did not already force the pass
+    if esc || inline::simd_find(c.out.as_bytes(), 0, [1u8; 1]) < c.out.len() {
         unmark(&mut c.out);
     }
     c.out
 }
 
-/// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02.
-/// a lone leading \x01 (a lazy marker that reached the top level) is
-/// dropped. destinations are the one place these bytes get
-/// percent-encoded before this pass runs, so refs::unescape_into folds
-/// the pairs back at encoding time instead - output text only ever
-/// carries the raw pairs
+/// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02, and a
+/// \x01\x00 lazy marker that reached the output is dropped. destinations
+/// are the one place these bytes get percent-encoded before this pass
+/// runs, so refs::unescape_into folds the pairs back at encoding time
+/// instead - output text only ever carries the raw pairs
 fn unmark(out: &mut String) {
     let bytes = std::mem::take(out).into_bytes();
     let mut v = Vec::with_capacity(bytes.len());
@@ -110,6 +113,10 @@ fn unmark(out: &mut String) {
     while i < bytes.len() {
         if bytes[i] == 1 && i + 1 < bytes.len() {
             match bytes[i + 1] {
+                0 => {
+                    i += 2; // leaked lazy marker
+                    continue;
+                }
                 2 => {
                     v.push(1);
                     i += 2;
@@ -135,11 +142,12 @@ fn unmark(out: &mut String) {
     *out = String::from_utf8(v).expect("output was valid utf8");
 }
 
-/// a leading lone \x01 (not \x01\x02 / \x01\x03, which are escaped literal
-/// control bytes) marks a lazy continuation line in internal buffers
+/// a leading \x01\x00 marks a lazy continuation line in internal buffers.
+/// the pair is unambiguous: the document has no NUL bytes left (they
+/// became U+FFFD) and a literal \x01 was escaped to \x01\x02
 fn strip_lazy_marker(line: &[u8]) -> (&[u8], bool) {
-    if line.first() == Some(&1) && !matches!(line.get(1), Some(&2) | Some(&3)) {
-        (&line[1..], true)
+    if line.starts_with(b"\x01\x00") {
+        (&line[2..], true)
     } else {
         (line, false)
     }
@@ -184,12 +192,12 @@ struct Converter {
     scratch: Vec<u8>,
     /// shared buffer holding gathered list item contents (ranges in items)
     itembuf: Vec<u8>,
-    /// (document offset or usize::MAX, item range in itembuf),
-    /// reused across (nested) lists
-    itemspans: Vec<(usize, u32, u32)>,
+    /// item ranges into itembuf, reused across (nested) lists
+    itemspans: Vec<(u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
-    /// cached next `-->`/`]]>` position, reused across inline scans
+    /// cached next `-->`/`]]>`/`?>`/`>`/newline positions; the buffer is
+    /// reused across inline scans, and reset() clears it for each new span
     c3buf: html::Cursor3,
     /// recycled payload boxes from the node tree (the boxes themselves are
     /// the resource: reusing them avoids an allocation per link)
@@ -259,20 +267,20 @@ impl Converter {
         }
     }
 
-    fn blocks(&mut self, src: &[u8], base: usize) {
+    fn blocks(&mut self, src: &[u8]) {
         let n = src.len();
         let mut pos = 0;
-        // `base` maps buffer positions to document positions: 0 at the
-        // top level, the byte offset of a blockquote's content inside the
-        // document when recursing (so the lazy definition scan starts
-        // after the enclosing container has been consumed). buffers that
-        // are copies - list item content - pass usize::MAX: no forward
-        // scan is possible from them
-        let top = base == 0;
+        // only the document itself maps line positions to document
+        // positions: every nested call works on a synthesized buffer
+        // (a blockquote's stripped lines, a list item's dedented copy),
+        // whose offsets mean nothing to the lazy definition scan. it
+        // keeps the watermark from the enclosing document line, so the
+        // scan it triggers covers a superset of what is left to parse
+        let top = std::ptr::eq(src, self.doc);
         while pos < n {
             let ls = pos;
             if top {
-                self.consumed = base + ls;
+                self.consumed = ls;
             }
             let le = line_end(src, pos);
             pos = if le < n { le + 1 } else { le };
@@ -411,11 +419,6 @@ impl Converter {
 
             // blockquote (at the depth cap the marker is just text)
             if rest[0] == b'>' && self.depth < MAX_DEPTH {
-                // the quote's content buffer is a strip of `src` lines, so
-                // its byte i corresponds to document byte ls + i as long
-                // as every line keeps its newline (the loop below pushes
-                // one per line, including lazy lines)
-                let bq_base = if top { Some(ls) } else { None };
                 let mark = self.scratch.len();
                 bq_strip(line, indent, &mut self.scratch);
                 self.scratch.push(b'\n');
@@ -447,12 +450,13 @@ impl Converter {
                         && (i2 >= 4 || !starts_block(&l2[k2..]))
                     {
                         // lazy continuation: plain text keeps the quote open
-                        // (an open paragraph beats indented code); \x01 marks
-                        // it - lazy lines can't be setext underlines. a line
-                        // already marked at a deeper level keeps one marker
+                        // (an open paragraph beats indented code); \x01\x00
+                        // marks it - lazy lines can't be setext underlines.
+                        // a line already marked at a deeper level keeps one
+                        // marker
                         pos = after;
                         let (ltext, _) = strip_lazy_marker(&l2[k2..]);
-                        self.scratch.push(0x01);
+                        self.scratch.extend_from_slice(b"\x01\x00");
                         self.scratch.extend_from_slice(ltext.trim_ascii_end());
                         self.scratch.push(b'\n');
                     } else {
@@ -465,11 +469,7 @@ impl Converter {
                 let buf = std::mem::take(&mut self.scratch);
                 let tight = std::mem::replace(&mut self.in_tight, false);
                 self.depth += 1;
-                let bq_off = match bq_base {
-                    Some(b) if self.scratch.len() > mark => b,
-                    _ => usize::MAX,
-                };
-                self.blocks(&buf[mark..end], bq_off);
+                self.blocks(&buf[mark..end]);
                 self.depth -= 1;
                 self.in_tight = tight;
                 self.scratch = buf;
@@ -488,7 +488,7 @@ impl Converter {
             // lists (at the depth cap the marker is just text)
             if self.depth < MAX_DEPTH {
                 if let Some((ordered, _marker_len, content_off, delim)) = list_marker(rest) {
-                    self.list(src, top, &mut pos, indent, rest, ordered, delim, indent + content_off);
+                    self.list(src, &mut pos, indent, rest, ordered, delim, indent + content_off);
                     continue;
                 }
             }
@@ -518,7 +518,6 @@ impl Converter {
     fn list(
         &mut self,
         src: &[u8],
-        top: bool,
         pos: &mut usize,
         mut marker_indent: usize,
         first_rest: &[u8],
@@ -553,7 +552,6 @@ impl Converter {
         let list_col = marker_indent; // this list container's column
         loop {
             let istart = self.itembuf.len();
-            let idoc = if top { Some(*pos) } else { None };
             let first_empty;
             let first_para;
             {
@@ -639,7 +637,20 @@ impl Converter {
                             continue 'cont;
                         }
                         if ind2 >= content_indent {
-                            loose = true;
+                            // a blank line before a link reference
+                            // definition that is the item's last block does
+                            // not make the list loose: the definition is
+                            // consumed and renders as nothing, so the item
+                            // still holds one block (cmark agrees). a
+                            // definition with more item content after it
+                            // does loosen it. the blank lines and the
+                            // definition still belong to the item buffer:
+                            // dedented they are a definition, and at the
+                            // enclosing level a 4-space indent would make
+                            // them code.
+                            if !def_ends_item(src, scan2, content_indent) {
+                                loose = true;
+                            }
                             inner_ci = None;
                             *pos = scan2;
                             for _ in 0..blanks {
@@ -677,7 +688,7 @@ impl Converter {
                     if starts_block(r) {
                         // too deep to be a new block: mark it as lazy text
                         // so reparsing the item keeps it in the paragraph
-                        item.push(0x01);
+                        item.extend_from_slice(b"\x01\x00");
                     }
                     item.extend_from_slice(r.trim_ascii_end());
                     item.push(b'\n');
@@ -736,14 +747,7 @@ impl Converter {
                 break;
             }
 
-            self.itemspans.push((
-                match idoc {
-                    Some(d) => d,
-                    None => usize::MAX,
-                },
-                istart as u32,
-                self.itembuf.len() as u32,
-            ));
+            self.itemspans.push((istart as u32, self.itembuf.len() as u32));
 
             // sibling item? blank lines between items make the list loose
             let mut scan = *pos;
@@ -787,8 +791,8 @@ impl Converter {
         let end = self.itemspans.len();
         for i in imark..end {
             // copy: nested lists push more spans while we render ours
-            let (b, s, e) = self.itemspans[i];
-            self.list_item(&buf[s as usize..e as usize], loose, b);
+            let (s, e) = self.itemspans[i];
+            self.list_item(&buf[s as usize..e as usize], loose);
         }
         self.itemspans.truncate(imark);
         self.itembuf = buf;
@@ -796,7 +800,7 @@ impl Converter {
         self.out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
     }
 
-    fn list_item(&mut self, content: &[u8], loose: bool, base: usize) {
+    fn list_item(&mut self, content: &[u8], loose: bool) {
         self.cr();
         self.out.push_str("<li>");
         if content.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
@@ -804,7 +808,7 @@ impl Converter {
             self.out.push_str("</li>\n");
             return;
         }
-        if !loose && is_single_paragraph(content) {
+        if !loose && is_single_paragraph(content) && !opens_with_def(content) {
             self.inline(content.trim_ascii());
         } else {
             // cmark puts a newline after <li> unless the item opens with a
@@ -814,15 +818,12 @@ impl Converter {
             }
             let saved = std::mem::replace(&mut self.in_tight, !loose);
             self.depth += 1;
-            // the item's content is a copy we just made, so its bytes are
-            // already accounted for in `consumed`: suppress the
-            // forward-reference scan while descending (a definition
-            // defined inside a list and referenced from inside the same
-            // list is a rare loss; the stack overflow was certain)
-            let saved_scan = self.scanned;
-            self.scanned = base == usize::MAX || self.scanned;
-            self.blocks(content, base);
-            self.scanned = saved_scan;
+            // the forward-reference scan needs no suppression here: it
+            // latches `scanned`, so it runs at most once per document and
+            // cannot restart at every level of a deep list. `consumed` is
+            // the enclosing document line, which is behind everything this
+            // item (and its whole subtree) holds
+            self.blocks(content);
             self.depth -= 1;
             self.in_tight = saved;
         }
@@ -862,7 +863,7 @@ impl Converter {
                 break;
             }
             if lazy {
-                // a \x01-marked lazy line is paragraph text by definition:
+                // a \x01\x00-marked lazy line is paragraph text by definition:
                 // it can neither start a block nor be a setext underline
                 self.scratch.push(b'\n');
                 self.scratch.extend_from_slice(line);
@@ -1291,6 +1292,73 @@ fn ws_end(line: &[u8]) -> usize {
 }
 
 /// is the item content exactly one paragraph (leading/trailing blanks ok)?
+/// is the block at `pos` a link reference definition with nothing but
+/// blank lines after it within this item? when the item is parsed the
+/// definition is consumed and renders as nothing, so the item is left
+/// with a single block and the blank line before it separated no two
+/// blocks (cmark's looseness rule)
+fn def_ends_item(src: &[u8], pos: usize, content_indent: usize) -> bool {
+    // definitions sit at the item's content column, so they are tested
+    // with that much leading whitespace removed: within four columns of
+    // it a definition is a definition inside the item, past four it is
+    // indented code, and shallower it is no longer in the item at all
+    let n = src.len();
+    let mut p = pos;
+    let mut defs = 0;
+    // the caller got here by looking over a run of blank lines
+    let mut blank_seen = true;
+    while p < n {
+        let ls = p;
+        let le = line_end(src, p);
+        let line = &src[p..le];
+        p = if le < n { le + 1 } else { le };
+        if is_blank(line) {
+            blank_seen = true;
+            continue;
+        }
+        let (ind, k) = lead(line);
+        if ind < content_indent {
+            // a shallower line ends the item only when a blank line
+            // separates them; without one it is a lazy continuation and
+            // stays inside the item as another block
+            return defs > 0 && blank_seen;
+        }
+        if ind >= content_indent + 4 {
+            return false; // indented code: a second block in the item
+        }
+        // under four spaces parse_def_at can read the buffer line
+        // directly, multi-line definition included; deeper means the
+        // definition is only a definition relative to the item's content
+        // column, and there it is a single line
+        let parsed = if ind < 4 {
+            refs::parse_def_at(src, ls)
+        } else {
+            refs::parse_def_at(&line[k..], 0).map(|(a, b, e)| (a, b, ls + k + e))
+        };
+        let Some((_, _, end)) = parsed else {
+            return false; // real content after the blank line
+        };
+        defs += 1;
+        blank_seen = false;
+        p = p.max(end);
+    }
+    defs > 0
+}
+
+/// does this buffer open with a link reference definition? an item whose
+/// whole content is a definition is not a single paragraph: blocks()
+/// consumes the definition (it renders as nothing) and cmark is left with
+/// an empty item, while the inline fast path would print the line as text
+fn opens_with_def(content: &[u8]) -> bool {
+    let i = skip_blank_lines(content, 0);
+    if content.get(i) == Some(&1) {
+        // a marked (or escaped-control) first line is paragraph text by
+        // definition, never a definition
+        return false;
+    }
+    content.get(i) == Some(&b'[') && refs::parse_def_at(content, i).is_some()
+}
+
 fn is_single_paragraph(content: &[u8]) -> bool {
     let mut i = skip_blank_lines(content, 0);
     while i < content.len() {
@@ -1302,7 +1370,7 @@ fn is_single_paragraph(content: &[u8]) -> bool {
             return skip_blank_lines(content, i) >= content.len();
         }
         let ind = vis_indent(line);
-        if line.first() == Some(&0x01) {
+        if line.starts_with(b"\x01\x00") {
             // lazy text: needs paragraph() to strip the marker, so the
             // single-paragraph fast path must not inline it raw
             return false;
@@ -1446,6 +1514,14 @@ mod tests {
     fn hard_breaks_and_escapes() {
         check("a  \nb", "<p>a<br />\nb</p>");
         check(r"\*not em\*", "<p>*not em*</p>");
+        // the break needs two SPACES right before the newline: trailing
+        // tabs are trimmed like trailing spaces, but a tab next to the
+        // newline breaks the space run and keeps it a soft break (R3-4)
+        check("a\t  \nb", "<p>a<br />\nb</p>");
+        check("a  \t\nb", "<p>a\nb</p>");
+        check("a \t \nb", "<p>a\nb</p>");
+        check("a\t\t\nb", "<p>a\nb</p>");
+        check("a\tx\t\nb", "<p>a\tx\nb</p>");
     }
 
     // ---- regressions found in review (REVIEW.md), kept as tests ----
@@ -1516,6 +1592,21 @@ mod tests {
         );
         // a real definition still resolves, forward included
         check("[foo]\n\n[foo]: /u\n", "<p><a href=\"/u\">foo</a></p>");
+        // a definition inside a list item is consumed like any other: the
+        // item keeps no text for it, and a one-line item that is only a
+        // definition renders empty (the inline fast path must not print it)
+        check(
+            "- [y]: /u\n\n[y]",
+            "<ul>\n<li></li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        check(
+            "- a\n\n  [y]: /u\n\n[y]",
+            "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        check(
+            "- [y]: /u\n- b\n\n[y]",
+            "<ul>\n<li></li>\n<li>b</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
     }
 
     #[test]
@@ -1529,6 +1620,97 @@ mod tests {
         check(
             "> [![badge *beta](b.svg) docs*](u)",
             "<blockquote>\n<p><a href=\"u\"><img src=\"b.svg\" alt=\"badge *beta\" /> docs*</a></p>\n</blockquote>",
+        );
+    }
+
+    #[test]
+    fn definitions_at_the_end_of_an_item_do_not_loosen_the_list() {
+        // a definition is consumed, so a blank line in front of one did not
+        // separate two blocks of the item: the list stays tight. it loosens
+        // when the blank line separates two items, or when real content
+        // (even indented code) follows the definition inside the item.
+        check(
+            "- a\n\n  [y]: /u\n\n[y]",
+            "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        check(
+            "- a\n\n  [y]: /u\n\n- b",
+            "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>",
+        );
+        check(
+            "- a\n\n  [y]: /u\n  text\n\n[y]",
+            "<ul>\n<li>\n<p>a</p>\n<p>text</p>\n</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        // no blank line between the definition and the line under it: that
+        // line is a lazy continuation, so the item does hold two blocks
+        check(
+            "- a\n\n  [y]: /u\ntext\n\n[y]",
+            "<ul>\n<li>\n<p>a</p>\n<p>text</p>\n</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        // four columns past the content column is indented code, not a
+        // definition, so the item really does have a second block
+        check(
+            "- a\n\n      [y]: /u\n\n[y]",
+            "<ul>\n<li>\n<p>a</p>\n<pre><code>[y]: /u\n</code></pre>\n</li>\n</ul>\n<p>[y]</p>",
+        );
+        // a definition whose destination is on the next line counts too,
+        // and so do several definitions in a row
+        check(
+            "- a\n\n  [y]:\n  /u\n\n[y]",
+            "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/u\">y</a></p>",
+        );
+        check(
+            "- a\n\n  [y]: /u\n\n  [z]: /v\n\n[y][z]",
+            "<ul>\n<li>a</li>\n</ul>\n<p><a href=\"/v\">y</a></p>",
+        );
+        // an ordered marker's wider content column is still the content
+        // column, not four spaces of code
+        check(
+            "1.  a\n\n    [y]: /u\n\n[y]",
+            "<ol>\n<li>a</li>\n</ol>\n<p><a href=\"/u\">y</a></p>",
+        );
+    }
+
+    #[test]
+    fn emphasis_pairs_never_cross_a_matched_pair() {
+        // once a pair matches, its opener and everything between it and
+        // the closer leave the parent's delimiter stack (cmark moves those
+        // nodes into the new emphasis node). a run that closes one pair
+        // and opens another must keep its hop target, or a later closer
+        // reaches inside the captured range and the tags misnest (R3-3)
+        check("*__***]*__", "<p><em>__</em>*<em>]</em>__</p>");
+        check(
+            "***>**__**!**__",
+            "<p><em><strong>&gt;</strong>__</em><em>!</em>*__</p>",
+        );
+        check("_*___(_*", "<p><em>*</em>_<em>(</em>*</p>");
+        check("**a*)*a**a**", "<p><em><em>a</em>)*a</em><em>a</em>*</p>");
+        // the plain shape of the same rule, and a closer that finds no
+        // opener once the pair to its left ate the run it needed
+        check("*a***b*__", "<p><em>a</em>*<em>b</em>__</p>");
+        check("**a*b**c*", "<p><strong>a*b</strong>c*</p>");
+    }
+
+    #[test]
+    fn forward_references_resolve_in_deeply_nested_lists() {
+        // the lazy definition scan latches once per document, so descending
+        // into a copied item buffer must not suppress it: a definition at
+        // the bottom of a README resolves from any depth of list (R3-2)
+        check(
+            "- a\n  - b\n    - c [y]\n\n[y]: /u",
+            "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c <a href=\"/u\">y</a></li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
+        );
+        check(
+            "- - - [y]\n\n[y]: /u",
+            "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li><a href=\"/u\">y</a></li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>",
+        );
+        check(
+            "1. 1. 1. [y]\n\n[y]: /u",
+            "<ol>\n<li>\n<ol>\n<li>\n<ol>\n<li><a href=\"/u\">y</a></li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>",
+        );
+        check(
+            "> > - [y]\n\n[y]: /u",
+            "<blockquote>\n<blockquote>\n<ul>\n<li><a href=\"/u\">y</a></li>\n</ul>\n</blockquote>\n</blockquote>",
         );
     }
 
@@ -1554,11 +1736,47 @@ mod tests {
         check("a <![CDATA[ b\nc ]]> d", "<p>a <![CDATA[ b\nc ]]> d</p>");
         // a blank line ends the paragraph, so the construct stays literal
         check("a <!-- b\n\nc d", "<p>a &lt;!-- b</p>\n<p>c d</p>");
-        // and the repeated-unclosed shape must not go quadratic
-        let big = "a <!-- ".repeat(12500);
-        let t = std::time::Instant::now();
-        let _ = to_html(&big);
-        assert!(t.elapsed().as_millis() < 500, "comment scan went quadratic");
+        // `<!-->` and `<!--->` are complete (empty) comments on their own,
+        // the two special cases cmark's scanner takes before the search
+        check("a <!--> b", "<p>a <!--> b</p>");
+        check("a <!---> b", "<p>a <!---> b</p>");
+        // a cached terminator behind the opener is stale: an earlier
+        // construct already passed it, so it must not close this one (the
+        // cursor once returned it and the node ended before it started)
+        check(
+            "a <!-- one --> b --> c <!-- two",
+            "<p>a <!-- one --> b --&gt; c &lt;!-- two</p>",
+        );
+        check("a <?x?> b ?> c <?y", "<p>a <?x?> b ?&gt; c &lt;?y</p>");
+        check(
+            "a<![CDATA[x]]>y]]>b<![CDATA[",
+            "<p>a<![CDATA[x]]>y]]&gt;b&lt;![CDATA[</p>",
+        );
+        check("a<??>?>a<??", "<p>a<??>?&gt;a&lt;??</p>");
+        // the cached positions belong to one inline span: a comment in the
+        // second paragraph must not inherit the first paragraph's scan
+        check(
+            "a <!-- x --> b\n\nc <!-- d --> e",
+            "<p>a <!-- x --> b</p>\n<p>c <!-- d --> e</p>",
+        );
+        // and the repeated-unclosed shape must not go quadratic: none of
+        // these spans holds a terminator at all, so every later opener has
+        // to be answered from the "nothing left" cache
+        for shape in [
+            "a <!-- ".repeat(12500),
+            "a <?".repeat(25000),
+            "a <![CDATA[".repeat(12500),
+            "a <!X ".repeat(25000),
+        ] {
+            let t = std::time::Instant::now();
+            let _ = to_html(&shape);
+            assert!(
+                t.elapsed().as_millis() < 500,
+                "{} scan went quadratic ({:?})",
+                shape[..6].escape_debug(),
+                t.elapsed()
+            );
+        }
     }
 
     #[test]
@@ -1574,11 +1792,17 @@ mod tests {
         // lazy markers still strip and literal line-start control bytes
         // still survive (the round-1 guarantees, re-checked)
         check("a\n\x01# b", "<p>a\n\u{1}# b</p>");
-        // known limitation (R2-6, low severity): a lazy continuation line
-        // that itself begins with a raw \x02 reads as marker + escaped
-        // pair and leaks one \x01 - the two encodings are byte-identical
-        // in the output stream
-        check("> a\n\x03b", "<blockquote>\n<p>a\n\u{1}\u{3}b</p>\n</blockquote>");
+        // the lazy marker is the two-byte pair \x01\x00, so a lazy
+        // continuation line that itself begins with a raw control byte no
+        // longer reads as an escape pair (R2-6, R3-7): the marker strips
+        // and the byte survives, exactly as cmark renders it
+        check("> a\n\x03b", "<blockquote>\n<p>a\n\u{3}b</p>\n</blockquote>");
+        check("> a\n\x01b", "<blockquote>\n<p>a\n\u{1}b</p>\n</blockquote>");
+        check("> a\n\x02b", "<blockquote>\n<p>a\n\u{2}b</p>\n</blockquote>");
+        // a lazy line that starts a block (so it carries a marker) inside a
+        // single-paragraph list item reaches the output with the marker
+        // still on it: unmark strips it there too
+        check("- a\n  > b\n- c", "<ul>\n<li>a\n<blockquote>\n<p>b</p>\n</blockquote>\n</li>\n<li>c</li>\n</ul>");
     }
 
     #[test]
@@ -1604,53 +1828,166 @@ mod tests {
             ("> - ".repeat(10000) + "a"),
             ("*".repeat(10000) + "a" + &"*".repeat(10000)),
             ("![".repeat(5000) + "a" + &"](i)".repeat(5000)),
+            // the two shapes round 3 found by sweeping 600 patterns: both
+            // are harmless below ~10000 tokens and quadratic above
+            (")\\````".repeat(13000)),
+            ("**".repeat(20001) + "a" + &"`**".repeat(20001)),
         ];
         for c in &cases {
             let t = std::time::Instant::now();
-            let out = to_html(c);
+            // two of these nest to MAX_DEPTH, and a debug build's stack
+            // frames are several times the release ones (release needs
+            // ~0.5 MB, debug would blow the test thread's stack), so each
+            // conversion runs on a thread with room for either
+            let (c, len) = (c.clone(), c.len());
+            let out = std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn(move || to_html(&c))
+                .expect("spawn")
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
             assert!(!out.is_empty());
-            // debug builds are ~30x slower than release; this is a
-            // termination/panic guard, not a perf benchmark
-            assert!(t.elapsed().as_secs() < 20, "slow: {} bytes", c.len());
+            // release gets a bound tight enough that a shape losing an
+            // exponent trips the test (the slowest case here is ~320ms,
+            // so this is ~6x of it, with room for a loaded machine);
+            // debug builds are ~30x slower, so they keep a loose
+            // termination/panic bound instead
+            let bound = if cfg!(debug_assertions) { 120 } else { 2 };
+            assert!(
+                t.elapsed().as_secs() < bound,
+                "slow: {} bytes ({:?})",
+                len,
+                t.elapsed()
+            );
         }
+    }
+
+    /// the best (shortest) of `reps` conversions of `s`, in nanoseconds.
+    /// a timing guard runs on a busy machine, and scheduler interference
+    /// only ever *adds* time to a run, so the shortest sample is the
+    /// stable estimate; a median still carries the noise of the worst half
+    fn best(s: &str, reps: usize) -> u128 {
+        let mut tmin = u128::MAX;
+        for _ in 0..reps {
+            let t0 = std::time::Instant::now();
+            let _ = to_html(s);
+            tmin = tmin.min(t0.elapsed().as_nanos());
+        }
+        tmin
     }
 
     #[test]
     fn shapes_scale_linearly() {
-        // a timing guard: doubling the input must not quadruple the time.
-        // release builds only (debug timings are dominated by unoptimized
-        // scanning and would false-fail)
+        // timing guard. the three things round 3 caught this test doing
+        // wrong, fixed: every size comes from the shape's own generator
+        // (small.repeat(2) doubles the *text* of a nested shape, not its
+        // depth, so it timed a linear thing and called that a pass), each
+        // timing is the best of several runs (interference only ever adds
+        // time, so the shortest sample is the stable one), and n is big
+        // enough that the smaller input costs milliseconds rather than
+        // timer noise. the cap is the growth a shape may show when its
+        // parameter doubles: 3.0 for anything that should be linear
+        // (quadratic would be 4.0), higher for the shapes that are
+        // knowingly not linear, with why they are not noted next to them.
         if cfg!(debug_assertions) {
-            return;
+            return; // debug timings are dominated by unoptimized scanning
         }
-        let cases: Vec<(String, &str)> = vec![
-            ("a <!-- ".repeat(2000), "unclosed comment flood"),
-            ("*[_a".repeat(2000) + &"_](u)*".repeat(2000), "badge emphasis flood"),
-            ("- ".repeat(2000) + "a", "deep list chain"),
-            ("*a* ".repeat(2000), "emphasis pairs"),
-            ("[](".repeat(2000), "link tail flood"),
-            // the shapes round 2 flagged: still superlinear, pinned so a
-            // fix shows up here and a regression cannot silently return
-            (">".repeat(2000) + "a", "deep blockquote chain (depth-capped)"),
-            ("> - ".repeat(1000) + "a", "deep quote-list chain (depth-capped)"),
-            ((0..300).map(|i| " ".repeat(2 * i) + "- a\n").collect::<String>(), "indented nested list"),
-            (format!("{}a\n", "  - ".repeat(300)), "marker nested list"),
+        // (what it is, how to make it, n to time at, allowed growth at 2n)
+        type Case = (&'static str, fn(usize) -> String, usize, f64);
+        let cases: &[Case] = &[
+            // the raw-HTML floods: one unclosed construct per token, so a
+            // span-local terminator cache is what keeps these linear
+            ("unclosed comment flood", |n| "a <!-- ".repeat(n), 20000, 3.0),
+            ("unclosed PI flood", |n| "a <?".repeat(n), 25000, 3.0),
+            ("unclosed CDATA flood", |n| "a <![CDATA[".repeat(n), 12500, 3.0),
+            ("unclosed declaration flood", |n| "a <!X ".repeat(n), 25000, 3.0),
+            // inline floods that used to be quadratic before the arena
+            ("emphasis pairs", |n| "*a* ".repeat(n), 25000, 3.0),
+            ("emphasis openers", |n| "*a".repeat(n), 25000, 3.0),
+            ("link tail flood", |n| "[](".repeat(n), 25000, 3.0),
+            ("autolink flood", |n| "<http://".repeat(n), 25000, 3.0),
+            ("bracket flood", |n| "[".to_string() + &"][[".repeat(n), 12500, 3.0),
+            // container chains: past MAX_DEPTH the markers become text, so
+            // the growth is linear in size again - but each level still
+            // re-copies the rest of the buffer through the scratch, and
+            // that allocator-bound work measures closer to 3x than 2x in
+            // a shared test binary, so the cap has that much slack
+            ("deep list chain", |n| "- ".repeat(n) + "a", 2000, 4.0),
+            ("deep blockquote chain", |n| "> ".repeat(n) + "a", 4000, 4.0),
+            ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 4.0),
+            ("ordered chain (one line)", |n| "1. ".repeat(n), 2000, 4.0),
+            // known superlinear, pinned so a fix shows up here and a worse
+            // shape cannot silently return:
+            // badge flood: each opener level rescans its own closer range
+            ("badge emphasis flood", |n| "*[_a".repeat(n) + &"_](u)*".repeat(n), 1000, 5.5),
+            // an escaped backtick leaves an unmatched run of 3 behind, and
+            // every later run is 4 long, so each closer search walks to the
+            // end of the span
+            ("escaped backtick flood", |n| ")\\````".repeat(n), 3000, 5.5),
+            // linear in size times linear in container depth: doubling the
+            // depth doubles the size as well, so 8x is the expected growth
+            ("indented nested list", |n| {
+                (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect()
+            }, 200, 9.5),
+            // same, with a marker per column instead of per level
+            ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 18.0),
         ];
-        for (small, what) in cases {
-            let big = small.repeat(2);
-            let t0 = std::time::Instant::now();
-            let _ = to_html(&small);
-            let d1 = t0.elapsed().as_nanos().max(1);
-            let t0 = std::time::Instant::now();
-            let _ = to_html(&big);
-            let d2 = t0.elapsed().as_nanos();
-            // 2.6x slack on a 2x input: linear is ~2x, quadratic is ~4x
-            assert!(
-                d2 < d1 * 5 / 2,
-                "{what}: {}ns -> {}ns looks superlinear",
-                d1,
-                d2
-            );
+        // every shape is measured even when one fails, and the whole table
+        // prints with `cargo test --release -- --nocapture`, so a cap that
+        // is too tight (or a fix that made room to tighten one) is visible
+        let mut rows = Vec::with_capacity(cases.len());
+        let mut fails = Vec::new();
+        for (what, gen, n, cap) in cases {
+            let (a, b) = (gen(*n), gen(n * 2));
+            let (t1, t2) = (best(&a, 5), best(&b, 3));
+            let ratio = t2 as f64 / t1 as f64;
+            rows.push(format!(
+                "  {what}: {}us -> {}us = {:.2}x (cap {cap:.1})",
+                t1 / 1000,
+                t2 / 1000,
+                ratio
+            ));
+            if t1 <= 300_000 {
+                fails.push(format!("{what}: n={n} is too small to time ({t1}ns)"));
+            } else if ratio > *cap {
+                fails.push(format!(
+                    "{what}: {}us -> {}us is {:.1}x growth for a 2x input, over the {:.1}x cap",
+                    t1 / 1000,
+                    t2 / 1000,
+                    ratio,
+                    cap
+                ));
+            }
+        }
+        println!("shape scaling:\n{}", rows.join("\n"));
+        assert!(fails.is_empty(), "{}", fails.join("\n"));
+    }
+
+    #[test]
+    fn raw_html_token_fuzz_never_panic() {
+        // the round-3 panic needed a closed construct, then a stray
+        // terminator, then an unclosed opener of the same kind, all in one
+        // span: 31 bytes of single-character noise never builds that, so
+        // this generator works in construct-sized tokens
+        let alpha: [&str; 14] = [
+            "<!--", "-->", "<![CDATA[", "]]>", "<?", "?>", "<!X ", "<b>",
+            "</b>", "a ", "\n", "![*a](u)*", "*__", "<!---->",
+        ];
+        let mut st: u64 = 0x9E3779B97F4A7C15;
+        for _ in 0..4000 {
+            st = st
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let n = 1 + (st >> 60) as usize; // 1..16 tokens
+            let mut s = String::new();
+            let mut r = st;
+            for _ in 0..n {
+                r = r
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                s.push_str(alpha[(r >> 33) as usize % alpha.len()]);
+            }
+            let _ = to_html(&s);
         }
     }
 
