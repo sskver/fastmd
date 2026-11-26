@@ -150,8 +150,9 @@ cargo test --release          # unit + safety + spec + real-post difftests
   documents (random characters, raw-HTML tokens, block-structured soup,
   emphasis shapes) agrees on 93-99% of inputs depending on the
   generator, with no panics and no timeouts. against the build round 4
-  reviewed it fixes 40 of those inputs and breaks none, in all four
-  generators. what is left is adversarial rather than common: a tab
+  reviewed it fixes 43 of those inputs and breaks none, in all four
+  generators; at 12000 inputs on the block-structured generator it fixes
+  93 and breaks none. what is left is adversarial rather than common: a tab
   right after a list marker (the one that shows up as `  - \ta\nb`
   absorbing the next line into the item), block nesting past the depth
   cap, and the blank-line and container-prefix combinations the

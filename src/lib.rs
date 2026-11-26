@@ -1750,6 +1750,13 @@ mod tests {
         // used to run its lazy test on the blank line too and keep the
         // paragraph open past it
         check("[y]\n    \n[y]:*", "<p><a href=\"*\">y</a></p>");
+        // the lazy test measures *visual* columns: a tab is four columns of
+        // indent in one byte, and testing the byte offset instead let a
+        // tab-indented `>` line start a block the spec says it cannot
+        check(
+            "\x03- \n\t> <!-- x -->\n[y]: /u#\n",
+            "<p>\x03-\n&gt; <!-- x -->\n[y]: /u#</p>",
+        );
         // and a container's content column is what the lazy test measures
         // against: four spaces inside an item whose content starts at
         // column 2 is still item content, so the `>` there is a real

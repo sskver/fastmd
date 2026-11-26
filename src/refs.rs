@@ -161,14 +161,14 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         }
         let (ind, k0) = super::lead(line);
         let mut rest = &line[k0..];
-        if k0 < col && (!in_paragraph || k0 >= line.len()) {
+        if ind < col && (!in_paragraph || k0 >= line.len()) {
             // this line is outdented past the container and starts a block
             // of its own, so it belongs to an enclosing one: its column is
             // the nearest guess we have. a line that merely continues an
             // open paragraph does not leave the container (a lazy line
             // cannot start a block), so it must not move `col`, or the
             // properly indented marker line under it reads as lazy too
-            col = k0;
+            col = ind;
         }
         if ind < 4 {
             if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
@@ -204,7 +204,7 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         // against `col`, the content column of the innermost container the
         // previous marker line opened, because four spaces inside a list
         // item whose content starts at column 2 is still item content
-        if in_paragraph && k0 < line.len() && k0 >= col + 4 {
+        if in_paragraph && k0 < line.len() && ind >= col + 4 {
             // (a whitespace-only line is not a continuation: it ends the
             // paragraph, which is what the state at the bottom says)
             pos = after;
@@ -271,8 +271,10 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         let fresh = q > prev_q || lstripped;
         if fresh {
             in_paragraph = false;
-            // the content column the lines under this one belong to
-            col = off;
+            // the content column the lines under this one belong to: the
+            // line's own visual indent plus the marker bytes stripped past
+            // it (a tab inside that stretch is rare enough to ignore)
+            col = ind + (off - k0);
         }
         prev_q = q;
         if stripped {
