@@ -1453,6 +1453,26 @@ mod tests {
     }
 
     #[test]
+    fn defs_inside_html_or_code_are_not_definitions() {
+        // the lazy reference pre-scan must approximate the block structure
+        // closely enough that cmark and we agree (REVIEW.md finding 9)
+        check(
+            "[foo]\n\n<div>\n[foo]: /x\n</div>\n",
+            "<p>[foo]</p>\n<div>\n[foo]: /x\n</div>",
+        );
+        check(
+            "[foo]\n\n<!--\n[foo]: /y\n-->\n",
+            "<p>[foo]</p>\n<!--\n[foo]: /y\n-->",
+        );
+        check(
+            "[foo]\n\n> ```\n> [foo]: /z\n> ```\n",
+            "<p>[foo]</p>\n<blockquote>\n<pre><code>[foo]: /z\n</code></pre>\n</blockquote>",
+        );
+        // a real definition still resolves, forward included
+        check("[foo]\n\n[foo]: /u\n", "<p><a href=\"/u\">foo</a></p>");
+    }
+
+    #[test]
     fn tiny_inputs_do_not_panic() {
         // the delim_class overflow needed exactly this shape
         check("*a~~b", "<p>*a~~b</p>");

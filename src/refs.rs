@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
+use super::html;
+
 #[derive(Clone)]
 pub(crate) struct Def {
     pub dest: Vec<u8>,
@@ -123,12 +125,15 @@ pub(crate) fn normalize(label: &[u8]) -> Vec<u8> {
 }
 
 /// pre-pass: collect all definitions in document order (first wins),
-/// skipping fenced code blocks and paragraph continuation lines.
+/// skipping fenced code blocks, HTML blocks (so a def-looking line inside
+/// a `<div>`, a comment or a CDATA section is not a definition) and
+/// paragraph continuation lines.
 pub(crate) fn scan(src: &[u8]) -> Map {
     let mut map = Map::default();
     let n = src.len();
     let mut pos = 0;
     let mut fence: Option<(u8, usize)> = None;
+    let mut html: Option<html::BlockEnd> = None;
     let mut in_paragraph = false;
     while pos < n {
         let le = super::line_end(src, pos);
@@ -142,15 +147,33 @@ pub(crate) fn scan(src: &[u8]) -> Map {
             pos = after;
             continue;
         }
+        if let Some(end) = html.take() {
+            if !html::block_end_hit(&end, line) {
+                html = Some(end);
+            }
+            in_paragraph = false;
+            pos = after;
+            continue;
+        }
         let (ind, k0) = super::lead(line);
         let mut rest = &line[k0..];
-        if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
-            let r = super::byte_run(rest, rest[0]);
-            if r >= 3 {
-                fence = Some((rest[0], r));
-                in_paragraph = false;
-                pos = after;
-                continue;
+        if ind < 4 {
+            if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
+                let r = super::byte_run(rest, rest[0]);
+                if r >= 3 {
+                    fence = Some((rest[0], r));
+                    in_paragraph = false;
+                    pos = after;
+                    continue;
+                }
+            }
+            if rest.first() == Some(&b'<') {
+                if let Some(end) = html::html_block_opens(rest) {
+                    html = Some(end);
+                    in_paragraph = false;
+                    pos = after;
+                    continue;
+                }
             }
         }
         // top-level (possibly multi-line) definition
@@ -177,6 +200,22 @@ pub(crate) fn scan(src: &[u8]) -> Map {
         }
         if stripped {
             in_paragraph = false; // container markers reset paragraph state
+            // fences and html blocks inside containers hide definitions too
+            if rest.len() >= 3 && (rest[0] == b'`' || rest[0] == b'~') {
+                let r = super::byte_run(rest, rest[0]);
+                if r >= 3 {
+                    fence = Some((rest[0], r));
+                    pos = after;
+                    continue;
+                }
+            }
+            if rest.first() == Some(&b'<') {
+                if let Some(end) = html::html_block_opens(rest) {
+                    html = Some(end);
+                    pos = after;
+                    continue;
+                }
+            }
         }
         if !rest.is_empty() && rest[0] == b'[' && !in_paragraph && (ind < 4 || stripped) {
             if let Some((label, mut def)) = parse_def(rest) {

@@ -31,17 +31,70 @@ pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
     html_block_type(rest, true) != 0
 }
 
+/// how an opened HTML block terminates (mirrors html_block's End)
+pub(crate) enum BlockEnd {
+    /// a line containing `</tag` case-insensitively (type 1)
+    Ci(&'static [u8]),
+    /// a line containing this sequence (types 2-5)
+    Seq(&'static [u8]),
+    /// a blank line (types 6-7)
+    Blank,
+}
+
+/// does this line open an HTML block, and of what kind? unlike
+/// is_html_block_start_1_6 this includes type 7 with its full condition
+/// (complete tag, then only spaces to end of line).
+pub(crate) fn html_block_opens(rest: &[u8]) -> Option<BlockEnd> {
+    if let Some(tag) = type1_tag(rest) {
+        return Some(BlockEnd::Ci(tag));
+    }
+    if starts_with_ci(rest, b"<!--") {
+        return Some(BlockEnd::Seq(b"-->"));
+    }
+    if rest.first() == Some(&b'?') {
+        return Some(BlockEnd::Seq(b"?>"));
+    }
+    if rest.first() == Some(&b'!') {
+        if starts_with_ci(rest, b"<![CDATA[") {
+            return Some(BlockEnd::Seq(b"]]>"));
+        }
+        if rest.len() > 1 && rest[1].is_ascii_alphabetic() {
+            return Some(BlockEnd::Seq(b">"));
+        }
+    }
+    match html_block_type(rest, false) {
+        6 => Some(BlockEnd::Blank),
+        7 if tag_end(rest, 1).is_some_and(|e| {
+            rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
+        }) =>
+        {
+            Some(BlockEnd::Blank)
+        }
+        _ => None,
+    }
+}
+
 /// does this line start an HTML block of any type (1-7), with the full
 /// conditions html_block() applies? a type-7 line cannot interrupt an
 /// open paragraph, but with no paragraph open it is a block, so lazy
 /// continuation tests need this stricter version
 pub(crate) fn starts_html_block(rest: &[u8]) -> bool {
-    match html_block_type(rest, false) {
-        0 => false,
-        7 => tag_end(rest, 1).is_some_and(|e| {
-            rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
-        }),
-        _ => true,
+    html_block_opens(rest).is_some()
+}
+
+/// does this line end an open HTML block?
+pub(crate) fn block_end_hit(end: &BlockEnd, line: &[u8]) -> bool {
+    match end {
+        BlockEnd::Blank => line.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'),
+        BlockEnd::Seq(s) => line.windows(s.len()).any(|w| w == &s[..]),
+        BlockEnd::Ci(tag) => {
+            // "</name" case-insensitively, no allocation: names are short
+            let mut pat = [0u8; 16];
+            let l = 2 + tag.len().min(12);
+            pat[..2].copy_from_slice(b"</");
+            pat[2..l].copy_from_slice(&tag[..l - 2]);
+            contains_ci(line, &pat[..l])
+        }
     }
 }
 
