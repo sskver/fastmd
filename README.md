@@ -104,26 +104,32 @@ cargo test --release          # unit + safety + spec + real-post difftests
 - src/lib.rs unit tests cover the review regressions directly: non-ASCII
   through the fast paths, CRLF, NUL, strikethrough counts, marker
   collisions, parenthesized titles, hard-break spaces and tabs, raw-HTML
-  terminators (before the opener, after it, on a later line, in a second
-  span), definitions hidden in html blocks, definitions inside list
-  items, forward references at any list depth, emphasis pairs that must
-  not cross an already-matched pair, a deterministic 20k-case byte fuzz,
-  a 4k-case raw-HTML token fuzz (the construct-sized shapes single
-  characters never assemble), the pathological inputs below with a
-  termination bound, and `shapes_scale_linearly`, which generates each
-  shape at n and at 2n, times both with best-of-N, and compares the
-  growth against a per-shape cap
+  terminators (before the opener, after it, on a later line of the same
+  paragraph, in a second span), definitions hidden in html blocks,
+  definitions inside list items, definitions on the continuation line
+  under a list or quote marker (which are not definitions), forward
+  references at any list depth, emphasis pairs that must not cross an
+  already-matched pair, emphasis that must not pair across an image or
+  link child boundary (including the mixed `*_` run that closed an `<em>`
+  it never opened), a deterministic 20k-case byte fuzz, a 4k-case
+  raw-HTML token fuzz (the construct-sized shapes single characters never
+  assemble), the pathological inputs below with a termination bound, and
+  `shapes_scale_linearly`: each shape generated at n and at 2n, both
+  timed best-of-N, growth checked against a per-shape cap and the 2n time
+  against a per-shape absolute bound, both scaled by a control shape
+  timed in the same run, and the whole test skipped (with a printed
+  reason) when that control shows the machine is too busy to measure
+  anything
 - against the reference `cmark 0.31.2 --unsafe`: every corpus file is
   byte-identical, the spec suite is 652/652, and a differential fuzz over
   6,000 generated documents (random characters, raw-HTML tokens,
-  block-structured soup, emphasis shapes) agrees on 91-99% of inputs
-  depending on the generator, with no panics and no timeouts, and every
-  one of those inputs that the round-3 build got right it still gets
-  right. what is
-  left is adversarial rather than common: definitions written on lazy
-  continuation lines, a tab right after a list marker (the one that shows
-  up as `  - \ta\nb` absorbing the next line into the item), blank-line
-  interactions inside nested containers
+  block-structured soup, emphasis shapes) agrees on 93-99% of inputs
+  depending on the generator, with no panics and no timeouts. against the
+  build round 4 reviewed it fixes 32 of those inputs and breaks none, in
+  all four generators. what is left is adversarial rather than common: a
+  tab right after a list marker (the one that shows up as `  - \ta\nb`
+  absorbing the next line into the item), and the blank-line and
+  container-prefix combinations the block-soup generator assembles
 
 ## speed
 
@@ -133,74 +139,113 @@ drift between sessions):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~560us | ~607us         | 1.08x   |
-| readme (3 KB) | ~4.7us | ~8.2us         | 1.76x   |
-| posts (44 KB) | ~32us  | ~66us          | 2.08x   |
+| spec (205 KB) | ~546us | ~590us         | 1.08x   |
+| readme (3 KB) | ~4.6us | ~7.4us         | 1.62x   |
+| posts (44 KB) | ~32us  | ~56us          | 1.76x   |
 
 the spec corpus is the adversarial worst case (entity dense, reference
 dense, html block dense); real world documents run closer to 2x. the
-round-3 work itself is neutral on these: measured against `7455c87` in
-one session with `cargo run --release --example ab`, the three corpora
-land within 1% (spec 570us vs 567us, posts 58.9us vs 58.6us, readme
-10.99us vs 10.91us).
+rounds 3 and 4 are not free on these: measured against `7455c87` in one
+session with `cargo run --release --example ab`, three runs each, this
+build is slower on all three corpora, every run (spec 564us vs 558us,
+posts 58.1us vs 56.6us, readme 10.8us vs 10.4us - +1.1%, +2.6%, +4.2%).
+an earlier version of this file called that comparison "within 1%",
+which held only for the spec corpus.
 
 pathological shapes are where the no-splice design pays off. every column
 is the same machine and the same harness, `cargo run --release --example
 patho` (converted in process, best of 3, pulldown-cmark 0.13 timed the
 same way in the same run). `02642c2` is the build round 1 reviewed,
-`e9e8d13` round 2, `7455c87` round 3, `HEAD` is now:
+`e9e8d13` round 2, `7455c87` round 3, `e9e8e2c` the build round 4
+reviewed, and `now` is HEAD:
 
-| input                   | 02642c2 | e9e8d13 | 7455c87 | HEAD  | pulldown   |
-|-------------------------|---------|---------|---------|-------|------------|
-| `"- " * 4000 + "a"`     | 6.80s   | 12ms    | 13ms    | 13ms  | 0.3ms      |
-| `"*a* " * 50000`        | 5.79s   | 4.8ms   | 4.9ms   | 4.7ms | 8.7ms      |
-| `"*a" * 50000`          | 1.44s   | 1.7ms   | 1.7ms   | 1.6ms | 2.4ms      |
-| `"[" + "][[" * 50k`     | 2.35s   | 32ms    | 32ms    | 31ms  | 4.8ms      |
-| `"[](" * 50000`         | 3.47s   | 1.4ms   | 1.6ms   | 1.4ms | 6.3ms      |
-| `"<http://" * 50000`    | 4.38s   | 0.8ms   | 0.9ms   | 0.9ms | 3.2ms      |
-| `"a <!-- " * 50000`     | 16.2s   | 14.4s   | 1.3ms   | 1.4ms | 3.2ms      |
-| `"a <?" * 50000`        | 9.4s    | 9.4s    | 0.6ms   | 0.9ms | 2.7ms      |
-| `"a <![CDATA[" * 12500` | 1.61s   | 1.45s   | 1.79s   | 0.8ms | 1.5ms      |
-| `"a <!X " * 50000`      | 14.1s   | 12.3s   | 400ms   | 1.0ms | 2.6ms      |
-| badge flood n=8000      | 131ms   | 472ms   | 594ms   | 532ms | 1.7ms      |
-| 800-level indented list | 445ms   | 359ms   | 357ms   | 405ms | 2.8ms      |
-| 800x800 marker list     | 1.20s   | 1.03s   | 1.01s   | 1.25s | 1.9ms      |
-| `")\````" * 26664`      | 1.20s   | 1.18s   | 1.28s   | 1.29s | 1.7ms      |
-| `"**"*n+"a"+"`**"*n`    | 75ms    | 70ms    | 136ms   | 87ms  | 1.8ms      |
-| 20k nested `>`          | overflow| 48ms    | 51ms    | 55ms  | nests fine |
+| input                   | 02642c2 | e9e8d13 | 7455c87 | e9e8e2c | now   | pulldown   |
+|-------------------------|---------|---------|---------|---------|-------|------------|
+| `"- " * 4000 + "a"`     | 6.80s   | 12ms    | 13ms    | 13ms    | 11.6ms| 0.2ms      |
+| `"*a* " * 50000`        | 5.79s   | 4.8ms   | 4.9ms   | 4.7ms   | 4.5ms | 8.6ms      |
+| `"*a" * 50000`          | 1.44s   | 1.7ms   | 1.7ms   | 1.6ms   | 1.6ms | 2.4ms      |
+| `"[" + "][[" * 50k`     | 2.35s   | 32ms    | 32ms    | 31ms    | 31ms  | 4.7ms      |
+| `"[](" * 50000`         | 3.47s   | 1.4ms   | 1.6ms   | 1.4ms   | 1.4ms | 6.2ms      |
+| `"<http://" * 50000`    | 4.38s   | 0.8ms   | 0.9ms   | 0.9ms   | 0.9ms | 3.1ms      |
+| `"a <!-- " * 50000`     | 16.2s   | 14.4s   | 1.3ms   | 1.4ms   | 1.5ms | 3.0ms      |
+| `"a <?" * 50000`        | 9.4s    | 9.4s    | 0.6ms   | 0.9ms   | 1.0ms | 2.6ms      |
+| `"a <![CDATA[" * 12500` | 1.61s   | 1.45s   | 1.79s   | 0.8ms   | 0.9ms | 1.4ms      |
+| `"a <!X " * 50000`      | 14.1s   | 12.3s   | 400ms   | 1.0ms   | 1.0ms | 2.6ms      |
+| badge flood n=8000      | 131ms   | 472ms   | 594ms   | 532ms   | 666ms | 1.7ms      |
+| 800-level indented list | 445ms   | 359ms   | 357ms   | 405ms   | 371ms | 2.5ms      |
+| 800x800 marker list     | 1.20s   | 1.03s   | 1.01s   | 1.25s   | 1.02s | 1.3ms      |
+| `")\````" * 26664`      | 1.20s   | 1.18s   | 1.28s   | 1.29s   | 1.27s | 1.7ms      |
+| `"**"*n+"a"+"`**"*n`    | 75ms    | 70ms    | 136ms   | 87ms    | 86ms  | 1.7ms      |
+| 20k nested `>`          | overflow| 48ms    | 51ms    | 55ms    | 50ms  | nests fine |
+| `"***\\" * 40000`       | 1.26s   | 2.90s   | <10ms   | 1.33s   | 1.8ms | 2.9ms      |
+| `"***]***" * 40000`     | 2.04s   | 3.16s   | 10ms    | 1.32s   | 2.7ms | 11.5ms     |
+| `"__<?"*n+"a"+"]]>"*n`  | <10ms   | <10ms   | 280ms   | 280ms   | 3.6ms | 6.4ms      |
 
-the `02642c2` column and the last row come from running those binaries
-over the same generated files rather than through `patho`, so they carry
-about a millisecond of process start-up the in-process columns do not;
-everything else is one table from one run per build.
+how to read it: the `now` and pulldown columns are one `patho` run, so
+they are comparable with each other on every row. the four build columns
+before them were measured in earlier sessions, one run per build, and are
+not comparable with `now` across that gap - they carry process start-up
+that the in-process columns do not, and the machine moves a few percent
+between sessions anyway. on the three round-4 rows the four
+historical builds are CLI measurements (`<10ms` is their resolution)
+while `now` and pulldown are the in-process ones; the 20k-nested row is
+CLI throughout. where a row seems to move a lot, the two builds were
+re-timed
+together before believing it: the badge flood's 532ms -> 666ms is mostly
+session drift, 580ms vs 620ms in one run.
 
 what the columns say, plainly:
 
 - the four raw-HTML floods are linear now. comment and PI were fixed in
   round 3; `<![CDATA[` and the `<!X` declaration were still quadratic at
-  `7455c87` (1.79s and 400ms) and are 0.8ms and 1.0ms now.
+  `7455c87` (1.79s and 400ms) and are 0.9ms and 1.0ms now.
   `shapes_scale_linearly` measures 1.9-2.0x growth for a 2x input on all
-  four.
+  four. round 4 also found the declaration was *wrong*, not just slow:
+  its `>` was rejected when it sat on a later line of the same paragraph,
+  which the spec and cmark both accept.
+- the three round-4 rows are shapes round 4 found by sweeping 800
+  patterns. `***\` and `***]***` are emphasis runs broken by an escape or
+  a bracket: round 3's fix for misnested emphasis (a run keeps the hop
+  target of the pair it closed) made them quadratic again, 1.33s and
+  1.32s at `e9e8e2c` after under 10ms at `7455c87`. the backward search
+  followed a matched pair's hop to the pair before it, and that pair's hop
+  to the one before that, so every closer walked the whole chain of earlier
+  pairs; the hop now re-checks the class floor, which is the same bound the
+  step-by-step walk already honours, and they are 1.8ms and 2.7ms. the
+  autolink row is `"__<?"*n + "a" + "]]>"*n`: an unclosed `<` is an
+  autolink candidate, and each one checked the *content* of everything up
+  to the next `>` before rejecting it, two full passes over the rest of the
+  span per `<`. it was under 10ms at `02642c2` and `e9e8d13` and 0.28s from
+  `7455c87` on. a candidate now dies at the next `<` (neither autolink form
+  may contain one), and consecutive `<` scans cover disjoint bytes, so it
+  is 3.6ms and measures 2.01x growth.
 - the badge flood (`"*[_a" * n + "_](u)*" * n`) was never fixed. the
   round-2 arena work made it *slower* (131ms -> 472ms) and it has stayed
   there; round 3's "3.4s -> 0.5s" compared n=20000 against n=8000, and at
-  the same n there is no gain.
+  the same n there is no gain. round 4's fix for emphasis pairing across an
+  image boundary costs it another ~7% (580ms -> 620ms measured against the
+  round-3 build in one session): the child-range list that keeps a closer
+  from reaching inside a resolved link is now re-walked by every closer
+  instead of once per level.
 - deep nested lists are unchanged across all four rounds: the 800-level
   indented list has been 0.36-0.45s the whole way, and round 2's
   "1.7s -> 0.38s" measured the 800x800 marker list, which is ~1.1s.
-- the last two rows are shapes round 3 found by sweeping 600 patterns;
-  they were quadratic at `02642c2` as well.
+- the `")\````"`, `"**"*n+"a"+"`**"*n` and 20k-nested-`>` rows are shapes
+  round 3 found by sweeping 600 patterns; the first two were quadratic at
+  `02642c2` as well.
 
 known remaining superlinear shapes, honestly: the badge flood and the
 escaped-backtick flood (quadratic in n), the odd-length `**`/backtick
 flood (quadratic once past the depth cap), and deep nested lists (cost
 grows with size x container depth, worst when the input is a repetition
 of one deep prefix line). none aborts the process any more. the first
-two and the list shapes are pinned by `shapes_scale_linearly` with a
-per-shape growth cap; the `**`/backtick shape is pinned by
-`pathological_inputs_terminate` instead, because its cost switches on at
-a threshold rather than scaling smoothly, so a ratio test across that
-threshold would measure nothing.
+two and the list shapes are pinned by `shapes_scale_linearly`, which
+caps each shape's growth for a 2x input *and* puts an absolute time on
+it, scaled by how long a control shape takes in the same run, so a
+constant-factor regression like round 2's badge slowdown shows up too;
+the `**`/backtick shape is pinned by `pathological_inputs_terminate`
+instead, because its cost switches on at a threshold rather than scaling
+smoothly, so a ratio test across that threshold would measure nothing.
 
 for another ~14% across the board, build with profile guided
 optimization: `scripts/pgo.sh` (needs llvm-profdata matching
