@@ -7,8 +7,8 @@ core crate.
 
 ```
                       fastmd   pulldown-cmark   md4c    cmark (C)   comrak
-posts  (44 KB)         ~23us        ~61us          -         -          -
-spec   (205 KB)       ~500us       ~590us          -         -          -
+posts  (44 KB)         ~26us        ~61us          -         -          -
+spec   (205 KB)       ~510us       ~625us          -         -          -
 posts  x60 (2.6 MB)    6.6ms          -          9.0ms     17.0ms     17.8ms
 spec   x60 (12 MB)     45ms           -          58ms      123ms      462ms
 ```
@@ -139,12 +139,12 @@ machine drift between sessions):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~500us | ~590us         | 1.2x    |
-| readme (3 KB) | ~4.1us | ~7.5us         | 1.8x    |
-| posts (44 KB) | ~23us  | ~61us          | 2.6x    |
+| spec (205 KB) | ~510us | ~625us         | 1.2x    |
+| readme (3 KB) | ~4.3us | ~7.9us         | 1.8x    |
+| posts (44 KB) | ~26us  | ~61us          | 2.3x    |
 
 the spec corpus is the worst case: entity dense, reference dense, html
-block dense. ordinary prose runs closer to 2.5x. the command line numbers
+block dense. ordinary prose runs closer to 2.3x. the command line numbers
 in the table at the top are the corpus repeated 60 times through each
 tool's CLI (process start and I/O included, best of 5).
 
