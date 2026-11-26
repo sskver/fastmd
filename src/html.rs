@@ -25,8 +25,8 @@ const BLOCK_TAG_NAMES: &[&[u8]] = &[
     b"thead", b"title", b"tr", b"track", b"ul",
 ];
 
-/// does this line start an HTML block that may interrupt a paragraph
-/// (spec types 1-6)?
+/// does this line start a type-7 HTML block: a complete tag with only spaces
+/// after it to the end of the line?
 pub(crate) fn is_type7_start(rest: &[u8]) -> bool {
     html_block_type(rest, false) == 7
         && matches!(tag_end(rest, 1), Some(e) if rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'))
@@ -38,9 +38,8 @@ pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
 
 /// how an opened HTML block terminates (mirrors html_block's End)
 pub(crate) enum BlockEnd {
-    /// a line containing `</` plus any of the four type-1 tag names,
-    /// case-insensitively (type 1). not just the name that opened the block:
-    /// see `type1_end_hit`
+    /// a line containing `</` plus any of the four type-1 tag names, not just
+    /// the one that opened the block (see `type1_end_hit`)
     Type1,
     /// a line containing this sequence (types 2-5)
     Seq(&'static [u8]),
@@ -49,12 +48,10 @@ pub(crate) enum BlockEnd {
 }
 
 /// cmark's type-1 end condition: a line holding `</` followed by *any* of the
-/// four type-1 names, not only the one that opened the block. `<style` opened
-/// and `</pre>` closes it, and `<pre </script>` is a complete type-1 block on
-/// its own opening line - which is what made us render a trailing blank line
-/// after it where cmark renders none (round 7). the spec's "line contains an
-/// identical string" is ambiguous between the two readings; the reference
-/// implementation takes the any-of-them one, and so do we
+/// four type-1 names, not only the one that opened the block: `<style` is
+/// closed by `</pre>`, and `<pre </script>` is a whole type-1 block on its
+/// opening line. the spec's "line contains an identical string" is ambiguous
+/// between the readings; cmark takes any-of-them, and so do we
 fn type1_end_hit(line: &[u8]) -> bool {
     let mut i = 0;
     while i + 2 <= line.len() {
@@ -82,12 +79,11 @@ pub(crate) fn html_block_opens(rest: &[u8]) -> Option<BlockEnd> {
     if starts_with_ci(rest, b"<!--") {
         return Some(BlockEnd::Seq(b"-->"));
     }
-    // every caller hands in the line content *with* its `<` (type1_tag
-    // reads rest[1..] for the same reason), so these tests carry the `<`
-    // too. they used to read `rest.first() == b'?'` and `== b'!'`, which
-    // can never match, so the reference scan saw no PI, CDATA or
-    // declaration block at all and collected the definitions inside them
-    // (R5-1: `[x]\n\n<?\n[x]: /u\n?>` resolved x, cmark keeps it literal)
+    // every caller hands in the line content *with* its `<` (type1_tag reads
+    // rest[1..] for the same reason), so these tests carry the `<` too:
+    // testing `rest.first() == b'?'` here can never match, and the scan then
+    // sees no PI, CDATA or declaration block at all and collects the
+    // definitions inside them
     if starts_with_ci(rest, b"<?") {
         return Some(BlockEnd::Seq(b"?>"));
     }
@@ -109,10 +105,9 @@ pub(crate) fn html_block_opens(rest: &[u8]) -> Option<BlockEnd> {
     }
 }
 
-/// does this line start an HTML block of any type (1-7), with the full
-/// conditions html_block() applies? a type-7 line cannot interrupt an
-/// open paragraph, but with no paragraph open it is a block, so lazy
-/// continuation tests need this stricter version
+/// does this line start an HTML block of any type (1-7)? a type-7 line cannot
+/// interrupt an open paragraph, but with no paragraph open it is a block, so
+/// lazy continuation tests need this stricter version than types 1-6
 pub(crate) fn starts_html_block(rest: &[u8]) -> bool {
     html_block_opens(rest).is_some()
 }
@@ -126,8 +121,6 @@ pub(crate) fn block_end_hit(end: &BlockEnd, line: &[u8]) -> bool {
     }
 }
 
-/// classify the line: returns 1-7 or 0. complete=true restricts to types
-/// that may interrupt a paragraph (1-6).
 /// cmark's type-1 start: <script|pre|textarea|style + (spacechar | >),
 /// where end-of-line counts as a spacechar
 fn type1_tag(rest: &[u8]) -> Option<&'static [u8]> {
@@ -136,18 +129,18 @@ fn type1_tag(rest: &[u8]) -> Option<&'static [u8]> {
         .find(|tag| {
             rest.len() > tag.len()
                 && eq_ci(&rest[1..1 + tag.len()], tag)
-                // spec type-1 start condition: space, tab, end of line or
-                // `>` after the tag name. no `/`: `<pre/>` is a *self-closing*
-                // tag, which makes it a type-7 block (so it starts one with no
-                // paragraph open, but cannot interrupt a paragraph), while
-                // `<pre/` and `<pre/ >` are no block at all. accepting `/` here
-                // made all three type 1 (round 6's fuzz minimized `<pre/`)
+                // spec type-1 start: space, tab, end of line or `>` after the
+                // tag name, never `/`: `<pre/>` is a *self-closing* tag and so
+                // a type-7 block, while `<pre/` and `<pre/ >` are no block at
+                // all. accepting `/` here made all three type 1
                 && (rest.len() == tag.len() + 1
                     || matches!(rest[1 + tag.len()], b' ' | b'\t' | b'\n' | b'>'))
         })
         .copied()
 }
 
+/// classify the line: returns 1-7 or 0. `complete` restricts to the types that
+/// may interrupt a paragraph (1-6)
 fn html_block_type(rest: &[u8], complete: bool) -> u8 {
     if rest.len() < 2 || rest[0] != b'<' {
         return 0;
@@ -183,15 +176,12 @@ fn html_block_type(rest: &[u8], complete: bool) -> u8 {
         {
             return 6;
         }
-        // the name started with a block tag but is longer than it, so this is
-        // no type-6 start: `<header-nav>`, `<table-of-contents>`, `<pe>`.
-        // those are generic block tags, and a complete one on its own line is
-        // a type-7 start. returning 0 here instead of falling through made
-        // every custom element whose name begins with a block tag name render
-        // as paragraph text (R6-4), which is a shape real documents hit: web
-        // components are named like that. `complete` is the "may interrupt a
-        // paragraph" flag and type 7 may not, so the fall-through is only for
-        // the callers that also accept type 7
+        // the name started with a block tag but is longer, so no type-6 start:
+        // `<header-nav>`, `<table-of-contents>`, `<pe>` are generic block tags
+        // whose complete form alone on a line is type 7 - bailing to 0 here
+        // made every custom element named after a block tag render as
+        // paragraph text. `complete` is the "may interrupt a paragraph" flag
+        // and type 7 may not, so only its callers fall through
         if complete {
             return 0;
         }
@@ -426,13 +416,12 @@ pub(crate) fn html_block(
     }
 }
 
-/// inline raw HTML tag/comment at `i`; returns the index just past it.
-/// the caller passes monotone cursors so an unclosed construct does not
-/// rescan to the end of the input at every `<` (quadratic on comment-
-/// dense text): `c3` caches the next `-->`, `]]>`, `?>` and `>`
-/// positions, and `cmt`/`pi` hold the `-->`/`?>` results the span scanner
-/// already asked for. a comment or PI body can hide `>`s, so those paths
-/// invalidate the caller's `gt` cursor when they consume past it.
+/// inline raw HTML tag/comment at `i`; returns the index just past it. the
+/// caller passes monotone cursors so an unclosed construct does not rescan to
+/// the end of the input at every `<`: `c3` caches the next `-->`, `]]>`, `?>`
+/// and `>` positions, and `cmt`/`pi` hold the `-->`/`?>` results the span
+/// scanner already asked for. a comment or PI body can hide `>`s, so those
+/// paths invalidate the caller's `gt` cursor when they consume past it.
 pub(crate) fn inline_raw_bounds(
     t: &[u8],
     i: usize,
@@ -445,10 +434,9 @@ pub(crate) fn inline_raw_bounds(
     if i + 2 >= n || t[i] != b'<' {
         return None;
     }
-    // comment / CDATA / PI / declaration: terminator at the cursor
     if starts_with_ci(&t[i..], b"<!--") {
-        // `<!-->` and `<!--->` are complete (empty) comments on their own,
-        // the two special cases cmark's scanner takes before the search
+        // `<!-->` and `<!--->` are complete (empty) comments on their own: the
+        // two cases cmark's scanner takes before searching for the terminator
         if t.get(i + 4) == Some(&b'>') {
             return Some(i + 5);
         }
@@ -487,12 +475,10 @@ pub(crate) fn inline_raw_bounds(
         return None;
     }
     if t[i + 1] == b'!' && t.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic()) {
-        // a declaration ends at the first `>` in the span. its content is
-        // "any characters except >", and line breaks are characters: an
-        // earlier round rejected a declaration whose `>` sat on a later
-        // line, which cmark and the spec both accept (R4-3). the search is
-        // a cursor like the others, so an unclosed flood of `<!X` stays
-        // linear instead of scanning the span once per opener
+        // a declaration ends at the first `>` in the span: its content is "any
+        // characters except >", and line breaks are characters, so a `>` on a
+        // later line still closes it (spec and cmark agree). the search is a
+        // cursor like the others, so an unclosed flood of `<!X` stays linear
         let j = c3.gt_at(t, i + 2);
         if j < n {
             return Some(j + 1);
@@ -505,11 +491,9 @@ pub(crate) fn inline_raw_bounds(
 
 /// cached positions of the next `-->`, `]]>`, `?>` and `>` within one text
 /// span (the raw-HTML forms whose terminator is not the byte the scanner
-/// already stops on); the span's scanner keeps one and hands it to
-/// inline_raw_bounds. without a cache every unclosed `<!--` rescans to the
-/// end of the input, which is quadratic. the cache is per span: reset()
-/// clears it when the converter moves to the next one, or positions from
-/// the previous span leak in
+/// already stops on). without a cache every unclosed `<!--` rescans to the end
+/// of the input, which is quadratic; the cache is per span, so reset() clears
+/// it or positions from the previous span leak in
 #[derive(Default)]
 pub(crate) struct Cursor3 {
     arrow: [u8; 3],
@@ -527,14 +511,11 @@ const EXHAUSTED: isize = -2;
 /// "no cached position yet"
 const UNKNOWN: isize = -1;
 
-/// the shared walk behind every cursor: `hit` tests the bytes at j, `sl`
-/// is how many bytes a match needs. a cached position behind `from` is
-/// stale (an earlier construct already consumed or passed it) and must
-/// not be handed back: the caller opened a construct at `from` and needs
-/// its terminator after that, or it builds a node that ends before it
-/// starts. the rescan still starts at the stale position, so the bytes
-/// between it and `from` are walked once per span and the whole scan
-/// stays amortized linear
+/// the shared walk behind every cursor: `hit` tests the bytes at j, `sl` is how
+/// many a match needs. a cached position behind `from` is stale - an earlier
+/// construct already passed it - and must not be handed back, or the caller
+/// builds a node that ends before it starts; the rescan still *starts* there,
+/// so each byte is walked once per span and the scan stays amortized linear
 fn walk(t: &[u8], pos: &mut isize, from: usize, sl: usize, hit: impl Fn(&[u8]) -> bool) -> usize {
     if *pos == EXHAUSTED {
         return t.len();
