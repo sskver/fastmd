@@ -56,6 +56,21 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
             }
             i += 16;
         }
+        // under 16 bytes left: one more load over the last 16 bytes of the
+        // slice, the part already scanned masked off, instead of a byte loop.
+        // slices under 16 bytes keep the byte loop below
+        if i < n && n >= 16 {
+            let base = n - 16;
+            let ch = _mm_loadu_si128(s.as_ptr().add(base) as *const __m128i);
+            let mut m = _mm_cmpeq_epi8(ch, vs[0]);
+            let mut k = 1;
+            while k < N {
+                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, vs[k]));
+                k += 1;
+            }
+            let bits = (_mm_movemask_epi8(m) as u32) & (0xFFFFu32 << (i - base)) & 0xFFFF;
+            return if bits != 0 { base + bits.trailing_zeros() as usize } else { n };
+        }
     }
     while i < n {
         let b = s[i];
@@ -122,6 +137,18 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
                 return i + bits.trailing_zeros() as usize;
             }
             i += 16;
+        }
+        if i < n && n >= 16 {
+            let base = n - 16;
+            let ch = _mm_loadu_si128(s.as_ptr().add(base) as *const __m128i);
+            let mut m = _mm_cmpeq_epi8(ch, vs[0]);
+            let mut k = 1;
+            while k < N {
+                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, vs[k]));
+                k += 1;
+            }
+            let bits = !(_mm_movemask_epi8(m) as u32) & (0xFFFFu32 << (i - base)) & 0xFFFF;
+            return if bits != 0 { base + bits.trailing_zeros() as usize } else { n };
         }
     }
     while i < n {
@@ -1647,4 +1674,40 @@ fn has_uri_scheme(s: &[u8]) -> bool {
         i += 1;
     }
     i > 1 && i < s.len() && s[i] == b':'
+}
+
+#[cfg(test)]
+mod simd_tests {
+    use super::{simd_find, simd_find_not};
+
+    // every length, start offset and hit position around the 16-byte block
+    // edges, against the obvious byte loop
+    #[test]
+    fn simd_find_matches_the_byte_loop_at_every_boundary() {
+        const SET: [u8; 3] = *b"*_<";
+        for len in 0..=70usize {
+            for hit in 0..=len {
+                // hit == len means no needle at all
+                let mut s = vec![b'a'; len];
+                if hit < len {
+                    s[hit] = SET[hit % 3];
+                }
+                // a decoy before `from` that must be ignored
+                for from in 0..=len {
+                    let want_find = (from..len).find(|&k| SET.contains(&s[k])).unwrap_or(len);
+                    assert_eq!(simd_find(&s, from, SET), want_find, "find len {len} hit {hit} from {from}");
+                    let want_not = (from..len).find(|&k| !SET.contains(&s[k])).unwrap_or(len);
+                    assert_eq!(simd_find_not(&s, from, SET), want_not, "find_not len {len} hit {hit} from {from}");
+                }
+            }
+        }
+        // needles anywhere in the last partial block, several at once
+        for len in 16..=48usize {
+            let s: Vec<u8> = (0..len).map(|k| if k % 5 == 0 { b'*' } else { b'x' }).collect();
+            for from in 0..=len {
+                let want = (from..len).find(|&k| s[k] == b'*').unwrap_or(len);
+                assert_eq!(simd_find(&s, from, *b"*"), want);
+            }
+        }
+    }
 }
