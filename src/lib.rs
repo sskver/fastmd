@@ -1473,6 +1473,19 @@ mod tests {
     }
 
     #[test]
+    fn paren_titles_and_backslash_breaks() {
+        // spec: a (...) title may not contain unescaped parens, so the
+        // whole inline tail fails; escapes make it work (cmark agrees)
+        check("[a](u (t(x)))", "<p>[a](u (t(x)))</p>");
+        check(r"[a](u (t\(x\)))", "<p><a href=\"u\" title=\"t(x)\">a</a></p>");
+        check("[foo]: /u (t(x))\n\n[b][foo]\n", "<p>[foo]: /u (t(x))</p>\n<p>[b][foo]</p>");
+        // the space before a backslash hard break is content, unlike the
+        // two-space break which trims
+        check("a \\\nb", "<p>a <br />\nb</p>");
+        check("a  \nb", "<p>a<br />\nb</p>");
+    }
+
+    #[test]
     fn tiny_inputs_do_not_panic() {
         // the delim_class overflow needed exactly this shape
         check("*a~~b", "<p>*a~~b</p>");

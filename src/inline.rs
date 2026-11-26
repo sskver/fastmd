@@ -485,11 +485,12 @@ impl Converter {
         while i < n {
             match t[i] {
                 b'\\' if i + 1 < n && t[i + 1] == b'\n' => {
-                    let k = trim_spaces(t, ts, i);
-                    if k > ts {
-                        out.push(N::new(Kind::Text, ts, k));
+                    // unlike the two-space break, the whitespace before a
+                    // backslash break is content and stays (cmark agrees)
+                    if i > ts {
+                        out.push(N::new(Kind::Text, ts, i));
                     }
-                    out.push(N::new(Kind::Br, k, i + 2));
+                    out.push(N::new(Kind::Br, ts, i + 2));
                     i += 2;
                     while t.get(i) == Some(&b' ') {
                         i += 1;
@@ -1379,7 +1380,9 @@ fn skip_ws(t: &[u8], mut j: usize) -> usize {
 }
 
 /// a quoted string `"..."`, `'...'`, `(...)` at the start of `s`;
-/// returns (inner, bytes consumed)
+/// returns (inner, bytes consumed). a parenthesized title may not contain
+/// unescaped parens (spec: "including a ( or ) character only if it is
+/// backslash-escaped"), so `(t(x))` is no title at all - cmark agrees
 fn parse_quoted_full(s: &[u8]) -> Option<(&[u8], usize)> {
     let close = match s.first()? {
         b'"' => b'"',
@@ -1387,10 +1390,12 @@ fn parse_quoted_full(s: &[u8]) -> Option<(&[u8], usize)> {
         b'(' => b')',
         _ => return None,
     };
+    let parens = close == b')';
     let mut i = 1;
     while i < s.len() {
         match s[i] {
             b'\\' if i + 1 < s.len() => i += 2,
+            b'(' if parens => return None,
             b if b == close => return Some((&s[1..i], i + 1)),
             _ => i += 1,
         }

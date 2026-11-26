@@ -394,9 +394,12 @@ fn parse_title_at(src: &[u8], k: usize) -> Option<(Vec<u8>, usize)> {
     };
     let mut i = k + 1;
     let istart = i;
+    let parens = close == b')';
     while i < n {
         match src[i] {
             b'\\' if i + 1 < n => i += 2,
+            // a parenthesized title may not contain unescaped parens
+            b'(' if parens => return None,
             b if b == close => return Some((src[istart..i].to_vec(), i + 1)),
             b'\n' => {
                 let mut j = i + 1;
