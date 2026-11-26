@@ -1607,6 +1607,17 @@ mod tests {
         check("***both***", "<p><em><strong>both</strong></em></p>");
         check("a * b * c", "<p>a * b * c</p>");
         check("snake_case_word", "<p>snake_case_word</p>");
+        // a control byte is neither whitespace nor punctuation: cmark's ASCII
+        // ispunct is exactly the four printable ranges, and a `_` run may only
+        // close when what follows is whitespace or one of them. `_>_\x01`
+        // stayed emphasized while c_punct counted every non-alphanumeric
+        // non-space char as punctuation
+        check("_>_\u{1}", "<p>_&gt;_\u{1}</p>");
+        check("_a_\u{1}", "<p>_a_\u{1}</p>");
+        // `*` carries no such extra condition, and a real punctuation byte
+        // still closes an underscore run
+        check("*a*\u{1}", "<p><em>a</em>\u{1}</p>");
+        check("_a_!", "<p><em>a</em>!</p>");
     }
 
     #[test]
@@ -1615,6 +1626,13 @@ mod tests {
         check("![alt](img.png)", "<p><img src=\"img.png\" alt=\"alt\" /></p>");
         check("[t](u \"title\")", "<p><a href=\"u\" title=\"title\">t</a></p>");
         check("<https://x.com>", "<p><a href=\"https://x.com\">https://x.com</a></p>");
+        // cmark's URL encoder percent-encodes both pointy brackets. a bare
+        // destination may hold a `>` - the definition `[d]:>` and `[a](x>y)` -
+        // and a wrapped one a `<` behind a backslash. the round-6 review
+        // called `[d]:>` a harmless difference and left it open; it is closed
+        check("[d]\n\n[d]:>", "<p><a href=\"%3E\">d</a></p>");
+        check("[a](x>y)", "<p><a href=\"x%3Ey\">a</a></p>");
+        check("[a](<a\\<b>)", "<p><a href=\"a%3Cb\">a</a></p>");
     }
 
     #[test]

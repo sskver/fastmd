@@ -1389,9 +1389,19 @@ fn c_ws(c: Option<char>) -> bool {
     c.is_none_or(|c| c.is_whitespace())
 }
 
-/// spec's Unicode punctuation/symbol categories, approximated
+/// spec's Unicode punctuation/symbol categories, approximated. the ASCII half
+/// is not an approximation: cmark's `cmark_ispunct` is exactly the four
+/// printable ranges `is_ascii_punct` already encodes, so a control byte is
+/// *neither* whitespace nor punctuation. treating every non-alphanumeric
+/// non-space char as punctuation made `_>_\x01` emphasize, where cmark keeps
+/// both underscores literal: the closing `_` is followed by a byte that is
+/// neither space nor punctuation, and its left-flanking is true, so
+/// `can_close` for `_` fails
 fn c_punct(c: Option<char>) -> bool {
-    c.is_none_or(|c| !c.is_alphanumeric() && !c.is_whitespace())
+    c.is_none_or(|c| match c {
+        ch if ch.is_ascii() => is_ascii_punct(ch as u8),
+        ch => !ch.is_alphanumeric() && !ch.is_whitespace(),
+    })
 }
 
 /// (left-flanking, right-flanking) for a delimiter run t[i..j]
@@ -1574,13 +1584,19 @@ fn encode_dest(out: &mut String, s: &[u8]) {
     }
 }
 
+/// the bytes cmark's URL encoder leaves alone. Neither pointy bracket is one
+/// of them: a bare destination may hold a `>` (`[a](x>y)`, and the definition
+/// `[d]:>`) and a wrapped one may hold a `<` behind a backslash
+/// (`[a](<a\<b>)`), and cmark writes `%3E` and `%3C` for both. it does keep
+/// `!`, `=`, `?`, `'` and the rest of this list verbatim, which is what the
+/// sweep over every printable ASCII byte in both destination forms checked
 fn is_url_safe(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
             b,
             b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+'
-            | b',' | b'-' | b'.' | b'/' | b':' | b';' | b'<' | b'=' | b'>' | b'?'
-            | b'@' | b'_' | b'~'
+            | b',' | b'-' | b'.' | b'/' | b':' | b';' | b'=' | b'?' | b'@' | b'_'
+            | b'~'
         )
 }
 
