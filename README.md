@@ -62,7 +62,11 @@ or the CLI: `fastmd file.md > out.html` (reads stdin with no argument).
 - NUL becomes U+FFFD (spec 2.3 insecure characters); CRLF and lone CR
   line endings normalize to LF.
 - `~~strikethrough~~` (a GFM extension, not CommonMark) is always on.
-  unmatched `~~` stays literal.
+  unmatched `~~` stays literal. the reference binary has no strikethrough
+  at all (cmark 0.31.2's source contains no trace of it; cmark-gfm is the
+  one with the extension), so every `~~` case in the fuzz sets and the
+  differential tables counts as a difference by construction, and
+  strikethrough is checked against the spec text and pulldown instead.
 
 ### limits
 
