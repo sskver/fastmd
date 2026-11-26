@@ -384,10 +384,12 @@ pub(crate) fn html_block(
 }
 
 /// inline raw HTML tag/comment at `i`; returns the index just past it.
-/// the caller passes monotone cursors - `c3` caches the next `-->`/`]]>`
-/// positions, `cmt`/`pi` the next `-->`/`?>` - so an unclosed construct
-/// does not rescan to the end of the input at every `<` (quadratic on
-/// comment-dense text). `>`-terminated forms use the caller's `gt`.
+/// the caller passes monotone cursors so an unclosed construct does not
+/// rescan to the end of the input at every `<` (quadratic on comment-
+/// dense text): `c3` caches the next `-->`, `]]>`, `?>`, `>` and newline
+/// positions, and `cmt`/`pi` hold the `-->`/`?>` results the span scanner
+/// already asked for. a comment or PI body can hide `>`s, so those paths
+/// invalidate the caller's `gt` cursor when they consume past it.
 pub(crate) fn inline_raw_bounds(
     t: &[u8],
     i: usize,
@@ -402,9 +404,13 @@ pub(crate) fn inline_raw_bounds(
     }
     // comment / CDATA / PI / declaration: terminator at the cursor
     if starts_with_ci(&t[i..], b"<!--") {
-        // `<!-->` is a complete (empty) comment
+        // `<!-->` and `<!--->` are complete (empty) comments on their own,
+        // the two special cases cmark's scanner takes before the search
         if t.get(i + 4) == Some(&b'>') {
             return Some(i + 5);
+        }
+        if t.get(i + 4) == Some(&b'-') && t.get(i + 5) == Some(&b'>') {
+            return Some(i + 6);
         }
         let j = if *cmt < i + 4 { c3.at(t, b"-->", i + 4) } else { *cmt };
         if j + 3 <= n {
@@ -439,11 +445,12 @@ pub(crate) fn inline_raw_bounds(
     }
     if t[i + 1] == b'!' && t.get(i + 2).is_some_and(|b| b.is_ascii_alphabetic()) {
         // a declaration ends at the first `>` on the same line; a newline
-        // before it invalidates the construct
-        let j = super::inline::simd_find(t, i + 2, [b'>'; 1]);
-        let nl = super::inline::simd_find(t, i + 2, [b'\n'; 1]);
+        // before it invalidates the construct. both searches are cursors
+        // like the others: an unclosed flood of `<!X` would otherwise scan
+        // the whole span twice per opener
+        let j = c3.gt_at(t, i + 2);
+        let nl = c3.nl_at(t, i + 2);
         if j < n && j <= nl {
-            *gt = usize::MAX; // the skipped region may hold a `>`
             return Some(j + 1);
         }
         return None;
@@ -452,11 +459,12 @@ pub(crate) fn inline_raw_bounds(
     tag_end(&t[i..], 1).map(|e| i + e)
 }
 
-/// cached positions of the next `-->` and next `]]>` within one text
-/// span (the two multi-byte-terminator raw-HTML forms); the span's
+/// cached positions of the next `-->`, `]]>` and `?>` within one text
+/// span (the raw-HTML forms with multi-byte terminators); the span's
 /// scanner keeps one and hands it to inline_raw_bounds. without a cache
 /// every unclosed `<!--` rescans to the end of the input, which is
-/// quadratic. -1 marks "no more occurrences in this span"
+/// quadratic. the cache is per span: reset() clears it when the converter
+/// moves to the next one, or positions from the previous span leak in
 #[derive(Default)]
 pub(crate) struct Cursor3 {
     arrow: [u8; 3],
@@ -465,11 +473,56 @@ pub(crate) struct Cursor3 {
     pos_arrow: isize,
     pos_cdata: isize,
     pos_qmark: isize,
+    pos_gt: isize,
+    pos_nl: isize,
+}
+
+/// "this span holds no further occurrence": the scan reached the end, so
+/// every later search in the same span answers in O(1)
+const EXHAUSTED: isize = -2;
+/// "no cached position yet"
+const UNKNOWN: isize = -1;
+
+/// the shared walk behind every cursor: `hit` tests the bytes at j, `sl`
+/// is how many bytes a match needs. a cached position behind `from` is
+/// stale (an earlier construct already consumed or passed it) and must
+/// not be handed back: the caller opened a construct at `from` and needs
+/// its terminator after that, or it builds a node that ends before it
+/// starts. the rescan still starts at the stale position, so the bytes
+/// between it and `from` are walked once per span and the whole scan
+/// stays amortized linear
+fn walk(t: &[u8], pos: &mut isize, from: usize, sl: usize, hit: impl Fn(&[u8]) -> bool) -> usize {
+    if *pos == EXHAUSTED {
+        return t.len();
+    }
+    if *pos >= 0 && (*pos as usize) >= from {
+        return *pos as usize;
+    }
+    let start = if *pos >= 0 { *pos as usize } else { from };
+    let mut j = start;
+    while j + sl <= t.len() {
+        if j >= from && hit(&t[j..]) {
+            *pos = j as isize;
+            return j;
+        }
+        j += 1;
+    }
+    *pos = EXHAUSTED;
+    t.len()
 }
 
 impl Cursor3 {
     pub(crate) fn new() -> Cursor3 {
         Cursor3::default()
+    }
+
+    /// drop all cached positions (new inline span)
+    pub(crate) fn reset(&mut self) {
+        self.pos_arrow = UNKNOWN;
+        self.pos_cdata = UNKNOWN;
+        self.pos_qmark = UNKNOWN;
+        self.pos_gt = UNKNOWN;
+        self.pos_nl = UNKNOWN;
     }
 
     /// position of the first `seq` at or after `from`; t.len() if none
@@ -483,25 +536,20 @@ impl Cursor3 {
         };
         if *cache != *seq {
             cache[..seq.len()].copy_from_slice(seq);
-            *pos = -1;
+            *pos = UNKNOWN;
         }
-        if *pos >= 0 && (*pos as usize) >= from {
-            return *pos as usize;
-        }
-        // rescan from the stale position (it is behind `from`, so the
-        // work stays amortized linear across the whole span)
-        let start = if *pos >= 0 { *pos as usize } else { from };
         let sl = seq.len();
-        let mut j = start;
-        while j + sl <= t.len() {
-            if &t[j..j + sl] == seq {
-                *pos = j as isize;
-                return j;
-            }
-            j += 1;
-        }
-        *pos = -1;
-        t.len()
+        walk(t, pos, from, sl, |s| &s[..sl] == seq)
+    }
+
+    /// position of the first `>` at or after `from`; t.len() if none
+    pub(crate) fn gt_at(&mut self, t: &[u8], from: usize) -> usize {
+        walk(t, &mut self.pos_gt, from, 1, |s| s[0] == b'>')
+    }
+
+    /// position of the first newline at or after `from`; t.len() if none
+    pub(crate) fn nl_at(&mut self, t: &[u8], from: usize) -> usize {
+        walk(t, &mut self.pos_nl, from, 1, |s| s[0] == b'\n')
     }
 
     /// record where the last successful scan ended (next search starts

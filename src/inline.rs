@@ -220,12 +220,12 @@ const INLINE_SET: [u8; 9] = *b"\\`*_~[]!<";
 /// INLINE_SET plus newline: every byte the scanner itself must visit
 const SCAN_SET: [u8; 10] = *b"\\`*_~[]!<\n";
 
-/// a newline preceded by a space: the soft/hard break handling must trim
-/// it, so the plain fast path cannot be used
+/// a newline preceded by a space or a tab: the soft/hard break handling
+/// must trim it, so the plain fast path cannot be used
 fn has_trailing_space_nl(t: &[u8]) -> bool {
     let mut i = simd_find(t, 0, NL);
     while i < t.len() {
-        if i > 0 && t[i - 1] == b' ' {
+        if i > 0 && matches!(t[i - 1], b' ' | b'\t') {
             return true;
         }
         i = simd_find(t, i + 1, NL);
@@ -298,9 +298,8 @@ enum Kind {
     Delim,    // delimiter run: c, n remaining, orig run length (the
               // rule-of-three test), open/close flags. After matching,
               // two fields are reused as scratch: an opener's `e` heads
-              // its match chain and `s` caches its outermost closer; a
-              // closer's `s` caches its outermost opener (the search
-              // hop, see F_SPAN)
+              // its match chain, and a closer's `s` caches its outermost
+              // opener (the search hop, see F_SPAN)
     Code,     // code span content t[s..e]
     Html,     // raw html passthrough t[s..e]
     Autolink, // autolink inner t[s..e]
@@ -459,6 +458,7 @@ impl Converter {
         let mut nodes = std::mem::take(&mut self.nodebuf);
         nodes.clear();
         let mut c3 = std::mem::take(&mut self.c3buf);
+        c3.reset(); // cached terminator positions belong to one span only
         let saw_emph = self.scan_into(t, &mut nodes, &mut c3);
         self.c3buf = c3;
         let nlen = nodes.len();
@@ -668,11 +668,18 @@ impl Converter {
                     }
                 }
                 b'\n' => {
-                    let k = trim_spaces(t, ts, i);
+                    // the hard break needs two spaces right before the
+                    // newline: a tab there breaks the run (cmark agrees),
+                    // but every trailing space and tab is still trimmed
+                    let mut sp = i;
+                    while sp > ts && t[sp - 1] == b' ' {
+                        sp -= 1;
+                    }
+                    let k = trim_spaces(t, ts, sp);
                     if k > ts {
                         out.push(N::new(Kind::Text, ts, k));
                     }
-                    let kind = if i - k >= 2 { Kind::Br } else { Kind::Soft };
+                    let kind = if i - sp >= 2 { Kind::Br } else { Kind::Soft };
                     out.push(N::new(kind, k, i + 1));
                     i += 1;
                     while t.get(i) == Some(&b' ') {
@@ -1240,11 +1247,12 @@ fn process_emphasis(
             nodes[ci].s = oi as u32;
         }
         // chain the match onto the opener: `e` heads the chain (newest
-        // first) and `s` caches the outermost closer, which is always
-        // this entry's ci (later matches close further right)
+        // first). `s` is NOT touched here: a run that closes one pair and
+        // opens another (the `***` in `*a***b*c`) keeps its hop target,
+        // the outermost opener it closed against, and overwriting it lets
+        // a later closer reach inside the captured range and misnest
         let head = nodes[oi].e;
         nodes[oi].e = ms.len() as u32;
-        nodes[oi].s = ci as u32;
         ms.push(M { oi: oi as u32, ci: ci as u32, tag, depth, next: head });
         // a closer with characters left can match again immediately
         if nodes[ci].n == 0 {
@@ -1343,8 +1351,8 @@ fn follows_punct(t: &[u8], j: usize) -> bool {
     j < t.len() && c_punct(char_after(t, j))
 }
 
-/// end of t[from..to] with trailing spaces and tabs removed (both are
-/// whitespace before a hard break; cmark trims either)
+/// end of t[from..to] with trailing spaces and tabs removed (cmark trims
+/// either before a line break; only spaces can make it a hard break)
 fn trim_spaces(t: &[u8], from: usize, to: usize) -> usize {
     let mut k = to;
     while k > from && matches!(t[k - 1], b' ' | b'\t') {
