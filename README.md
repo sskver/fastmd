@@ -1,3 +1,5 @@
+<p align="center"><img src="logo/logo.svg" width="128" alt="fastmd logo"></p>
+
 # fastmd
 
 Fast pragmatic markdown to html converter in Rust. CommonMark 0.31.2: all

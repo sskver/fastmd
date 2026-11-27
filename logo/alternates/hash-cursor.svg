@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>fastmd</title>
+  <rect width="256" height="256" rx="56" fill="#14161C"/>
+  <g transform="translate(112 128) skewX(-10) translate(-112 -128)" stroke="#F4F1E8" stroke-linecap="round" stroke-width="18">
+    <line x1="96" y1="66" x2="96" y2="190"/>
+    <line x1="134" y1="66" x2="134" y2="190"/>
+    <line x1="66" y1="106" x2="166" y2="106"/>
+    <line x1="66" y1="150" x2="166" y2="150"/>
+  </g>
+  <rect x="176" y="136" width="30" height="62" rx="5" fill="#B6F23A"/>
+</svg>
