@@ -746,12 +746,11 @@ fn tab_after_a_list_marker_counts_as_columns() {
         "<!-- x -->\n- \t  [d]: /u\n\t[d]<div>",
         "<!-- x -->\n<ul>\n<li>\n<pre><code>[d]: /u\n</code></pre>\n[d]<div></li>\n</ul>",
     );
-    // still open, and pinned as open: one tab shared by two container
-    // levels (`-\t- a` with `\t\tb` under it) keeps two spaces of indent
-    // where cmark spends the same tab on both levels and drops them
+    // one tab shared by two container levels (`-\t- a` with `\t\tb` under it):
+    // the continuation line loses its leading spaces like any paragraph line
     check(
         "-\t- a\n\t\tb",
-        "<ul>\n<li>\n<ul>\n<li>a\n  b</li>\n</ul>\n</li>\n</ul>",
+        "<ul>\n<li>\n<ul>\n<li>a\nb</li>\n</ul>\n</li>\n</ul>",
     );
 }
 

@@ -51,14 +51,61 @@ fn tables_match_cmark_gfm() {
 }
 
 #[test]
+fn task_lists_match_cmark_gfm() {
+    let cases: &[(&str, &str)] = &[
+        ("- [ ] a\n- [x] b\n- [X] c", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a</li>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> b</li>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> c</li>\n</ul>\n"),
+        ("- [ ]", "<ul>\n<li>[ ]</li>\n</ul>\n"),
+        ("- [ ] ", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> </li>\n</ul>\n"),
+        ("- [x]a", "<ul>\n<li>[x]a</li>\n</ul>\n"),
+        ("-  [ ] a", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a</li>\n</ul>\n"),
+        ("- [ ]  a", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a</li>\n</ul>\n"),
+        ("1. [ ] a", "<ol>\n<li><input type=\"checkbox\" disabled=\"\" /> a</li>\n</ol>\n"),
+        ("- a\n- [ ] b", "<ul>\n<li>a</li>\n<li><input type=\"checkbox\" disabled=\"\" /> b</li>\n</ul>\n"),
+        ("- [ ] a\n\n- [x] b", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> \n<p>a</p>\n</li>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> \n<p>b</p>\n</li>\n</ul>\n"),
+        ("- [  ] a", "<ul>\n<li>[  ] a</li>\n</ul>\n"),
+        ("- [-] a", "<ul>\n<li>[-] a</li>\n</ul>\n"),
+        ("- [ ] *a*", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> <em>a</em></li>\n</ul>\n"),
+        ("- [ ] a\n  b", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a\nb</li>\n</ul>\n"),
+        ("- [x] `c`", "<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> <code>c</code></li>\n</ul>\n"),
+        ("- ![x] a", "<ul>\n<li>![x] a</li>\n</ul>\n"),
+        ("* [ ] a\n  * [x] b", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a\n<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> b</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- [ ]\ta", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a</li>\n</ul>\n"),
+        ("> - [ ] a", "<blockquote>\n<ul>\n<li>[ ] a</li>\n</ul>\n</blockquote>\n"),
+        ("- [ ] # h", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> # h</li>\n</ul>\n"),
+        ("- [ ]\n  a", "<ul>\n<li>[ ]\na</li>\n</ul>\n"),
+        ("- [x]\n\n  a", "<ul>\n<li>\n<p>[x]</p>\n<p>a</p>\n</li>\n</ul>\n"),
+        ("- a [ ] b", "<ul>\n<li>a [ ] b</li>\n</ul>\n"),
+        ("- [x] - [ ] a", "<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> - [ ] a</li>\n</ul>\n"),
+        ("- [ ] a\n  - [ ] b", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a\n<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> b</li>\n</ul>\n</li>\n</ul>\n"),
+        ("-\n  [ ] a", "<ul>\n<li>[ ] a</li>\n</ul>\n"),
+        ("- [ ] a\n\n  > q", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> \n<p>a</p>\n<blockquote>\n<p>q</p>\n</blockquote>\n</li>\n</ul>\n"),
+        ("- [ ] a\n  > q", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> a\n<blockquote>\n<p>q</p>\n</blockquote>\n</li>\n</ul>\n"),
+        ("- - [ ] x", "<ul>\n<li>\n<ul>\n<li>[ ] x</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- a\n  - [ ] x", "<ul>\n<li>a\n<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> x</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- [ ] [x]", "<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> [x]</li>\n</ul>\n"),
+        ("- [ ] a [x]", "<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> a [x]</li>\n</ul>\n"),
+        ("[x]\n- [ ] [x]:u", "<p><a href=\"u\">x</a></p>\n<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> </li>\n</ul>\n"),
+        ("- [ ] \n  - b", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> \n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- [ ] \nfoo", "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> </li>\n</ul>\n<p>foo</p>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { tasklists: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
+
+#[test]
 fn tables_are_off_by_default() {
     assert_eq!(to_html("|a|\n|-|\n|b|"), "<p>|a|\n|-|\n|b|</p>\n");
 }
 
 #[test]
-fn lazy_lines_that_look_like_underlines_stay_paragraph_text() {
-    // cmark 0.31.2 output; found by fuzzing the table rules against cmark-gfm
+fn plain_list_and_setext_fixes_found_by_fuzzing_the_extensions() {
+    // cmark 0.31.2 output; found by fuzzing the extensions against cmark-gfm
     let cases: &[(&str, &str)] = &[
+        ("- n\n    code", "<ul>\n<li>n\ncode</li>\n</ul>\n"),
+        ("-\t- a\n\t\tb", "<ul>\n<li>\n<ul>\n<li>a\nb</li>\n</ul>\n</li>\n</ul>\n"),
+        ("1.\n   a\n\n   b", "<ol>\n<li>\n<p>a</p>\n<p>b</p>\n</li>\n</ol>\n"),
+        ("-\n  a\n  - b", "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n"),
         ("- f\n--\n  > q", "<ul>\n<li>f\n--\n<blockquote>\n<p>q</p>\n</blockquote>\n</li>\n</ul>\n"),
         ("- b\n  --\ni", "<ul>\n<li>\n<h2>b</h2>\n</li>\n</ul>\n<p>i</p>\n"),
         ("> b\n> --\ni", "<blockquote>\n<h2>b</h2>\n</blockquote>\n<p>i</p>\n"),

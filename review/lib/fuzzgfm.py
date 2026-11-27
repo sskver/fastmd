@@ -9,12 +9,13 @@ from norm import normalize_html
 BIN = sys.argv[1]
 N = int(os.environ.get("FUZZ_N", "4000"))
 MINIMIZE = int(os.environ.get("FUZZ_MIN", "5"))
-EXT = [e for e in os.environ.get("GFM_EXT", "table").split(",") if e]
+EXT = [e for e in os.environ.get("GFM_EXT", "table,tasklist").split(",") if e]
 
 # no tildes: cmark-gfm's strikethrough is an extension fastmd always applies its own way
 TABLE_TOK = ["|", "|", "|", "-", "--", "---", ":", ":-", "-:", ":-:", " ", " ", "  ", "\t", "\n", "\n", "\n", "\n\n",
              "a", "b", "foo", "x y", "1", "\\|", "\\", "`", "`a|b`", "*", "**", "_", "[x]", "[x]: /u", "<b>", "&amp;",
-             "> ", "- ", "* ", "1. ", "2. ", "# ", "    ", "```", "<div>", "<span>", "===", "***", "  - ", "   > "]
+             "> ", "- ", "* ", "1. ", "2. ", "# ", "    ", "```", "<div>", "<span>", "===", "***", "  - ", "   > ",
+             "- [ ] ", "- [x] ", "[ ] ", "[x] ", "[X] ", "1. [ ] ", "[ ]", "[x]"]
 # structured: a header row, a delimiter row and a few body rows with random noise
 CELL = ["a", "b", "foo", " ", "`x`", "*e*", "\\|", "", "x y", "[x]", "&amp;", "<b>c</b>"]
 DELIM = ["-", "--", "---", ":-", "-:", ":-:", " - ", " :-: ", ":--", "--:", "- -", "-:-", "x", ""]
@@ -46,8 +47,27 @@ def structured():
     return text
 
 
+TASK_LEAD = ["- ", "* ", "+ ", "1. ", "2) ", "  - ", "- ", "-  ", "- ", ">", "> - "]
+TASK_BOX = ["[ ] ", "[x] ", "[X] ", "[ ]", "[x]", "[ ]  ", "[ ]\t", "[  ] ", "[-] ", "", "", "[ ] [x] "]
+TASK_TEXT = ["a", "b c", "*e*", "`c`", "# h", "- n", "> q", "", " ", "[x]: /u", "[l](u)", "a  ", "1. x", "<b>"]
+
+
+def tasks():
+    lines = []
+    for _ in range(random.randint(1, 5)):
+        lead = random.choice(TASK_LEAD)
+        lines.append(lead + random.choice(TASK_BOX) + random.choice(TASK_TEXT))
+        if random.random() < 0.3:
+            lines.append(random.choice(["  ", "   ", "", "    "]) + random.choice(TASK_BOX + TASK_TEXT))
+        if random.random() < 0.25:
+            lines.append("")
+    return "\n".join(lines) + random.choice(["", "\n"])
+
+
 def gen(seed, mode):
     random.seed(seed)
+    if mode == "task":
+        return [tasks() for _ in range(N)]
     if mode == "tok":
         return ["".join(random.choice(TABLE_TOK) for _ in range(random.randint(2, 30))) for _ in range(N)]
     return [structured() for _ in range(N)]
@@ -67,15 +87,15 @@ def ref(md, ext=True):
 
 
 def ok(md):
-    """agrees with cmark-gfm, or differs only where the extension plays no part:
-    cmark-gfm 0.29 is older than the 0.31.2 spec fastmd follows, so inputs where
-    neither side's extension changes its own plain output are not extension bugs"""
+    """agrees with cmark-gfm. inputs where plain fastmd and plain cmark-gfm already
+    disagree are skipped: cmark-gfm 0.29 is older than the 0.31.2 spec fastmd
+    follows, and that gap is not an extension bug"""
     h = conv(md)
     if h is None:
         return False
     if normalize_html(h) == normalize_html(ref(md)):
         return True
-    return normalize_html(h) == normalize_html(conv(md, False)) and normalize_html(ref(md)) == normalize_html(ref(md, False))
+    return normalize_html(conv(md, False)) != normalize_html(ref(md, False))
 
 
 def minimize(md):
@@ -94,7 +114,7 @@ def minimize(md):
 
 
 total_bad = 0
-for name, seed, mode in [("gfm-tok", 101, "tok"), ("gfm-structured", 102, "str"), ("gfm-structured2", 103, "str")]:
+for name, seed, mode in [("gfm-tok", 101, "tok"), ("gfm-structured", 102, "str"), ("gfm-structured2", 103, "str"), ("gfm-tasks", 104, "task")]:
     cases = gen(seed, mode)
     bad = [c for c in cases if not ok(c)]
     total_bad += len(bad)

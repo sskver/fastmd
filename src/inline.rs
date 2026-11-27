@@ -951,6 +951,8 @@ impl Converter<'_> {
         let mut c = Converter::new(0, refs::Map::default(), doc);
         c.collect = true;
         c.scanned = true;
+        c.tables = self.tables;
+        c.tasklists = self.tasklists;
         c.blocks(doc);
         for (k, v) in c.refs {
             self.refs.entry(k).or_insert(v);

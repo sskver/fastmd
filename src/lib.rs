@@ -32,6 +32,9 @@ pub struct Options {
     /// GFM pipe tables (header, delimiter row, body rows), as cmark-gfm
     /// renders them. off by default: the default is plain CommonMark
     pub tables: bool,
+    /// GFM task list items (`- [ ] todo`, `- [x] done`) render a disabled
+    /// checkbox. off by default
+    pub tasklists: bool,
 }
 
 /// Convert markdown to html with options.
@@ -75,6 +78,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     };
     let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body);
     c.tables = opt.tables;
+    c.tasklists = opt.tasklists;
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
@@ -167,6 +171,16 @@ struct Converter<'a> {
     in_tight: bool,
     /// GFM tables are on
     tables: bool,
+    /// GFM task list items are on
+    tasklists: bool,
+    /// the first line of the buffer blocks() is about to parse is the same
+    /// source line as an enclosing item's marker (cmark-gfm gives no checkbox to
+    /// an item that opens there: `- - [ ] x`)
+    line_shared: bool,
+    /// the list blocks() is about to start opens on such a line
+    list_shared: bool,
+    /// blockquote nesting depth (cmark-gfm applies no task lists inside one)
+    in_quote: u32,
     /// alignments of the delimiter row of the table being started
     table_aligns: Vec<u8>,
     /// link reference definitions, collected as they are consumed;
@@ -214,6 +228,10 @@ impl<'a> Converter<'a> {
             normbuf: Vec::new(),
             in_tight: false,
             tables: false,
+            tasklists: false,
+            in_quote: 0,
+            line_shared: false,
+            list_shared: false,
             table_aligns: Vec::new(),
             refs,
             doc,

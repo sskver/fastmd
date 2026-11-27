@@ -26,22 +26,33 @@ let html = fastmd::to_html("# hello **world**");
 // strip `---` yaml front matter like static site generators expect:
 let html = fastmd::to_html_opt(src, &fastmd::Options { front_matter: true, ..Default::default() });
 
-// GFM pipe tables (off by default, the default is plain CommonMark):
-let html = fastmd::to_html_opt(src, &fastmd::Options { tables: true, ..Default::default() });
+// GFM pipe tables and task lists (off by default, the default is plain CommonMark):
+let html = fastmd::to_html_opt(src, &fastmd::Options { tables: true, tasklists: true, ..Default::default() });
 ```
 
 or the CLI: `fastmd file.md > out.html` (reads stdin with no argument;
 `--gfm` turns the GFM extensions on).
 `nix build` builds the CLI, `nix develop` gives a shell with the toolchain.
 
-### GFM tables
+### GFM extensions
 
-`Options::tables` / `--gfm` adds pipe tables, rendered like cmark-gfm 0.29
-(`<th align="...">`, short rows padded, long rows cut, `\|` for a pipe in a
-cell, a table ends at a blank line or the next block). `review/fuzzgfm.sh`
-compares it with cmark-gfm on generated inputs (99.98% agreement on 18000;
-the known difference is a header that is itself a lazy continuation line).
-Strikethrough was always on; task lists and footnotes are not implemented.
+`--gfm` (or `Options::tables` and `Options::tasklists`) adds two extensions,
+rendered like cmark-gfm 0.29:
+
+- pipe tables: `<th align="...">`, short rows padded, long rows cut, `\|` for a
+  pipe in a cell, a table ends at a blank line or the next block
+- task lists: `- [ ]` and `- [x]` items get a disabled checkbox. cmark-gfm's
+  quirks are followed on purpose: a box is "checked" if the item's first line
+  contains `[x]` anywhere, nothing after the box makes the item behave like an
+  empty one, and an item that opens on the same line as another marker, or sits
+  in a blockquote, gets no box
+
+`review/fuzzgfm.sh` compares both with cmark-gfm on generated inputs: 99.97%
+agreement on 24000 (inputs where plain fastmd already differs from plain
+cmark-gfm because that is the older 0.29 spec are skipped). the known
+differences are a table header that is itself a lazy continuation line and a
+few exotic blank-checkbox combinations. strikethrough was always on;
+footnotes are not implemented.
 
 ## design
 

@@ -88,7 +88,7 @@ pub(crate) fn is_single_paragraph(content: &[u8]) -> bool {
         }
         let rest = &line[ws_end(line)..];
         // a setext underline under the first line makes a heading
-        if ind >= 4 || starts_block(rest) || (!first_line && matches!(rest.first(), Some(b'-' | b'=')) && is_setext_underline(rest)) {
+        if ind >= 4 || (!first_line && ind > 0) || starts_block(rest) || (!first_line && matches!(rest.first(), Some(b'-' | b'=')) && is_setext_underline(rest)) {
             return false;
         }
         first_line = false;
@@ -157,6 +157,7 @@ impl Converter<'_> {
         mut content_indent: usize,
     ) {
         let n = src.len();
+        let shared = std::mem::take(&mut self.list_shared);
         self.open_list(ordered, first_rest);
 
         // gather all items first: blank lines anywhere make the whole list
@@ -184,13 +185,19 @@ impl Converter<'_> {
                 let mark_len = item.len();
                 i = norm_ws(rest_line, i, col, content_indent, self.base, item);
                 let rel = item.len() - mark_len;
-                first_empty = rest_line[i..].iter().all(|b| matches!(b, b' ' | b'\t' | b'\r'));
+                // a task item with nothing after its checkbox behaves like an item
+                // that opens on a blank line
+                let blank_task = self.tasklists
+                    && self.in_quote == 0
+                    && !(shared && self.itemspans.len() == imark)
+                    && task_prefix(&rest_line[i..]).is_some_and(|(_, skip)| is_blank(&rest_line[i + skip..]));
+                first_empty = blank_task || rest_line[i..].iter().all(|b| matches!(b, b' ' | b'\t' | b'\r'));
                 item.extend_from_slice(&rest_line[i..]);
                 // the content is a paragraph only if the re-indent above did
                 // not push it past four columns: `-     code` is an item whose
                 // first block is indented code, which takes no lazy
                 // continuation, so the unindented line under it ends the item
-                first_para = rel < 4 && opens_paragraph(&rest_line[i..], false);
+                first_para = rel < 4 && opens_paragraph(&rest_line[i..], false) && !blank_task;
                 item.push(b'\n');
             }
             let head = ItemHead { istart, first_empty, first_para, content_indent };
@@ -245,7 +252,7 @@ impl Converter<'_> {
         for i in imark..end {
             // copy: nested lists push more spans while we render ours
             let (s, e, ci) = self.itemspans[i];
-            self.list_item(&buf[s as usize..e as usize], loose, ci as usize);
+            self.list_item(&buf[s as usize..e as usize], loose, ci as usize, shared && i == imark);
         }
         self.itemspans.truncate(imark);
         self.itembuf = buf;
@@ -418,16 +425,25 @@ impl Converter<'_> {
         (in_table == tables::TABLE_HEAD_ONLY, first_empty)
     }
 
-    pub(crate) fn list_item(&mut self, content: &[u8], loose: bool, content_indent: usize) {
+    pub(crate) fn list_item(&mut self, content: &[u8], loose: bool, content_indent: usize, shared: bool) {
         self.cr();
         self.out.push_str("<li>");
-        if content.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
+        let task = if self.tasklists && self.in_quote == 0 && !shared { task_prefix(content) } else { None };
+        if let Some((checked, _)) = task {
+            self.out.push_str(if checked {
+                "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> "
+            } else {
+                "<input type=\"checkbox\" disabled=\"\" /> "
+            });
+        }
+        if content[task.map_or(0, |t| t.1)..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n') {
             // empty item: no children, so cmark emits no newline inside
             self.out.push_str("</li>\n");
             return;
         }
-        if !loose && is_single_paragraph(content) && !opens_with_def(content) && !(self.tables && tables::has_delim_line(content)) {
-            self.inline(content.trim_ascii());
+        let after_box = &content[task.map_or(0, |t| t.1)..];
+        if !loose && is_single_paragraph(content) && !opens_with_def(after_box) && !(self.tables && tables::has_delim_line(content)) {
+            self.inline(content[task.map_or(0, |t| t.1)..].trim_ascii());
         } else {
             // cmark puts a newline after <li> unless the item opens with a
             // (tight) paragraph, whose text follows <li> directly
@@ -441,13 +457,45 @@ impl Converter<'_> {
             // the definition dry run needs no suppression here: it latches
             // `scanned`, so it runs once per document, and `consumed` is the
             // enclosing document line, behind everything this item holds
-            self.blocks(content);
+            self.line_shared = true;
+            match task {
+                // the text after the checkbox is paragraph text, whatever it
+                // looks like: a marker byte keeps it from being read as a block
+                // (a definition after it is still a definition)
+                Some((_, skip)) if !is_blank(&after_box[..line_end(after_box, 0)]) && !opens_with_def(after_box) => {
+                    let mut text = Vec::with_capacity(content.len() - skip + 1);
+                    text.push(LAZY);
+                    text.extend_from_slice(&content[skip..]);
+                    self.blocks(&text);
+                }
+                Some((_, skip)) => self.blocks(&content[skip..]),
+                None => self.blocks(content),
+            }
             self.base = base;
             self.depth -= 1;
             self.in_tight = saved;
         }
         self.out.push_str("</li>\n");
     }
+}
+
+/// does the item content open with a task list checkbox, `[ ]`, `[x]` or `[X]`
+/// followed by a space or tab? (checked?, bytes to skip). only the first line
+/// of the item counts, as in cmark-gfm
+pub(crate) fn task_prefix(content: &[u8]) -> Option<(bool, usize)> {
+    let (ind, k) = lead(content);
+    if ind >= 4 || content.get(k) != Some(&b'[') || content.get(k + 2) != Some(&b']') {
+        return None;
+    }
+    let mark = *content.get(k + 1)?;
+    if !matches!(mark, b' ' | b'x' | b'X') || !matches!(content.get(k + 3), Some(b' ' | b'\t')) {
+        return None;
+    }
+    // cmark-gfm decides "checked" by searching the whole first line for `[x]`
+    // or `[X]`, so `[ ] [x]` is a checked box
+    let first = &content[..line_end(content, 0)];
+    let checked = first.windows(3).any(|w| w == b"[x]" || w == b"[X]");
+    Some((checked, k + 4))
 }
 
 /// track an open html block (types 1-5) across item lines, the way

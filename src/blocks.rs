@@ -15,6 +15,7 @@ impl Converter<'_> {
     pub(crate) fn blocks(&mut self, src: &[u8]) {
         let n = src.len();
         let mut pos = 0;
+        let shared_first = std::mem::take(&mut self.line_shared);
         // only the document itself maps line positions to document positions:
         // nested calls work on a synthesized buffer (a blockquote's stripped
         // lines, a list item's dedented copy) whose offsets mean nothing to the
@@ -79,6 +80,7 @@ impl Converter<'_> {
             if self.depth < MAX_DEPTH {
                 if let Some((ordered, marker_len, content_off, delim)) = list_marker(rest) {
                     let ci = item_col(indent, self.base, rest, marker_len, content_off);
+                    self.list_shared = shared_first && ls == 0;
                     self.list(src, &mut pos, indent, rest, ordered, delim, ci);
                     continue;
                 }
@@ -302,7 +304,9 @@ impl Converter<'_> {
         // space after it): the buffer starts that far into the line
         let base = self.base;
         self.base = base + indent + 1 + usize::from(matches!(rest.get(1), Some(b' ' | b'\t')));
+        self.in_quote += 1;
         self.blocks(&buf[mark..end]);
+        self.in_quote -= 1;
         self.base = base;
         self.depth -= 1;
         self.in_tight = tight;
