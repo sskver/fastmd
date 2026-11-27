@@ -13,7 +13,7 @@ fn main() {
         total += 1;
         let src = std::fs::read_to_string(&path).unwrap();
         let ours = if fm {
-            fastmd::to_html_opt(&src, &fastmd::Options { front_matter: true })
+            fastmd::to_html_opt(&src, &fastmd::Options { front_matter: true, ..Default::default() })
         } else {
             fastmd::to_html(&src)
         };

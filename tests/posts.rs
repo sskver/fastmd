@@ -45,13 +45,13 @@ fn posts_match_pulldown() {
 #[test]
 fn front_matter_is_stripped() {
     let src = "---\ntitle: hi\ntags: [a]\n---\n\n# Body\n";
-    let out = fastmd::to_html_opt(src, &fastmd::Options { front_matter: true });
+    let out = fastmd::to_html_opt(src, &fastmd::Options { front_matter: true, ..Default::default() });
     assert_eq!(out, "<h1>Body</h1>\n");
     // without the option it is plain CommonMark: hr + paragraph + hr
     let out = fastmd::to_html(src);
     assert!(out.starts_with("<hr />"), "{out}");
     // unterminated front matter is not front matter
     let src2 = "---\nno close\n";
-    let out = fastmd::to_html_opt(src2, &fastmd::Options { front_matter: true });
+    let out = fastmd::to_html_opt(src2, &fastmd::Options { front_matter: true, ..Default::default() });
     assert!(out.starts_with("<hr />"), "{out}");
 }

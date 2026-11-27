@@ -12,6 +12,7 @@ mod inline;
 mod lines;
 mod lists;
 mod refs;
+mod tables;
 
 use classify::*;
 use inline::escape_html_to;
@@ -28,6 +29,9 @@ pub struct Options {
     /// strip a leading `---` YAML front matter block (not CommonMark, but
     /// every static site generator uses it)
     pub front_matter: bool,
+    /// GFM pipe tables (header, delimiter row, body rows), as cmark-gfm
+    /// renders them. off by default: the default is plain CommonMark
+    pub tables: bool,
 }
 
 /// Convert markdown to html with options.
@@ -70,6 +74,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
         bytes
     };
     let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body);
+    c.tables = opt.tables;
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
@@ -160,6 +165,10 @@ struct Converter<'a> {
     normbuf: Vec<u8>,
     /// inside a tight list item: paragraphs render without <p> wrappers
     in_tight: bool,
+    /// GFM tables are on
+    tables: bool,
+    /// alignments of the delimiter row of the table being started
+    table_aligns: Vec<u8>,
     /// link reference definitions, collected as they are consumed;
     /// completed by a dry run on the first unresolved reference
     refs: refs::Map,
@@ -204,6 +213,8 @@ impl<'a> Converter<'a> {
             matchbuf: Vec::new(),
             normbuf: Vec::new(),
             in_tight: false,
+            tables: false,
+            table_aligns: Vec::new(),
             refs,
             doc,
             consumed: 0,
@@ -246,3 +257,5 @@ pub(crate) enum Esc {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_gfm;

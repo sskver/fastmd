@@ -143,6 +143,9 @@ pub(crate) fn interrupts_paragraph(rest: &[u8]) -> bool {
 /// `> Blockquote` still allows lazy text below it
 pub(crate) fn opens_paragraph(line: &[u8], open: bool) -> bool {
     let mut r = line;
+    // a container prefix was stripped: the line is no continuation of a paragraph
+    // that was open before it
+    let mut stripped = false;
     loop {
         if vis_indent(r) >= 4 {
             return false; // indented code, not a paragraph
@@ -157,6 +160,7 @@ pub(crate) fn opens_paragraph(line: &[u8], open: bool) -> bool {
             } else {
                 &t[1..]
             };
+            stripped = true;
             continue;
         }
         // cheap container-marker strip: full list_marker() would re-run the
@@ -166,6 +170,7 @@ pub(crate) fn opens_paragraph(line: &[u8], open: bool) -> bool {
             && matches!(t.get(1), Some(b' ') | Some(b'\t') | None)
         {
             r = &t[2.min(t.len())..];
+            stripped = true;
             continue;
         }
         if t[0].is_ascii_digit() {
@@ -176,8 +181,14 @@ pub(crate) fn opens_paragraph(line: &[u8], open: bool) -> bool {
                 && matches!(t.get(d + 1), Some(b' ') | Some(b'\t') | None)
             {
                 r = &t[(d + 2).min(t.len())..];
+                stripped = true;
                 continue;
             }
+        }
+        // a setext underline turns the open paragraph into a heading, so no
+        // paragraph is open after it (unlike every other text line)
+        if open && !stripped && matches!(t[0], b'-' | b'=') && is_setext_underline(t) {
+            return false;
         }
         // starts_block only knows the paragraph-interrupting html types; a
         // complete type-7 tag on its own line is still a block. with `open`

@@ -251,6 +251,7 @@ impl Converter<'_> {
         let mark = self.scratch.len();
         bq_strip(line, indent, self.base, &mut self.scratch);
         self.scratch.push(b'\n');
+        let mut in_table = tables::NO_TABLE;
         let mut last_was_para = {
             let content = &self.scratch[mark..self.scratch.len() - 1];
             opens_paragraph(content, false)
@@ -274,7 +275,7 @@ impl Converter<'_> {
                 bq_strip(l2, i2, self.base, &mut self.scratch);
                 self.scratch.push(b'\n');
                 let content = &self.scratch[m2..self.scratch.len() - 1];
-                last_was_para = opens_paragraph(content, last_was_para);
+                last_was_para = self.para_state(content, &self.scratch[mark..m2], last_was_para, &mut in_table);
             } else if last_was_para
                 && (i2 >= 4 || !starts_block(&l2[k2..]))
             {
@@ -332,6 +333,9 @@ impl Converter<'_> {
         let mark = self.scratch.len();
         self.scratch.extend_from_slice(&first_line[ws_end(first_line)..]);
         let mut setext = 0u8; // '=' for h1, '-' for h2 when a setext underline ends us
+        // where the header of a table starts in the scratch buffer (the delimiter
+        // row that proves it was just read); usize::MAX when there is none
+        let mut table_hs = usize::MAX;
         loop {
             if *pos >= n {
                 break;
@@ -371,10 +375,20 @@ impl Converter<'_> {
                 if starts_block(rest) {
                     break;
                 }
+                if self.tables {
+                    if let Some(hs) = self.table_header(mark, rest) {
+                        *pos = if le < n { le + 1 } else { le };
+                        table_hs = hs;
+                        break;
+                    }
+                }
             }
             self.scratch.push(b'\n');
             self.scratch.extend_from_slice(&line[k..]);
             *pos = if le < n { le + 1 } else { le };
+        }
+        if table_hs != usize::MAX {
+            return self.paragraph_then_table(src, pos, mark, table_hs);
         }
         // trailing whitespace at the very end of a paragraph is dropped
         let mut end = self.scratch.len();

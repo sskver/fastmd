@@ -24,11 +24,24 @@ strictly CommonMark.)
 let html = fastmd::to_html("# hello **world**");
 
 // strip `---` yaml front matter like static site generators expect:
-let html = fastmd::to_html_opt(src, &fastmd::Options { front_matter: true });
+let html = fastmd::to_html_opt(src, &fastmd::Options { front_matter: true, ..Default::default() });
+
+// GFM pipe tables (off by default, the default is plain CommonMark):
+let html = fastmd::to_html_opt(src, &fastmd::Options { tables: true, ..Default::default() });
 ```
 
-or the CLI: `fastmd file.md > out.html` (reads stdin with no argument).
+or the CLI: `fastmd file.md > out.html` (reads stdin with no argument;
+`--gfm` turns the GFM extensions on).
 `nix build` builds the CLI, `nix develop` gives a shell with the toolchain.
+
+### GFM tables
+
+`Options::tables` / `--gfm` adds pipe tables, rendered like cmark-gfm 0.29
+(`<th align="...">`, short rows padded, long rows cut, `\|` for a pipe in a
+cell, a table ends at a blank line or the next block). `review/fuzzgfm.sh`
+compares it with cmark-gfm on generated inputs (99.98% agreement on 18000;
+the known difference is a header that is itself a lazy continuation line).
+Strikethrough was always on; task lists and footnotes are not implemented.
 
 ## design
 

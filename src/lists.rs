@@ -71,6 +71,7 @@ pub(crate) fn opens_with_def(content: &[u8]) -> bool {
 /// is the item content exactly one paragraph (leading/trailing blanks ok)?
 pub(crate) fn is_single_paragraph(content: &[u8]) -> bool {
     let mut i = skip_blank_lines(content, 0);
+    let mut first_line = true;
     while i < content.len() {
         let le = line_end(content, i);
         let line = &content[i..le];
@@ -85,9 +86,12 @@ pub(crate) fn is_single_paragraph(content: &[u8]) -> bool {
             // single-paragraph fast path must not inline it raw
             return false;
         }
-        if ind >= 4 || starts_block(&line[ws_end(line)..]) {
+        let rest = &line[ws_end(line)..];
+        // a setext underline under the first line makes a heading
+        if ind >= 4 || starts_block(rest) || (!first_line && matches!(rest.first(), Some(b'-' | b'=')) && is_setext_underline(rest)) {
             return false;
         }
+        first_line = false;
     }
     true
 }
@@ -137,7 +141,6 @@ struct ItemHead {
     first_empty: bool,
     /// the first line's content opens a paragraph
     first_para: bool,
-    marker_indent: usize,
     content_indent: usize,
 }
 
@@ -190,8 +193,8 @@ impl Converter<'_> {
                 first_para = rel < 4 && opens_paragraph(&rest_line[i..], false);
                 item.push(b'\n');
             }
-            let head = ItemHead { istart, first_empty, first_para, marker_indent, content_indent };
-            self.gather_item(src, pos, &mut loose, ordered, delim, &head);
+            let head = ItemHead { istart, first_empty, first_para, content_indent };
+            let (ends_in_table, first_empty) = self.gather_item(src, pos, &mut loose, &head);
 
             self.itemspans.push((istart as u32, self.itembuf.len() as u32, content_indent as u32));
 
@@ -221,7 +224,9 @@ impl Converter<'_> {
             let r = &line[k..];
             match list_marker(r) {
                 Some((o2, _ml2, co2, d2)) if o2 == ordered && d2 == delim => {
-                    if scan != *pos {
+                    // cmark-gfm counts a table that ends its item as a trailing
+                    // blank line, which makes the list loose
+                    if scan != *pos || ends_in_table {
                         loose = true;
                     }
                     *pos = if le < n { le + 1 } else { le };
@@ -273,8 +278,8 @@ impl Converter<'_> {
     /// blank lines, stopping at the first line that is not part of the item.
     /// sets `loose` when a blank line makes the list loose
     #[inline(always)]
-    fn gather_item(&mut self, src: &[u8], pos: &mut usize, loose: &mut bool, ordered: bool, delim: u8, h: &ItemHead) {
-        let ItemHead { istart, first_empty, first_para, marker_indent, content_indent } = *h;
+    fn gather_item(&mut self, src: &[u8], pos: &mut usize, loose: &mut bool, h: &ItemHead) -> (bool, bool) {
+        let ItemHead { istart, mut first_empty, first_para, content_indent } = *h;
         let n = src.len();
     let mut fence: Option<(u8, usize)> = None;
     let mut html_open: Option<html::OpenEnd> = None;
@@ -285,6 +290,8 @@ impl Converter<'_> {
     }
     let mut inner_ci: Option<usize> = None;
     let mut last_was_para = first_para;
+    // inside a table whose header and delimiter row this item holds
+    let mut in_table = tables::NO_TABLE;
 
     // gather continuation lines for this item
     'cont: loop {
@@ -333,6 +340,7 @@ impl Converter<'_> {
                         self.itembuf.push(b'\n');
                     }
                     last_was_para = false;
+                    in_table = tables::NO_TABLE;
                     continue 'cont;
                 }
                 if ind2 >= content_indent {
@@ -352,6 +360,7 @@ impl Converter<'_> {
                         self.itembuf.push(b'\n');
                     }
                     last_was_para = false;
+                    in_table = tables::NO_TABLE;
                     continue 'cont;
                 }
             }
@@ -359,6 +368,9 @@ impl Converter<'_> {
         }
         if ind >= content_indent {
             *pos = after;
+            // content after an empty marker line: the item is no longer empty,
+            // so a blank line no longer ends it
+            first_empty = false;
             if inner_ci.is_some() && ind < inner_ci.unwrap() {
                 inner_ci = None; // back at this item's own level
             }
@@ -375,7 +387,12 @@ impl Converter<'_> {
             if let Some((_, _, ci2, _)) = list_marker(&line[k..]) {
                 inner_ci = Some(ind + ci2);
             }
-            last_was_para = opens_paragraph(content, last_was_para);
+            let was_table = in_table;
+            last_was_para = self.para_state(content, &self.itembuf[istart..ls], last_was_para, &mut in_table);
+            if was_table == tables::TABLE_HEAD_ONLY && in_table == tables::NO_TABLE {
+                // something follows the table inside the item: loose, as above
+                *loose = true;
+            }
             continue 'cont;
         }
         let r = &line[k..];
@@ -386,67 +403,19 @@ impl Converter<'_> {
         if last_was_para && (!starts_block(r) || ind >= 4) {
             *pos = after;
             let item = &mut self.itembuf;
-            if starts_block(r) {
-                // too deep to be a new block: mark it as lazy text
-                // so reparsing the item keeps it in the paragraph
+            // a line that looks like a block start, a setext underline or a table
+            // delimiter row is still only paragraph text here: mark it so reparsing
+            // the item keeps it in the paragraph
+            if starts_block(r) || matches!(r[0], b'-' | b'=') && is_setext_underline(r) || (self.tables && tables::delim_row(r, &mut Vec::new())) {
                 item.push(LAZY);
             }
             item.extend_from_slice(r);
             item.push(b'\n');
             continue 'cont;
         }
-        // nested list at shallower indent than content, same type
-        if !first_empty && ind >= marker_indent + 2 {
-            if let Some((o2, _, ci2, d2)) = list_marker(r) {
-                if o2 == ordered && d2 == delim {
-                    *pos = after;
-                    let n_ci = ind + ci2;
-                    inner_ci = Some(n_ci);
-                    dedented(line, ind, self.base, &mut self.itembuf);
-                    self.itembuf.push(b'\n');
-                    while *pos < n {
-                        let le3 = line_end(src, *pos);
-                        let l3 = &src[*pos..le3];
-                        let after3 = if le3 < n { le3 + 1 } else { le3 };
-                        if is_blank(l3) {
-                            // blanks belong to the nested list if the
-                            // next real line is indented into it
-                            let mut scan3 = after3;
-                            let mut blanks = 0;
-                            while scan3 < n {
-                                let le4 = line_end(src, scan3);
-                                if !is_blank(&src[scan3..le4]) {
-                                    break;
-                                }
-                                blanks += 1;
-                                scan3 = if le4 < n { le4 + 1 } else { le4 };
-                            }
-                            if scan3 < n {
-                                let le4 = line_end(src, scan3);
-                                if vis_indent(&src[scan3..le4]) >= n_ci {
-                                    *pos = after3;
-                                    for _ in 0..blanks {
-                                        self.itembuf.push(b'\n');
-                                    }
-                                    continue;
-                                }
-                            }
-                            break;
-                        }
-                        if vis_indent(l3) < ind {
-                            break;
-                        }
-                        dedented(l3, ind, self.base, &mut self.itembuf);
-                        self.itembuf.push(b'\n');
-                        *pos = after3;
-                    }
-                    last_was_para = false;
-                    continue 'cont;
-                }
-            }
-        }
         break;
     }
+        (in_table == tables::TABLE_HEAD_ONLY, first_empty)
     }
 
     pub(crate) fn list_item(&mut self, content: &[u8], loose: bool, content_indent: usize) {
@@ -457,7 +426,7 @@ impl Converter<'_> {
             self.out.push_str("</li>\n");
             return;
         }
-        if !loose && is_single_paragraph(content) && !opens_with_def(content) {
+        if !loose && is_single_paragraph(content) && !opens_with_def(content) && !(self.tables && tables::has_delim_line(content)) {
             self.inline(content.trim_ascii());
         } else {
             // cmark puts a newline after <li> unless the item opens with a
