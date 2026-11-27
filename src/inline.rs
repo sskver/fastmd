@@ -600,6 +600,9 @@ fn recycle(
 
 impl Converter<'_> {
     pub(crate) fn inline(&mut self, t: &[u8]) {
+        if self.collect {
+            return;
+        }
         // fast path: no inline syntax at all -> straight escape+decode
         let plain =
             simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
@@ -985,6 +988,20 @@ impl Converter<'_> {
         }
     }
 
+    /// dry run of the block parser over the rest of the document, with the
+    /// inline work switched off: it leaves exactly the definitions the real
+    /// pass will consume, in document order
+    fn collect_defs(&mut self) {
+        let doc = &self.doc[self.consumed..];
+        let mut c = Converter::new(0, refs::Map::default(), doc);
+        c.collect = true;
+        c.scanned = true;
+        c.blocks(doc);
+        for (k, v) in c.refs {
+            self.refs.entry(k).or_insert(v);
+        }
+    }
+
     fn lookup_ref(&mut self, label: &[u8]) -> Option<std::rc::Rc<refs::Def>> {
         let key = refs::normalize_into(label, &mut self.normbuf);
         if let Some(def) = self.refs.get(key) {
@@ -996,9 +1013,8 @@ impl Converter<'_> {
             // document now. definitions behind us were already collected
             // by blocks() as it consumed them
             self.scanned = true;
-            for (k, v) in refs::scan(&self.doc[self.consumed..]) {
-                self.refs.entry(k).or_insert(v);
-            }
+            self.collect_defs();
+            let key = refs::normalize_into(label, &mut self.normbuf);
             return self.refs.get(key).cloned();
         }
         None

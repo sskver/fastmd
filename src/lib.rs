@@ -89,8 +89,9 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
         bytes
     };
     let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body);
-    // the full definition scan is lazy: it only runs if blocks() meets a
-    // reference it cannot resolve from definitions it has already consumed
+    // the dry run that finds later definitions is lazy: it only runs if
+    // blocks() meets a reference it cannot resolve from definitions it has
+    // already consumed
     c.scanned = !may_have_defs(body);
     c.blocks(body);
     // the fold-back pass runs when the input carried bytes that need it, or
@@ -222,14 +223,16 @@ struct Converter<'a> {
     /// inside a tight list item: paragraphs render without <p> wrappers
     in_tight: bool,
     /// link reference definitions, collected as they are consumed;
-    /// refilled by a full scan on the first unresolved reference
+    /// completed by a dry run on the first unresolved reference
     refs: refs::Map,
-    /// whole document (for the lazy definition scan)
+    /// whole document (for the dry run)
     doc: &'a [u8],
     /// bytes of `doc` fully processed at the top level so far
     consumed: usize,
-    /// true when no full scan is needed or already done
+    /// true when no dry run is needed or it already ran
     scanned: bool,
+    /// definition-collecting dry run: block parsing only, no inline work
+    collect: bool,
     /// container nesting depth of the blocks() recursion; capped so a
     /// pathological input cannot overflow the stack (see MAX_DEPTH)
     depth: u32,
@@ -269,6 +272,7 @@ impl<'a> Converter<'a> {
             refs,
             doc,
             consumed: 0,
+            collect: false,
             scanned: false,
             depth: 0,
             lazy_marked: false,

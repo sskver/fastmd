@@ -36,17 +36,6 @@ pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
     html_block_type(rest, true) != 0
 }
 
-/// how an opened HTML block terminates (mirrors html_block's End)
-pub(crate) enum BlockEnd {
-    /// a line containing `</` plus any of the four type-1 tag names, not just
-    /// the one that opened the block (see `type1_end_hit`)
-    Type1,
-    /// a line containing this sequence (types 2-5)
-    Seq(&'static [u8]),
-    /// a blank line (types 6-7)
-    Blank,
-}
-
 /// cmark's type-1 end condition: a line holding `</` followed by *any* of the
 /// four type-1 names, not only the one that opened the block: `<style` is
 /// closed by `</pre>`, and `<pre </script>` is a whole type-1 block on its
@@ -69,56 +58,30 @@ fn type1_end_hit(line: &[u8]) -> bool {
     false
 }
 
-/// does this line open an HTML block, and of what kind? unlike
+/// does this line open an HTML block of any type? unlike
 /// is_html_block_start_1_6 this includes type 7 with its full condition
 /// (complete tag, then only spaces to end of line).
-pub(crate) fn html_block_opens(rest: &[u8]) -> Option<BlockEnd> {
-    if type1_tag(rest).is_some() {
-        return Some(BlockEnd::Type1);
-    }
-    if starts_with_ci(rest, b"<!--") {
-        return Some(BlockEnd::Seq(b"-->"));
-    }
-    // every caller hands in the line content *with* its `<` (type1_tag reads
-    // rest[1..] for the same reason), so these tests carry the `<` too:
-    // testing `rest.first() == b'?'` here can never match, and the scan then
-    // sees no PI, CDATA or declaration block at all and collects the
-    // definitions inside them
-    if starts_with_ci(rest, b"<?") {
-        return Some(BlockEnd::Seq(b"?>"));
-    }
-    if starts_with_ci(rest, b"<![CDATA[") {
-        return Some(BlockEnd::Seq(b"]]>"));
-    }
-    if starts_with_ci(rest, b"<!") && rest.len() > 2 && rest[2].is_ascii_alphabetic() {
-        return Some(BlockEnd::Seq(b">"));
-    }
-    match html_block_type(rest, false) {
-        6 => Some(BlockEnd::Blank),
-        7 if tag_end(rest, 1).is_some_and(|e| {
-            rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')
-        }) =>
-        {
-            Some(BlockEnd::Blank)
+fn html_block_opens(rest: &[u8]) -> bool {
+    // the tests carry the `<` of `rest` (type1_tag reads rest[1..] for the
+    // same reason)
+    type1_tag(rest).is_some()
+        || starts_with_ci(rest, b"<!--")
+        || starts_with_ci(rest, b"<?")
+        || starts_with_ci(rest, b"<![CDATA[")
+        || (starts_with_ci(rest, b"<!") && rest.len() > 2 && rest[2].is_ascii_alphabetic())
+        || match html_block_type(rest, false) {
+            6 => true,
+            7 => tag_end(rest, 1)
+                .is_some_and(|e| rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')),
+            _ => false,
         }
-        _ => None,
-    }
 }
 
 /// does this line start an HTML block of any type (1-7)? a type-7 line cannot
 /// interrupt an open paragraph, but with no paragraph open it is a block, so
 /// lazy continuation tests need this stricter version than types 1-6
 pub(crate) fn starts_html_block(rest: &[u8]) -> bool {
-    html_block_opens(rest).is_some()
-}
-
-/// does this line end an open HTML block?
-pub(crate) fn block_end_hit(end: &BlockEnd, line: &[u8]) -> bool {
-    match end {
-        BlockEnd::Blank => line.iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'),
-        BlockEnd::Seq(s) => line.windows(s.len()).any(|w| w == &s[..]),
-        BlockEnd::Type1 => type1_end_hit(line),
-    }
+    html_block_opens(rest)
 }
 
 /// cmark's type-1 start: <script|pre|textarea|style + (spacechar | >),
@@ -396,8 +359,10 @@ pub(crate) fn html_block(
         // an absorbed lazy line carries our internal marker: strip it, the
         // html block takes the text verbatim either way
         let (cur, _) = super::strip_lazy_marker(cur);
-        c.out.push_str(unsafe { std::str::from_utf8_unchecked(cur) });
-        c.out.push('\n');
+        if !c.collect {
+            c.out.push_str(unsafe { std::str::from_utf8_unchecked(cur) });
+            c.out.push('\n');
+        }
         let done = match &end {
             End::Contains(seq) => std::str::from_utf8(cur).is_ok_and(|s| s.contains(seq)),
             End::Type1 => type1_end_hit(cur),

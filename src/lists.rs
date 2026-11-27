@@ -430,7 +430,7 @@ impl Converter<'_> {
             self.depth += 1;
             let base = self.base;
             self.base = base + content_indent;
-            // the forward-reference scan needs no suppression here: it latches
+            // the definition dry run needs no suppression here: it latches
             // `scanned`, so it runs once per document, and `consumed` is the
             // enclosing document line, behind everything this item holds
             self.blocks(content);

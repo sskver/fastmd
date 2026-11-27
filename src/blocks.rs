@@ -18,8 +18,7 @@ impl Converter<'_> {
         // only the document itself maps line positions to document positions:
         // nested calls work on a synthesized buffer (a blockquote's stripped
         // lines, a list item's dedented copy) whose offsets mean nothing to the
-        // lazy definition scan, so it keeps the enclosing watermark and covers
-        // a superset of what is left to parse
+        // definition dry run, so `consumed` keeps the enclosing document line
         let top = std::ptr::eq(src, self.doc);
         // where the definition just consumed ended: the paragraph it came from
         // was still open when the next line was read, so a line that cannot
@@ -52,7 +51,9 @@ impl Converter<'_> {
                 self.cr();
                 self.out.push_str("<pre><code>");
                 let floor = self.out.len();
-                emit_code_line(&mut self.out, line, 4);
+                if !self.collect {
+                    emit_code_line(&mut self.out, line, 4);
+                }
                 while pos < n {
                     let le2 = line_end(src, pos);
                     let l2 = &src[pos..le2];
@@ -61,7 +62,8 @@ impl Converter<'_> {
                     if k2 >= l2.len() {
                         // blank line: whitespace past the code indent is
                         // content, anything less renders as an empty line
-                        if i2 >= 4 {
+                        if self.collect {
+                        } else if i2 >= 4 {
                             emit_code_line(&mut self.out, l2, 4);
                         } else {
                             self.out.push('\n');
@@ -72,7 +74,9 @@ impl Converter<'_> {
                     if i2 < 4 {
                         break;
                     }
-                    emit_code_line(&mut self.out, l2, 4);
+                    if !self.collect {
+                        emit_code_line(&mut self.out, l2, 4);
+                    }
                     pos = after;
                 }
                 // trailing blank lines are stripped from code content
@@ -130,6 +134,9 @@ impl Converter<'_> {
                             }
                         }
                         // strip up to the fence's own indent (whitespace only)
+                        if self.collect {
+                            continue;
+                        }
                         let (b, sp) = dedent(l2, 0, find.min(i2));
                         for _ in 0..sp {
                             self.out.push(' ');
