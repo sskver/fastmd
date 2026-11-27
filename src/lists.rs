@@ -129,6 +129,19 @@ pub(crate) fn starts_with_paragraph(content: &[u8]) -> bool {
     }
     true
 }
+/// what list() knows about an item's first line when it gathers the rest
+#[derive(Clone, Copy)]
+struct ItemHead {
+    /// where the item starts in the item buffer
+    istart: usize,
+    /// the marker line had no content
+    first_empty: bool,
+    /// the first line's content opens a paragraph
+    first_para: bool,
+    marker_indent: usize,
+    content_indent: usize,
+}
+
 impl Converter<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn list(
@@ -142,21 +155,7 @@ impl Converter<'_> {
         mut content_indent: usize,
     ) {
         let n = src.len();
-        if ordered {
-            let digits = byte_run_digits(first_rest);
-            let start = first_rest[..digits].parse_u32_lossy().unwrap_or(1);
-            self.cr();
-            self.out.push_str("<ol");
-            if start != 1 {
-                self.out.push_str(" start=\"");
-                self.out.push_str(&start.to_string());
-                self.out.push('"');
-            }
-            self.out.push_str(">\n");
-        } else {
-            self.cr();
-            self.out.push_str("<ul>\n");
-        }
+        self.open_list(ordered, first_rest);
 
         // gather all items first: blank lines anywhere make the whole list
         // loose, and that must be known before the first item is rendered
@@ -193,177 +192,8 @@ impl Converter<'_> {
                 first_para = rel < 4 && opens_paragraph(&rest_line[i..], false);
                 item.push(b'\n');
             }
-            let mut fence: Option<(u8, usize)> = None;
-            let mut html_open: Option<html::OpenEnd> = None;
-            let first = &self.itembuf[istart..self.itembuf.len() - 1];
-            fence_transition(&mut fence, first);
-            if fence.is_none() {
-                html_transition(&mut html_open, first);
-            }
-            let mut inner_ci: Option<usize> = None;
-            let mut last_was_para = first_para;
-
-            // gather continuation lines for this item
-            'cont: loop {
-                if *pos >= n {
-                    break;
-                }
-                let le = line_end(src, *pos);
-                let line = &src[*pos..le];
-                let after = if le < n { le + 1 } else { le };
-                let (ind, k) = lead(line);
-                if k >= line.len() {
-                    // an item whose marker line was empty ends at a blank line
-                    if first_empty {
-                        break;
-                    }
-                    // blank lines inside a fenced block or an open html block
-                    // (types 1-5) are just content and do not make the list loose
-                    if fence.is_some() || html_open.is_some() {
-                        *pos = after;
-                        self.itembuf.push(b'\n');
-                        continue 'cont;
-                    }
-                    // skip consecutive blanks; an indented continuation after
-                    // them makes the list loose - unless it belongs to a
-                    // nested block, which handles its own looseness
-                    let mut scan2 = after;
-                    let mut blanks = 1;
-                    while scan2 < n {
-                        let le2 = line_end(src, scan2);
-                        if !is_blank(&src[scan2..le2]) {
-                            break;
-                        }
-                        blanks += 1;
-                        scan2 = if le2 < n { le2 + 1 } else { le2 };
-                    }
-                    if scan2 < n {
-                        let le2 = line_end(src, scan2);
-                        let l2 = &src[scan2..le2];
-                        let ind2 = vis_indent(l2);
-                        let nested = inner_ci.is_some_and(|n_ci| ind2 >= n_ci);
-                        if nested {
-                            // the blank lines are inside the nested block:
-                            // its looseness is decided when it is parsed
-                            *pos = scan2;
-                            for _ in 0..blanks {
-                                self.itembuf.push(b'\n');
-                            }
-                            last_was_para = false;
-                            continue 'cont;
-                        }
-                        if ind2 >= content_indent {
-                            // a blank before a definition that is the item's
-                            // last block does not loosen the list: the
-                            // definition renders as nothing, so the item still
-                            // holds one block (cmark agrees); one with more
-                            // content after it does. the blanks and the
-                            // definition still go in the item buffer, since
-                            // dedented they are a definition rather than code
-                            if !def_ends_item(src, scan2, content_indent) {
-                                loose = true;
-                            }
-                            inner_ci = None;
-                            *pos = scan2;
-                            for _ in 0..blanks {
-                                self.itembuf.push(b'\n');
-                            }
-                            last_was_para = false;
-                            continue 'cont;
-                        }
-                    }
-                    break;
-                }
-                if ind >= content_indent {
-                    *pos = after;
-                    if inner_ci.is_some() && ind < inner_ci.unwrap() {
-                        inner_ci = None; // back at this item's own level
-                    }
-                    let ls = self.itembuf.len();
-                    dedented(line, content_indent, self.base, &mut self.itembuf);
-                    self.itembuf.push(b'\n');
-                    let content = &self.itembuf[ls..self.itembuf.len() - 1];
-                    if html_open.is_none() {
-                        fence_transition(&mut fence, content);
-                    }
-                    if fence.is_none() {
-                        html_transition(&mut html_open, content);
-                    }
-                    if let Some((_, _, ci2, _)) = list_marker(&line[k..]) {
-                        inner_ci = Some(ind + ci2);
-                    }
-                    last_was_para = opens_paragraph(content, last_was_para);
-                    continue 'cont;
-                }
-                let r = &line[k..];
-                // lazy paragraph continuation: text that cannot start a new
-                // block at this level keeps the item's paragraph open; a line
-                // indented 4+ columns can only be indented code, which cannot
-                // interrupt a paragraph, so it is lazy text
-                if last_was_para && (!starts_block(r) || ind >= 4) {
-                    *pos = after;
-                    let item = &mut self.itembuf;
-                    if starts_block(r) {
-                        // too deep to be a new block: mark it as lazy text
-                        // so reparsing the item keeps it in the paragraph
-                        item.push(LAZY);
-                    }
-                    item.extend_from_slice(r);
-                    item.push(b'\n');
-                    continue 'cont;
-                }
-                // nested list at shallower indent than content, same type
-                if ind >= marker_indent + 2 {
-                    if let Some((o2, _, ci2, d2)) = list_marker(r) {
-                        if o2 == ordered && d2 == delim {
-                            *pos = after;
-                            let n_ci = ind + ci2;
-                            inner_ci = Some(n_ci);
-                            dedented(line, ind, self.base, &mut self.itembuf);
-                            self.itembuf.push(b'\n');
-                            while *pos < n {
-                                let le3 = line_end(src, *pos);
-                                let l3 = &src[*pos..le3];
-                                let after3 = if le3 < n { le3 + 1 } else { le3 };
-                                if is_blank(l3) {
-                                    // blanks belong to the nested list if the
-                                    // next real line is indented into it
-                                    let mut scan3 = after3;
-                                    let mut blanks = 0;
-                                    while scan3 < n {
-                                        let le4 = line_end(src, scan3);
-                                        if !is_blank(&src[scan3..le4]) {
-                                            break;
-                                        }
-                                        blanks += 1;
-                                        scan3 = if le4 < n { le4 + 1 } else { le4 };
-                                    }
-                                    if scan3 < n {
-                                        let le4 = line_end(src, scan3);
-                                        if vis_indent(&src[scan3..le4]) >= n_ci {
-                                            *pos = after3;
-                                            for _ in 0..blanks {
-                                                self.itembuf.push(b'\n');
-                                            }
-                                            continue;
-                                        }
-                                    }
-                                    break;
-                                }
-                                if vis_indent(l3) < ind {
-                                    break;
-                                }
-                                dedented(l3, ind, self.base, &mut self.itembuf);
-                                self.itembuf.push(b'\n');
-                                *pos = after3;
-                            }
-                            last_was_para = false;
-                            continue 'cont;
-                        }
-                    }
-                }
-                break;
-            }
+            let head = ItemHead { istart, first_empty, first_para, marker_indent, content_indent };
+            self.gather_item(src, pos, &mut loose, ordered, delim, &head);
 
             self.itemspans.push((istart as u32, self.itembuf.len() as u32, content_indent as u32));
 
@@ -418,6 +248,207 @@ impl Converter<'_> {
         self.itembuf = buf;
         self.itembuf.truncate(mark);
         self.out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
+    }
+
+    /// the `<ol>` / `<ul>` start tag
+    #[inline(always)]
+    fn open_list(&mut self, ordered: bool, first_rest: &[u8]) {
+        if ordered {
+            let digits = byte_run_digits(first_rest);
+            let start = first_rest[..digits].parse_u32_lossy().unwrap_or(1);
+            self.cr();
+            self.out.push_str("<ol");
+            if start != 1 {
+                self.out.push_str(" start=\"");
+                self.out.push_str(&start.to_string());
+                self.out.push('"');
+            }
+            self.out.push_str(">\n");
+        } else {
+            self.cr();
+            self.out.push_str("<ul>\n");
+        }
+    }
+
+    /// gathers the continuation lines of the item whose first line is already
+    /// in the item buffer (at `h.istart`): lazy text, nested blocks, fences and
+    /// blank lines, stopping at the first line that is not part of the item.
+    /// sets `loose` when a blank line makes the list loose
+    #[inline(always)]
+    fn gather_item(&mut self, src: &[u8], pos: &mut usize, loose: &mut bool, ordered: bool, delim: u8, h: &ItemHead) {
+        let ItemHead { istart, first_empty, first_para, marker_indent, content_indent } = *h;
+        let n = src.len();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut html_open: Option<html::OpenEnd> = None;
+    let first = &self.itembuf[istart..self.itembuf.len() - 1];
+    fence_transition(&mut fence, first);
+    if fence.is_none() {
+        html_transition(&mut html_open, first);
+    }
+    let mut inner_ci: Option<usize> = None;
+    let mut last_was_para = first_para;
+
+    // gather continuation lines for this item
+    'cont: loop {
+        if *pos >= n {
+            break;
+        }
+        let le = line_end(src, *pos);
+        let line = &src[*pos..le];
+        let after = if le < n { le + 1 } else { le };
+        let (ind, k) = lead(line);
+        if k >= line.len() {
+            // an item whose marker line was empty ends at a blank line
+            if first_empty {
+                break;
+            }
+            // blank lines inside a fenced block or an open html block
+            // (types 1-5) are just content and do not make the list loose
+            if fence.is_some() || html_open.is_some() {
+                *pos = after;
+                self.itembuf.push(b'\n');
+                continue 'cont;
+            }
+            // skip consecutive blanks; an indented continuation after
+            // them makes the list loose - unless it belongs to a
+            // nested block, which handles its own looseness
+            let mut scan2 = after;
+            let mut blanks = 1;
+            while scan2 < n {
+                let le2 = line_end(src, scan2);
+                if !is_blank(&src[scan2..le2]) {
+                    break;
+                }
+                blanks += 1;
+                scan2 = if le2 < n { le2 + 1 } else { le2 };
+            }
+            if scan2 < n {
+                let le2 = line_end(src, scan2);
+                let l2 = &src[scan2..le2];
+                let ind2 = vis_indent(l2);
+                let nested = inner_ci.is_some_and(|n_ci| ind2 >= n_ci);
+                if nested {
+                    // the blank lines are inside the nested block:
+                    // its looseness is decided when it is parsed
+                    *pos = scan2;
+                    for _ in 0..blanks {
+                        self.itembuf.push(b'\n');
+                    }
+                    last_was_para = false;
+                    continue 'cont;
+                }
+                if ind2 >= content_indent {
+                    // a blank before a definition that is the item's
+                    // last block does not loosen the list: the
+                    // definition renders as nothing, so the item still
+                    // holds one block (cmark agrees); one with more
+                    // content after it does. the blanks and the
+                    // definition still go in the item buffer, since
+                    // dedented they are a definition rather than code
+                    if !def_ends_item(src, scan2, content_indent) {
+                        *loose = true;
+                    }
+                    inner_ci = None;
+                    *pos = scan2;
+                    for _ in 0..blanks {
+                        self.itembuf.push(b'\n');
+                    }
+                    last_was_para = false;
+                    continue 'cont;
+                }
+            }
+            break;
+        }
+        if ind >= content_indent {
+            *pos = after;
+            if inner_ci.is_some() && ind < inner_ci.unwrap() {
+                inner_ci = None; // back at this item's own level
+            }
+            let ls = self.itembuf.len();
+            dedented(line, content_indent, self.base, &mut self.itembuf);
+            self.itembuf.push(b'\n');
+            let content = &self.itembuf[ls..self.itembuf.len() - 1];
+            if html_open.is_none() {
+                fence_transition(&mut fence, content);
+            }
+            if fence.is_none() {
+                html_transition(&mut html_open, content);
+            }
+            if let Some((_, _, ci2, _)) = list_marker(&line[k..]) {
+                inner_ci = Some(ind + ci2);
+            }
+            last_was_para = opens_paragraph(content, last_was_para);
+            continue 'cont;
+        }
+        let r = &line[k..];
+        // lazy paragraph continuation: text that cannot start a new
+        // block at this level keeps the item's paragraph open; a line
+        // indented 4+ columns can only be indented code, which cannot
+        // interrupt a paragraph, so it is lazy text
+        if last_was_para && (!starts_block(r) || ind >= 4) {
+            *pos = after;
+            let item = &mut self.itembuf;
+            if starts_block(r) {
+                // too deep to be a new block: mark it as lazy text
+                // so reparsing the item keeps it in the paragraph
+                item.push(LAZY);
+            }
+            item.extend_from_slice(r);
+            item.push(b'\n');
+            continue 'cont;
+        }
+        // nested list at shallower indent than content, same type
+        if ind >= marker_indent + 2 {
+            if let Some((o2, _, ci2, d2)) = list_marker(r) {
+                if o2 == ordered && d2 == delim {
+                    *pos = after;
+                    let n_ci = ind + ci2;
+                    inner_ci = Some(n_ci);
+                    dedented(line, ind, self.base, &mut self.itembuf);
+                    self.itembuf.push(b'\n');
+                    while *pos < n {
+                        let le3 = line_end(src, *pos);
+                        let l3 = &src[*pos..le3];
+                        let after3 = if le3 < n { le3 + 1 } else { le3 };
+                        if is_blank(l3) {
+                            // blanks belong to the nested list if the
+                            // next real line is indented into it
+                            let mut scan3 = after3;
+                            let mut blanks = 0;
+                            while scan3 < n {
+                                let le4 = line_end(src, scan3);
+                                if !is_blank(&src[scan3..le4]) {
+                                    break;
+                                }
+                                blanks += 1;
+                                scan3 = if le4 < n { le4 + 1 } else { le4 };
+                            }
+                            if scan3 < n {
+                                let le4 = line_end(src, scan3);
+                                if vis_indent(&src[scan3..le4]) >= n_ci {
+                                    *pos = after3;
+                                    for _ in 0..blanks {
+                                        self.itembuf.push(b'\n');
+                                    }
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        if vis_indent(l3) < ind {
+                            break;
+                        }
+                        dedented(l3, ind, self.base, &mut self.itembuf);
+                        self.itembuf.push(b'\n');
+                        *pos = after3;
+                    }
+                    last_was_para = false;
+                    continue 'cont;
+                }
+            }
+        }
+        break;
+    }
     }
 
     pub(crate) fn list_item(&mut self, content: &[u8], loose: bool, content_indent: usize) {
