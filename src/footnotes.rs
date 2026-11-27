@@ -77,6 +77,9 @@ pub(crate) fn fn_def_label(line: &[u8]) -> Option<(Vec<u8>, usize)> {
     if !line.starts_with(b"[^") {
         return None;
     }
+    // no cap here: cmark-gfm's definition scan is uncapped (a 1001-byte
+    // label IS a definition), and the scan is once per line so it cannot
+    // go quadratic the way the per-candidate reference scan can
     let mut i = 2;
     while i < line.len() && line[i] != b']' {
         // no whitespace, no backslash escapes: raw bytes. `[` is allowed
@@ -88,7 +91,7 @@ pub(crate) fn fn_def_label(line: &[u8]) -> Option<(Vec<u8>, usize)> {
         i += 1;
     }
     let lstart = 2;
-    if i >= line.len() || i == lstart || i - lstart > inline::MAX_LABEL {
+    if i >= line.len() || i == lstart {
         return None;
     }
     if line.get(i + 1) != Some(&b':') {
@@ -323,9 +326,13 @@ impl Converter<'_> {
     pub(crate) fn footnote_ref(&mut self, t: &[u8], i: usize) -> FnScan {
         let n = t.len();
         // the reference label scan is backslash-aware (a `\]` is label
-        // content), unlike the definition scan
+        // content), unlike the definition scan. the scan is BOUNDED at
+        // MAX_LABEL + 1 bytes: an unbounded scan made every `[^` candidate
+        // in a whitespace-less multi-MB paragraph walk to the end of the
+        // span, quadratic on `[^aaa...` * n (the unclosed.md repro)
+        let maxj = (i + 2 + inline::MAX_LABEL + 1).min(n);
         let mut j = i + 2;
-        while j < n && t[j] != b']' {
+        while j < maxj && t[j] != b']' {
             match t[j] {
                 b'\\' if j + 1 < n && t[j + 1] != b'\n' => j += 2,
                 // `[` is NOT a rejection here (unlike the definition scan):
@@ -335,7 +342,8 @@ impl Converter<'_> {
                 _ => j += 1,
             }
         }
-        if j >= n || j == i + 2 || j - (i + 2) > inline::MAX_LABEL {
+        if j >= maxj || j == i + 2 {
+            // no `]` within the cap, or an empty label: not a candidate
             return FnScan::NotCandidate;
         }
         // `](` is an inline link only if a link tail actually parses there:
