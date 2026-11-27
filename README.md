@@ -28,10 +28,14 @@ let html = fastmd::to_html_opt(src, &fastmd::Options { front_matter: true, ..Def
 
 // GFM pipe tables and task lists (off by default, the default is plain CommonMark):
 let html = fastmd::to_html_opt(src, &fastmd::Options { tables: true, tasklists: true, ..Default::default() });
+
+// safe output for untrusted input (see "output policy"):
+let html = fastmd::to_html_opt(src, &fastmd::Options { safe: true, ..Default::default() });
 ```
 
 or the CLI: `fastmd file.md > out.html` (reads stdin with no argument;
-`--gfm` turns the GFM extensions on).
+`--gfm` turns the GFM extensions on, `--safe` turns on safe output).
+
 `nix build` builds the CLI, `nix develop` gives a shell with the toolchain.
 
 ### GFM extensions
@@ -94,12 +98,20 @@ all come after their definitions never pay for the dry run.
 
 ## output policy
 
-- raw author HTML is passed through unescaped. this is cmark's `--unsafe`
-  mode; cmark's own default (safe mode, since 0.29) replaces raw HTML with
-  `<!-- raw HTML omitted -->` and blanks `javascript:`/`vbscript:`/`file:`
-  and `data:` hrefs. fastmd has no safe mode and does not filter url
-  schemes: **run the output through a sanitizer if the markdown is
-  untrusted.**
+- by default raw author HTML is passed through unescaped and url schemes are
+  not filtered. this is cmark's `--unsafe` mode.
+- `Options::safe` / `--safe` is cmark's default safe mode: raw HTML (block and
+  inline) becomes `<!-- raw HTML omitted -->`, and a link, image or autolink
+  whose destination starts with `javascript:`, `vbscript:` or `file:`, or with
+  `data:` other than a png, gif, jpeg or webp image, gets an empty one (the
+  scheme is checked after character references are decoded, in any case).
+  the differential fuzz agrees with cmark's default output as well as it does
+  with `--unsafe` (the 13 of 4000 `seed51-html` inputs that differ only there
+  are the accepted comment quirks, which print the same bytes unsafe but
+  show as omitted-HTML comments here). **safe mode is not a sanitizer**: it
+  keeps markup you did not write out of the page, and nothing else. for
+  untrusted input that must be locked down further, still run the output
+  through one.
 - everything markdown *generates* is escaped: text, code, titles, info
   strings, alt text, and `&` in every href/src (cmark escapes it too).
   quotes and pointy brackets in destinations are percent-encoded, so

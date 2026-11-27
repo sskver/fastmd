@@ -2146,6 +2146,27 @@
    "markdown": "1.\n\t[x]:*\n",
    "status": "match",
    "expected": "<ol>\n<li></li>\n</ol>\n"
+  },
+  {
+   "id": "r9-link-space-before-paren",
+   "finding": "R9-link-space",
+   "markdown": "[x](/u )\n",
+   "status": "match",
+   "expected": "<p><a href=\"/u\">x</a></p>\n"
+  },
+  {
+   "id": "r9-link-newline-before-paren",
+   "finding": "R9-link-space",
+   "markdown": "[x]( /u\n)\n",
+   "status": "match",
+   "expected": "<p><a href=\"/u\">x</a></p>\n"
+  },
+  {
+   "id": "r9-link-title-space-before-paren",
+   "finding": "R9-link-space",
+   "markdown": "[x](/u \"t\" )\n",
+   "status": "match",
+   "expected": "<p><a href=\"/u\" title=\"t\">x</a></p>\n"
   }
  ]
 }

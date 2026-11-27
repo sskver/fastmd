@@ -1,6 +1,6 @@
 # Differential fuzz against cmark 0.31.2 --unsafe.
 # Usage: python3 -I review/lib/fuzz.py <head-binary> [<base-binary>]
-# Env: FUZZ_N (inputs per set, default 4000), FUZZ_SETS (comma list of set names), FUZZ_MIN (minimize up to N per set, default 3)
+# Env: FUZZ_SAFE=1 (compare `--safe` with cmark's default safe output instead of --unsafe), FUZZ_N (inputs per set, default 4000), FUZZ_SETS (comma list of set names), FUZZ_MIN (minimize up to N per set, default 3)
 import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -10,6 +10,7 @@ from gen import SETS, generate
 HEAD = sys.argv[1]
 BASE = sys.argv[2] if len(sys.argv) > 2 else None
 N = int(os.environ.get("FUZZ_N", "4000"))
+SAFE = os.environ.get("FUZZ_SAFE") == "1"
 ONLY = [s for s in os.environ.get("FUZZ_SETS", "").split(",") if s]
 MINIMIZE = int(os.environ.get("FUZZ_MIN", "3"))
 
@@ -17,7 +18,7 @@ MINIMIZE = int(os.environ.get("FUZZ_MIN", "3"))
 def conv(binary, md):
     """(html or None, error) - one process per input so an abort only loses that input"""
     try:
-        r = subprocess.run([binary], input=md.encode(), capture_output=True, timeout=10)
+        r = subprocess.run([binary] + (["--safe"] if SAFE else []), input=md.encode(), capture_output=True, timeout=10)
     except subprocess.TimeoutExpired:
         return None, "timeout"
     if r.returncode != 0:
@@ -26,7 +27,7 @@ def conv(binary, md):
 
 
 def cmark(md):
-    return subprocess.run(["cmark", "--unsafe"], input=md.encode(), capture_output=True).stdout.decode()
+    return subprocess.run(["cmark"] + ([] if SAFE else ["--unsafe"]), input=md.encode(), capture_output=True).stdout.decode()
 
 
 def right(binary, md, ref=None):

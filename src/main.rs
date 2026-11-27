@@ -3,7 +3,8 @@ use std::io::{Read, Write};
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let gfm = args.iter().any(|a| a == "--gfm");
-    args.retain(|a| a != "--gfm");
+    let safe = args.iter().any(|a| a == "--safe");
+    args.retain(|a| a != "--gfm" && a != "--safe");
     let src = if let Some(path) = args.first() {
         std::fs::read_to_string(path).unwrap_or_else(|e| {
             eprintln!("error reading {path}: {e}");
@@ -14,7 +15,7 @@ fn main() {
         std::io::stdin().read_to_string(&mut buf).unwrap();
         buf
     };
-    let opt = fastmd::Options { tables: gfm, tasklists: gfm, ..Default::default() };
+    let opt = fastmd::Options { tables: gfm, tasklists: gfm, safe, ..Default::default() };
     let html = fastmd::to_html_opt(&src, &opt);
     let stdout = std::io::stdout();
     let mut w = stdout.lock();

@@ -35,6 +35,13 @@ pub struct Options {
     /// GFM task list items (`- [ ] todo`, `- [x] done`) render a disabled
     /// checkbox. off by default
     pub tasklists: bool,
+    /// cmark's default "safe" output, for untrusted input: raw HTML is replaced
+    /// by `<!-- raw HTML omitted -->` and a link, image or autolink whose
+    /// destination starts with `javascript:`, `vbscript:`, `file:` or `data:`
+    /// (other than a png, gif, jpeg or webp image) gets an empty one. this
+    /// is not a sanitizer: it keeps the markup you did not write out of the
+    /// page, and nothing else
+    pub safe: bool,
 }
 
 /// Convert markdown to html with options.
@@ -79,6 +86,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body);
     c.tables = opt.tables;
     c.tasklists = opt.tasklists;
+    c.safe = opt.safe;
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
@@ -173,6 +181,8 @@ struct Converter<'a> {
     tables: bool,
     /// GFM task list items are on
     tasklists: bool,
+    /// safe output: no raw HTML, no dangerous URLs
+    safe: bool,
     /// the first line of the buffer blocks() is about to parse is the same
     /// source line as an enclosing item's marker (cmark-gfm gives no checkbox to
     /// an item that opens there: `- - [ ] x`)
@@ -229,6 +239,7 @@ impl<'a> Converter<'a> {
             in_tight: false,
             tables: false,
             tasklists: false,
+            safe: false,
             in_quote: 0,
             line_shared: false,
             list_shared: false,

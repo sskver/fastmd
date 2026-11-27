@@ -953,6 +953,7 @@ impl Converter<'_> {
         c.scanned = true;
         c.tables = self.tables;
         c.tasklists = self.tasklists;
+        c.safe = self.safe;
         c.blocks(doc);
         for (k, v) in c.refs {
             self.refs.entry(k).or_insert(v);
@@ -1072,8 +1073,12 @@ impl Converter<'_> {
                 }
                 Kind::Html => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
-                    self.out
-                        .push_str(unsafe { std::str::from_utf8_unchecked(&t[s..e]) });
+                    if self.safe {
+                        self.out.push_str("<!-- raw HTML omitted -->");
+                    } else {
+                        self.out
+                            .push_str(unsafe { std::str::from_utf8_unchecked(&t[s..e]) });
+                    }
                 }
                 Kind::Autolink => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
@@ -1082,7 +1087,9 @@ impl Converter<'_> {
                     if !has_uri_scheme(inner) {
                         self.out.push_str("mailto:");
                     }
-                    encode_dest(&mut self.out, inner);
+                    if !(self.safe && is_dangerous_url(inner)) {
+                        encode_dest(&mut self.out, inner);
+                    }
                     self.out.push_str("\">");
                     escape_html_to(inner, &mut self.out, Esc::Raw);
                     self.out.push_str("</a>");
@@ -1097,7 +1104,9 @@ impl Converter<'_> {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
                     self.out.push_str("<a href=\"");
-                    encode_dest(&mut self.out, &p.dest);
+                    if !(self.safe && is_dangerous_url(&p.dest)) {
+                        encode_dest(&mut self.out, &p.dest);
+                    }
                     self.out.push('"');
                     if let Some(ti) = &p.title {
                         self.emit_title(ti);
@@ -1113,7 +1122,9 @@ impl Converter<'_> {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
                     self.out.push_str("<img src=\"");
-                    encode_dest(&mut self.out, &p.dest);
+                    if !(self.safe && is_dangerous_url(&p.dest)) {
+                        encode_dest(&mut self.out, &p.dest);
+                    }
                     self.out.push_str("\" alt=\"");
                     self.emit_alt(t, nodes, i + 1, ce, depth + 1);
                     self.out.push('"');
@@ -1593,8 +1604,9 @@ fn parse_inline_tail(t: &[u8], pos: usize) -> Option<Tail<'_>> {
         (d, j + d.len())
     };
     let mut title = None;
-    let mut m = after_dest;
     let k = skip_ws(t, after_dest);
+    // whitespace before the closing paren is fine without a title too
+    let mut m = k;
     if k > after_dest {
         if let Some((inner, end)) = parse_quoted_full(&t[k..]) {
             title = Some(inner);
@@ -1635,6 +1647,36 @@ fn parse_quoted_full(s: &[u8]) -> Option<(&[u8], usize)> {
         }
     }
     None
+}
+
+/// cmark's scan_dangerous_url: `javascript:`, `vbscript:`, `file:` and `data:`
+/// (except `data:image/` png, gif, jpeg and webp), in any case
+fn is_dangerous_url(d: &[u8]) -> bool {
+    // the scheme may be written with character references (`&#106;avascript:`):
+    // decode the first bytes, which is all the check reads
+    let mut buf = Vec::with_capacity(32);
+    let mut i = 0;
+    while i < d.len() && buf.len() < 32 {
+        if d[i] == b'&' {
+            if let Some((consumed, decoded)) = try_entity(&d[i..]) {
+                buf.extend_from_slice(decoded.bytes());
+                i += consumed;
+                continue;
+            }
+        }
+        buf.push(d[i]);
+        i += 1;
+    }
+    let u = &buf[..];
+    let starts = |p: &[u8]| u.len() >= p.len() && u[..p.len()].eq_ignore_ascii_case(p);
+    if starts(b"javascript:") || starts(b"vbscript:") || starts(b"file:") {
+        return true;
+    }
+    starts(b"data:")
+        && !(starts(b"data:image/png")
+            || starts(b"data:image/gif")
+            || starts(b"data:image/jpeg")
+            || starts(b"data:image/webp"))
 }
 
 /// cmark-style URL output: decode character references, then

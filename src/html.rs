@@ -382,6 +382,10 @@ pub(crate) fn html_block(
         _ => End::Blank,
     };
 
+    // safe output: the whole block becomes one comment
+    if c.safe && !c.collect {
+        c.out.push_str("<!-- raw HTML omitted -->\n");
+    }
     let mut l = Some(line);
     loop {
         let cur = match l {
@@ -391,7 +395,7 @@ pub(crate) fn html_block(
         // an absorbed lazy line carries our internal marker: strip it, the
         // html block takes the text verbatim either way
         let (cur, _) = super::strip_lazy_marker(cur);
-        if !c.collect {
+        if !c.collect && !c.safe {
             c.out.push_str(unsafe { std::str::from_utf8_unchecked(cur) });
             c.out.push('\n');
         }

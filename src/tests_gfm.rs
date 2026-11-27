@@ -94,6 +94,32 @@ fn task_lists_match_cmark_gfm() {
 }
 
 #[test]
+fn safe_output_matches_the_cmark_default() {
+    let cases: &[(&str, &str)] = &[
+        ("<b>x</b> a <!-- c --> &lt;", "<p><!-- raw HTML omitted -->x<!-- raw HTML omitted --> a <!-- raw HTML omitted --> &lt;</p>\n"),
+        ("<div>\nx\n</div>\n\npara <i>t</i>", "<!-- raw HTML omitted -->\n<p>para <!-- raw HTML omitted -->t<!-- raw HTML omitted --></p>\n"),
+        ("[a](javascript:alert(1)) [b](JaVaScRiPt:x \"t\") ![i](vbscript:x) [c](file:///x)", "<p><a href=\"\">a</a> <a href=\"\" title=\"t\">b</a> <img src=\"\" alt=\"i\" /> <a href=\"\">c</a></p>\n"),
+        ("[d](data:text/html,x) [e](data:image/png;base64,x) [f](DATA:image/gif,x) [g](data:image/svg+xml,x)", "<p><a href=\"\">d</a> <a href=\"data:image/png;base64,x\">e</a> <a href=\"DATA:image/gif,x\">f</a> <a href=\"\">g</a></p>\n"),
+        ("[h](data:image/jpeg,x) [w](data:image/webp,x) [x]( javascript:a )", "<p><a href=\"data:image/jpeg,x\">h</a> <a href=\"data:image/webp,x\">w</a> <a href=\"\">x</a></p>\n"),
+        ("<javascript:alert(1)> <data:text/html,x> <http://a> <a@b.c>", "<p><a href=\"\">javascript:alert(1)</a> <a href=\"\">data:text/html,x</a> <a href=\"http://a\">http://a</a> <a href=\"mailto:a@b.c\">a@b.c</a></p>\n"),
+        ("[r]\n\n[r]: javascript:x \"t\"", "<p><a href=\"\" title=\"t\">r</a></p>\n"),
+        ("[a](&#106;avascript:x) [b](java&#x73;cript:y) [c](&#100;ata:text/html,x)", "<p><a href=\"\">a</a> <a href=\"\">b</a> <a href=\"\">c</a></p>\n"),
+        ("[a](/javascript:x) [b](http://x/javascript:y) [c](my-file:x)", "<p><a href=\"/javascript:x\">a</a> <a href=\"http://x/javascript:y\">b</a> <a href=\"my-file:x\">c</a></p>\n"),
+        ("- <b>x</b>\n\n> <div>\n> y\n> </div>", "<ul>\n<li><!-- raw HTML omitted -->x<!-- raw HTML omitted --></li>\n</ul>\n<blockquote>\n<!-- raw HTML omitted -->\n</blockquote>\n"),
+        ("```\n<script>alert(1)</script>\n```\n\n`<b>`", "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;\n</code></pre>\n<p><code>&lt;b&gt;</code></p>\n"),
+        ("![a <b> c](u)", "<p><img src=\"u\" alt=\"a &lt;b&gt; c\" /></p>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { safe: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
+
+#[test]
+fn safe_mode_is_off_by_default() {
+    assert_eq!(to_html("<b>x</b> [a](javascript:x)"), "<p><b>x</b> <a href=\"javascript:x\">a</a></p>\n");
+}
+
+#[test]
 fn tables_are_off_by_default() {
     assert_eq!(to_html("|a|\n|-|\n|b|"), "<p>|a|\n|-|\n|b|</p>\n");
 }
@@ -102,6 +128,10 @@ fn tables_are_off_by_default() {
 fn plain_list_and_setext_fixes_found_by_fuzzing_the_extensions() {
     // cmark 0.31.2 output; found by fuzzing the extensions against cmark-gfm
     let cases: &[(&str, &str)] = &[
+        ("[x](/u )", "<p><a href=\"/u\">x</a></p>\n"),
+        ("[x]( /u\n)", "<p><a href=\"/u\">x</a></p>\n"),
+        ("[x](\n/u\n)", "<p><a href=\"/u\">x</a></p>\n"),
+        ("[x](/u \"t\" )", "<p><a href=\"/u\" title=\"t\">x</a></p>\n"),
         ("- n\n    code", "<ul>\n<li>n\ncode</li>\n</ul>\n"),
         ("-\t- a\n\t\tb", "<ul>\n<li>\n<ul>\n<li>a\nb</li>\n</ul>\n</li>\n</ul>\n"),
         ("1.\n   a\n\n   b", "<ol>\n<li>\n<p>a</p>\n<p>b</p>\n</li>\n</ol>\n"),
