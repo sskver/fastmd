@@ -84,6 +84,38 @@ pub(crate) fn starts_html_block(rest: &[u8]) -> bool {
     html_block_opens(rest)
 }
 
+/// how an html block of types 1-5 ends. unlike types 6 and 7 these run over
+/// blank lines, so an item that ends inside one keeps its blank lines
+pub(crate) enum OpenEnd {
+    Type1,
+    Seq(&'static [u8]),
+}
+
+/// the end condition of the html block `rest` opens, for types 1-5
+pub(crate) fn open_end(rest: &[u8]) -> Option<OpenEnd> {
+    if type1_tag(rest).is_some() {
+        Some(OpenEnd::Type1)
+    } else if starts_with_ci(rest, b"<!--") {
+        Some(OpenEnd::Seq(b"-->"))
+    } else if starts_with_ci(rest, b"<?") {
+        Some(OpenEnd::Seq(b"?>"))
+    } else if starts_with_ci(rest, b"<![CDATA[") {
+        Some(OpenEnd::Seq(b"]]>"))
+    } else if starts_with_ci(rest, b"<!") && rest.len() > 2 && rest[2].is_ascii_alphabetic() {
+        Some(OpenEnd::Seq(b">"))
+    } else {
+        None
+    }
+}
+
+/// does this line close the open block?
+pub(crate) fn open_end_hit(end: &OpenEnd, line: &[u8]) -> bool {
+    match end {
+        OpenEnd::Type1 => type1_end_hit(line),
+        OpenEnd::Seq(s) => line.windows(s.len()).any(|w| w == *s),
+    }
+}
+
 /// cmark's type-1 start: <script|pre|textarea|style + (spacechar | >),
 /// where end-of-line counts as a spacechar
 fn type1_tag(rest: &[u8]) -> Option<&'static [u8]> {

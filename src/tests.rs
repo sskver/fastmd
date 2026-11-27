@@ -646,6 +646,21 @@ fn type1_block_ends_at_any_of_the_four_closing_tags() {
 }
 
 #[test]
+fn an_item_that_ends_inside_an_open_html_block_keeps_its_blank_lines() {
+    // html blocks of types 1-5 run over blank lines, so the blank line is the
+    // block's content when the item ends there (type 6 and 7 end at it)
+    check("* <!--\n\n", "<ul>\n<li>\n<!--\n\n</li>\n</ul>");
+    check("- <?\n\n", "<ul>\n<li>\n<?\n\n</li>\n</ul>");
+    check("1. <!--\n\n", "<ol>\n<li>\n<!--\n\n</li>\n</ol>");
+    check("* <pre><!\n\n", "<ul>\n<li>\n<pre><!\n\n</li>\n</ul>");
+    check("-\t<!--\n\n", "<ul>\n<li>\n<!--\n\n</li>\n</ul>");
+    // inside an inner item, and a closed block or a type-6 block is unchanged
+    check("- - <!--\n\n", "<ul>\n<li>\n<ul>\n<li>\n<!--\n\n</li>\n</ul>\n</li>\n</ul>");
+    check("* <!-- a -->\n\nx", "<ul>\n<li>\n<!-- a -->\n</li>\n</ul>\n<p>x</p>");
+    check("* <div>\n\nx", "<ul>\n<li>\n<div>\n</li>\n</ul>\n<p>x</p>");
+}
+
+#[test]
 fn a_lazy_line_keeps_its_two_trailing_spaces_as_a_hard_break() {
     // the lazy line is paragraph text like any other: trimming its end threw
     // the break away

@@ -1172,7 +1172,7 @@
    "id": "r6-html-blank-in-item-1",
    "finding": "R6-misc",
    "markdown": "* <!T\n\n",
-   "status": "known_open",
+   "status": "match",
    "reason": "blank line inside an html block in a list item is dropped",
    "expected": "<ul>\n<li>\n<!T\n\n</li>\n</ul>\n"
   },
@@ -1180,7 +1180,7 @@
    "id": "r6-html-blank-in-item-2",
    "finding": "R6-misc",
    "markdown": "* <!--\n\nx",
-   "status": "known_open",
+   "status": "match",
    "reason": "same as r6-html-blank-in-item-1",
    "expected": "<ul>\n<li>\n<!--\n\n</li>\n</ul>\n<p>x</p>\n"
   },
@@ -1188,7 +1188,7 @@
    "id": "r6-html-tab-after-marker",
    "finding": "R6-misc",
    "markdown": "-\t<!--\n\n",
-   "status": "known_open",
+   "status": "match",
    "reason": "tab after list marker: html block gets two extra spaces",
    "expected": "<ul>\n<li>\n<!--\n\n</li>\n</ul>\n"
   },

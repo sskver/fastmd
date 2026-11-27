@@ -194,7 +194,12 @@ impl Converter<'_> {
                 item.push(b'\n');
             }
             let mut fence: Option<(u8, usize)> = None;
-            fence_transition(&mut fence, &self.itembuf[istart..self.itembuf.len() - 1]);
+            let mut html_open: Option<html::OpenEnd> = None;
+            let first = &self.itembuf[istart..self.itembuf.len() - 1];
+            fence_transition(&mut fence, first);
+            if fence.is_none() {
+                html_transition(&mut html_open, first);
+            }
             let mut inner_ci: Option<usize> = None;
             let mut last_was_para = first_para;
 
@@ -212,9 +217,9 @@ impl Converter<'_> {
                     if first_empty {
                         break;
                     }
-                    // blank lines inside a fenced block are just content and
-                    // do not make the list loose
-                    if fence.is_some() {
+                    // blank lines inside a fenced block or an open html block
+                    // (types 1-5) are just content and do not make the list loose
+                    if fence.is_some() || html_open.is_some() {
                         *pos = after;
                         self.itembuf.push(b'\n');
                         continue 'cont;
@@ -278,7 +283,12 @@ impl Converter<'_> {
                     dedented(line, content_indent, self.base, &mut self.itembuf);
                     self.itembuf.push(b'\n');
                     let content = &self.itembuf[ls..self.itembuf.len() - 1];
-                    fence_transition(&mut fence, content);
+                    if html_open.is_none() {
+                        fence_transition(&mut fence, content);
+                    }
+                    if fence.is_none() {
+                        html_transition(&mut html_open, content);
+                    }
                     if let Some((_, _, ci2, _)) = list_marker(&line[k..]) {
                         inner_ci = Some(ind + ci2);
                     }
@@ -439,5 +449,52 @@ impl Converter<'_> {
             self.in_tight = saved;
         }
         self.out.push_str("</li>\n");
+    }
+}
+
+/// track an open html block (types 1-5) across item lines, the way
+/// `fence_transition` tracks a fence: the line that opens it, and the line
+/// that closes it, both belong to it
+fn html_transition(open: &mut Option<html::OpenEnd>, content: &[u8]) {
+    if let Some(end) = open {
+        if html::open_end_hit(end, content) {
+            *open = None;
+        }
+        return;
+    }
+    let mut rest = content;
+    // a few levels of inner list marker are enough: the cheap strip below keeps
+    // each level O(1), where list_marker's thematic-break scan would walk the
+    // whole line and make a deep chain of `- ` quadratic
+    for _ in 0..4 {
+        let (ind, k) = lead(rest);
+        if ind >= 4 || k >= rest.len() {
+            return;
+        }
+        let t = &rest[k..];
+        if t[0] == b'<' {
+            if let Some(end) = html::open_end(t) {
+                if !html::open_end_hit(&end, t) {
+                    *open = Some(end);
+                }
+            }
+            return;
+        }
+        let skip = match t[0] {
+            b'-' | b'*' | b'+' if matches!(t.get(1), Some(b' ' | b'\t')) => 1,
+            b'0'..=b'9' => {
+                let d = byte_run_digits(t);
+                if d <= 9
+                    && matches!(t.get(d), Some(b'.' | b')'))
+                    && matches!(t.get(d + 1), Some(b' ' | b'\t'))
+                {
+                    d + 1
+                } else {
+                    return;
+                }
+            }
+            _ => return,
+        };
+        rest = &t[skip..];
     }
 }
