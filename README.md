@@ -123,16 +123,15 @@ instead of a crash:
   timeouts. about 30 of the 36 distinct raw-HTML disagreements are cmark
   quirks that contradict the spec text (`<!----->`, `<!--<!x>`, `<???>`).
 - the review kit in `review/` is what the numbers above come from: 293
-  golden cases (every minimized reproducer found so far, 3 still known
-  open), the differential fuzz, the pathological shapes, and a guard that
+  golden cases (every minimized reproducer found so far, none still
+  known open), the differential fuzz, the pathological shapes, and a guard that
   proves a comment-only edit changed no code. see `review/README.md`.
 
-known differences, all rare: three html blocks at the end of a list item
-keep cmark's trailing blank line only in cmark; an empty ordered item
-followed by a tab-indented `1.`; a definition right after an indented code
-line or as the first content of an empty item; a literal 0x01 byte in the
-input can collide with the internal lazy-line marker. the history of what
-review rounds found and fixed is in `REVIEW.md`.
+known differences, all rare: an empty ordered item followed by a tab-indented
+`1.` (cmark makes it code); a definition as the first content of an empty
+item; a literal 0x01 byte in the input can collide with the internal
+lazy-line marker. the history of what review rounds found and fixed is in
+`REVIEW.md`.
 
 ## speed
 
