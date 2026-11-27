@@ -8,9 +8,9 @@ core crate.
 ```
                       fastmd   pulldown-cmark   md4c    cmark (C)   comrak
 posts  (44 KB)         ~24us        ~55us          -         -          -
-spec   (205 KB)       ~445us       ~555us          -         -          -
-posts  x60 (2.6 MB)    5.8ms          -          8.0ms     14.4ms     15.9ms
-spec   x60 (12 MB)     38ms           -          53ms      110ms      435ms
+spec   (205 KB)       ~465us       ~555us          -         -          -
+posts  x60 (2.6 MB)    6.1ms          -          8.1ms     14.5ms     16.2ms
+spec   x60 (12 MB)     39ms           -          53ms      111ms      436ms
 ```
 
 (see [speed](#speed) for how these were measured; md4c is lenient and not
@@ -58,10 +58,13 @@ payloads (dest/title) come from a pool that recycles its boxes, and text
 runs, delimiter runs and emphasis matches allocate nothing.
 
 reference definitions can come after their use, so the first reference the
-block stage cannot resolve triggers one scan of the whole document for
-definitions. that scan (`refs.rs`) is a heuristic second reading of the
-block structure and the least tidy part of the crate: most bugs found in
-review lived there.
+block stage cannot resolve triggers a dry run of the block parser over the
+rest of the document with the inline work switched off (and the output of
+code and html blocks skipped). it uses the same code as the real pass, so
+the definitions it finds are exactly the ones the real pass would consume;
+an earlier version re-read the block structure with a separate heuristic
+scan, which was where most review bugs lived. documents whose references
+all come after their definitions never pay for the dry run.
 
 ## output policy
 
@@ -115,7 +118,7 @@ instead of a crash:
   raw-HTML token fuzz and the `shapes_scale_linearly` timing guard.
 - against `cmark 0.31.2 --unsafe`: every corpus file is byte-identical. a
   differential fuzz over 44,000 generated documents (`review/fuzz.sh`)
-  agrees on 99.1-99.7% of inputs on the standard generators, 98.7% on
+  agrees on 99.1-99.7% of inputs on the standard generators, 98.9% on
   forward references and 95.0% on raw HTML, with no panics and no
   timeouts. about 30 of the 36 distinct raw-HTML disagreements are cmark
   quirks that contradict the spec text (`<!----->`, `<!--<!x>`, `<???>`).
@@ -139,7 +142,7 @@ three runs within 0.5% of each other; expect more drift on a busy machine):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~445us | ~555us         | 1.25x   |
+| spec (205 KB) | ~465us | ~555us         | 1.2x    |
 | readme (3 KB) | ~4.0us | ~7.3us         | 1.8x    |
 | posts (44 KB) | ~24us  | ~55us          | 2.3x    |
 
