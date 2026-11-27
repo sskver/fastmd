@@ -668,6 +668,15 @@ fn a_lazy_line_keeps_its_two_trailing_spaces_as_a_hard_break() {
 }
 
 #[test]
+fn an_indented_marker_under_a_wide_item_is_lazy_text_not_a_setext_underline() {
+    // `    -` is 4 columns in, short of the item's content column 5: it cannot
+    // be code or a new item while the paragraph is open, so it continues it
+    check("  -  a\n    -", "<ul>\n<li>a\n-</li>\n</ul>");
+    check("  -  a\n    1.", "<ul>\n<li>a\n1.</li>\n</ul>");
+    check("  -  \u{1}\n    -", "<ul>\n<li>\u{1}\n-</li>\n</ul>");
+}
+
+#[test]
 fn an_empty_item_takes_an_indented_marker_as_a_sibling() {
     // an item whose marker line was empty holds no content, so nothing can nest
     // inside it and a marker at its content column is the next item of the same

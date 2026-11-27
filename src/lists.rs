@@ -298,8 +298,9 @@ impl Converter<'_> {
                 let r = &line[k..];
                 // lazy paragraph continuation: text that cannot start a new
                 // block at this level keeps the item's paragraph open; a line
-                // indented 4+ past the list column can only be lazy text
-                if last_was_para && (!starts_block(r) || ind.saturating_sub(list_col) >= 4) {
+                // indented 4+ columns can only be indented code, which cannot
+                // interrupt a paragraph, so it is lazy text
+                if last_was_para && (!starts_block(r) || ind >= 4) {
                     *pos = after;
                     let item = &mut self.itembuf;
                     if starts_block(r) {

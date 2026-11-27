@@ -2118,6 +2118,20 @@
    "markdown": "- a\nb  \nc\n",
    "status": "match",
    "expected": "<ul>\n<li>a\nb<br />\nc</li>\n</ul>\n"
+  },
+  {
+   "id": "r9-lazy-marker-under-wide-item",
+   "finding": "R9-wide-item-lazy",
+   "markdown": "  -  a\n    -\n",
+   "status": "match",
+   "expected": "<ul>\n<li>a\n-</li>\n</ul>\n"
+  },
+  {
+   "id": "r9-lazy-ordered-under-wide-item",
+   "finding": "R9-wide-item-lazy",
+   "markdown": "  -  a\n    1.\n",
+   "status": "match",
+   "expected": "<ul>\n<li>a\n1.</li>\n</ul>\n"
   }
  ]
 }
