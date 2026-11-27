@@ -2,7 +2,12 @@
 name = "fastmd"
 version = "0.1.0"
 edition = "2021"
-description = "Fast pragmatic markdown to html converter"
+description = "Fast CommonMark 0.31.2 markdown to html converter with opt-in GFM tables and task lists and cmark's safe output"
+license = "MIT"
+readme = "README.md"
+keywords = ["markdown", "commonmark", "html", "gfm", "parser"]
+categories = ["text-processing", "parser-implementations"]
+exclude = ["/logo", "/scripts", "/review", "/flake.nix", "/flake.lock", "/REVIEW.md", "/.github"]
 
 [dependencies]
 
