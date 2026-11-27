@@ -217,8 +217,13 @@ impl Converter<'_> {
             }
             let rest = &line[k..];
             // anything that starts a block ends the table (a table is not an
-            // open paragraph, so nothing is barred from interrupting it)
-            if line[0] == LAZY || starts_block(rest) || (rest[0] == b'<' && html::starts_html_block(rest)) {
+            // open paragraph, so nothing is barred from interrupting it);
+            // so does a footnote definition, extension notwithstanding
+            if line[0] == LAZY
+                || starts_block(rest)
+                || (rest[0] == b'<' && html::starts_html_block(rest))
+                || (self.footnotes && footnotes::fn_def_label(rest).is_some())
+            {
                 break;
             }
             cells(line, &mut spans);

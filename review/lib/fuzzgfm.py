@@ -16,6 +16,8 @@ TABLE_TOK = ["|", "|", "|", "-", "--", "---", ":", ":-", "-:", ":-:", " ", " ", 
              "a", "b", "foo", "x y", "1", "\\|", "\\", "`", "`a|b`", "*", "**", "_", "[x]", "[x]: /u", "<b>", "&amp;",
              "> ", "- ", "* ", "1. ", "2. ", "# ", "    ", "```", "<div>", "<span>", "===", "***", "  - ", "   > ",
              "- [ ] ", "- [x] ", "[ ] ", "[x] ", "[X] ", "1. [ ] ", "[ ]", "[x]"]
+if "footnotes" in EXT:
+    TABLE_TOK += ["[^a]", "[^b]", "[^a]:", "[^b]: n\n", "[^]", "[^ ]", "[^a\\]b]", "[^a](", " [^c]: def\n", "[^c]"]
 # structured: a header row, a delimiter row and a few body rows with random noise
 CELL = ["a", "b", "foo", " ", "`x`", "*e*", "\\|", "", "x y", "[x]", "&amp;", "<b>c</b>"]
 DELIM = ["-", "--", "---", ":-", "-:", ":-:", " - ", " :-: ", ":--", "--:", "- -", "-:-", "x", ""]
@@ -64,10 +66,45 @@ def tasks():
     return "\n".join(lines) + random.choice(["", "\n"])
 
 
+FN_LAB = ["a", "b", "c", "UPPER", "a-b_c", "d1", "e f", "", "x\\]y", "z"]
+FN_BODY = ["note.", "note with [^{L}] ref", "*emph* note", "`c` n", "<b>h</b>", "",
+           "see [^{L}] and [^{L}] twice", "a  ", "note\\]", '[^"]: def-like', "text [^"]
+FN_CONT = ["    cont para", "  two space", "lazy line", "", "    - list", "    ```",
+           "        code", "\t tab cont", ">    quote cont", "    [^{L}]: nested def"]
+
+
+def footnotes():
+    labs = [random.choice(FN_LAB) for _ in range(random.randint(1, 4))]
+    def fill(s):
+        while "[^{L}]" in s:
+            s = s.replace("[^{L}]", "[^" + random.choice(labs) + "]", 1)
+        return s
+    lines = []
+    for _ in range(random.randint(1, 8)):
+        r = random.random()
+        if r < 0.35:
+            refs = "".join("[^" + random.choice(labs) + "]" for _ in range(random.randint(1, 2)))
+            lines.append(random.choice(["text ", "a ", "", "# h ", "- item ", "1. it ", "> q ", "![i", "![a "]) + refs + random.choice(["", " more", "]", "](u)", ".", " [^" + random.choice(labs) + "]"]))
+        elif r < 0.65:
+            lines.append("[^" + random.choice(labs) + "]: " + fill(random.choice(FN_BODY)))
+            for _ in range(random.randint(0, 2)):
+                if random.random() < 0.5:
+                    lines.append(fill(random.choice(FN_CONT)))
+        elif r < 0.8:
+            lines.append("")
+        else:
+            lines.append(random.choice(["# h [^" + random.choice(labs) + "]", "- [ ] t [^" + random.choice(labs) + "]",
+                                        "|a|b|\n|-|-|\n|c[^" + random.choice(labs) + "]|d|", "    code [^a]",
+                                        "```\n[^a]: not a def\n[^a]\n```", "<div>x</div>", "[x]: /u\n[^x]"]))
+    return "\n".join(lines) + random.choice(["", "\n", "\n\nafter"])
+
+
 def gen(seed, mode):
     random.seed(seed)
     if mode == "task":
         return [tasks() for _ in range(N)]
+    if mode == "fn":
+        return [footnotes() for _ in range(N)]
     if mode == "tok":
         return ["".join(random.choice(TABLE_TOK) for _ in range(random.randint(2, 30))) for _ in range(N)]
     return [structured() for _ in range(N)]
@@ -114,7 +151,10 @@ def minimize(md):
 
 
 total_bad = 0
-for name, seed, mode in [("gfm-tok", 101, "tok"), ("gfm-structured", 102, "str"), ("gfm-structured2", 103, "str"), ("gfm-tasks", 104, "task")]:
+SETS = [("gfm-tok", 101, "tok"), ("gfm-structured", 102, "str"), ("gfm-structured2", 103, "str"), ("gfm-tasks", 104, "task")]
+if "footnotes" in EXT:
+    SETS += [("gfm-footnotes", 105, "fn"), ("gfm-footnotes2", 106, "fn")]
+for name, seed, mode in SETS:
     cases = gen(seed, mode)
     bad = [c for c in cases if not ok(c)]
     total_bad += len(bad)

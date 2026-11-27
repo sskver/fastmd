@@ -72,8 +72,8 @@ all come after their definitions never pay for the dry run.
 
 ## GFM extensions
 
-`--gfm` (or `Options::tables` and `Options::tasklists`) adds two extensions,
-rendered like cmark-gfm 0.29:
+`--gfm` (or `Options::tables`, `Options::tasklists` and `Options::footnotes`
+one by one) adds three extensions, rendered like cmark-gfm 0.29:
 
 - pipe tables: `<th align="...">`, short rows padded, long rows cut, `\|` for a
   pipe in a cell, a table ends at a blank line or the next block
@@ -82,13 +82,35 @@ rendered like cmark-gfm 0.29:
   contains `[x]` anywhere, nothing after the box makes the item behave like an
   empty one, and an item that opens on the same line as another marker, or sits
   in a blockquote, gets no box
+- footnotes: `[^label]` references and `[^label]: body` definitions collected
+  into a `<section class="footnotes" data-footnotes>` at the end of the
+  document, numbered by first reference, with `fnref-label-K` ids and `↩`
+  backrefs spliced into each note's last paragraph. the cmark-gfm quirks are
+  reproduced on purpose: labels may not contain whitespace (the published GFM
+  spec says otherwise) but may contain `[`, matching is case-insensitive while
+  ids keep the definition's case, a reference immediately followed by a
+  *parsable* `(` link tail is a link instead, an unreferenced note is dropped
+  but its body is still parsed (references inside it get numbers, and a note
+  they point at renders in the section even when nothing else uses it), a
+  shadowed duplicate definition's body is parsed for the same side effects,
+  definitions can interrupt paragraphs, tables and even lazy blockquote
+  lines, and note bodies continue on 4-space-indented or lazy paragraph lines
+  with fence state deciding what "lazy" means
 
-`review/fuzzgfm.sh` compares both with cmark-gfm on generated inputs: 99.97%
-agreement on 24000 (inputs where plain fastmd already differs from plain
-cmark-gfm because that is the older 0.29 spec are skipped). the known
-differences are a table header that is itself a lazy continuation line and a
-few exotic blank-checkbox combinations. strikethrough was always on;
-footnotes are not implemented.
+`review/fuzzgfm.sh` compares all three with cmark-gfm on generated inputs
+(`GFM_EXT=table,tasklist,footnotes` turns everything on both sides): 99.97%
+agreement on 24000 for the table and task list generators, and 97.8% / 97.3%
+on 4000+4000 inputs from the two footnote generators, which are deliberately
+adversarial (empty labels, labels with backslashes, brackets or newlines,
+definitions adjacent to table delimiter rows). the structured sets stay at
+100% with footnotes enabled. inputs where plain fastmd already differs from
+plain cmark-gfm because that is the older 0.29 spec are skipped. the known
+differences are a table header that is itself a lazy continuation line, a
+definition line used as a table header (`[a]:` on the line above `|-|`:
+cmark-gfm's table scanner claims it before the definition scan reads its
+next-line destination), a reference whose label spans a newline, note bodies
+continued at the definition's own content column, and a few exotic
+blank-checkbox combinations. strikethrough was always on.
 
 ## limits
 
@@ -129,11 +151,12 @@ instead of a crash:
   of the 36 distinct raw-HTML disagreements are cmark quirks that contradict
   the spec text (`<!----->`, `<!--<!x>`, `<???>`). with `FUZZ_SAFE=1` the same
   generators are compared with cmark's default safe output.
-- against cmark-gfm 0.29: `review/fuzzgfm.sh` (tables and task lists) agrees on
-  99.97% of 24000 generated inputs. inputs where plain fastmd already differs
-  from plain cmark-gfm are skipped, because cmark-gfm follows the older 0.29
-  spec. known differences: a table header that is itself a lazy continuation
-  line, and a few exotic combinations of a checkbox with nothing after it.
+- against cmark-gfm 0.29: `review/fuzzgfm.sh` (tables, task lists and
+  footnotes) agrees on 99.97% of 24000 generated inputs for tables and task
+  lists, and 97.8% / 97.3% on 8000 inputs from the two adversarial footnote
+  generators. inputs where plain fastmd already differs from plain cmark-gfm
+  are skipped, because cmark-gfm follows the older 0.29 spec. known
+  differences: see the GFM extensions section above.
 - the test kit in `review/` is what the numbers above come from: 300
   golden cases (every minimized reproducer found so far, none still known
   open), the differential fuzzes, the pathological shapes, and a guard that
@@ -227,6 +250,7 @@ cargo test --release           # unit + safety + spec + real-post difftests
 cargo clippy --release --all-targets
 review/run_cases.sh            # golden cases against cmark
 FUZZ_N=4000 review/fuzz.sh <base-commit>   # differential fuzz, lists inputs newly wrong
+GFM_EXT=table,tasklist,footnotes FUZZ_N=4000 review/fuzzgfm.sh  # extensions vs cmark-gfm
 review/patho.sh                # slow and crashing shapes
 cargo bench --bench convert    # vs pulldown-cmark
 scripts/bench.sh cargo bench --bench convert   # same, on quiet cores (see below)

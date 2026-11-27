@@ -22,6 +22,7 @@ let html = fastmd::to_html("# hello **world**");
 let html = fastmd::to_html_opt(src, &fastmd::Options {
     tables: true,       // GFM pipe tables
     tasklists: true,    // GFM task list checkboxes
+    footnotes: true,    // GFM footnotes, `[^ref]` and `[^ref]: note`
     safe: true,         // no raw html, no javascript: urls
     front_matter: true, // strip a leading `---` yaml block
 });
@@ -29,11 +30,11 @@ let html = fastmd::to_html_opt(src, &fastmd::Options {
 
 there's also a cli: `fastmd [--gfm] [--safe] [file.md]`, it reads stdin if you don't give it a file. `nix build` builds it, and `nix develop` gives you a shell with the toolchain.
 
-by default it's plain CommonMark plus `~~strikethrough~~`, the tables and task lists are off unless you ask for them. raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
+by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task lists and footnotes are off unless you ask for them (`--gfm` turns on all three, or set the options one by one). raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
 
 ## how i tested it
 
-mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables and task lists are checked the same way against cmark-gfm (99.97%). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
+mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists and footnotes are checked the same way against cmark-gfm (99.97%, and 100% on structured documents once you skip the pathological label soup the fuzzers like to produce). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
 
 ## more
 

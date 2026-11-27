@@ -15,7 +15,13 @@ fn main() {
         std::io::stdin().read_to_string(&mut buf).unwrap();
         buf
     };
-    let opt = fastmd::Options { tables: gfm, tasklists: gfm, safe, ..Default::default() };
+    let opt = fastmd::Options {
+        tables: gfm,
+        tasklists: gfm,
+        footnotes: gfm,
+        safe,
+        ..Default::default()
+    };
     let html = fastmd::to_html_opt(&src, &opt);
     let stdout = std::io::stdout();
     let mut w = stdout.lock();

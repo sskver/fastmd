@@ -68,6 +68,25 @@ pub(crate) fn opens_with_def(content: &[u8]) -> bool {
     indent < 4 && line.get(k) == Some(&b'[') && refs::parse_def_at(content, i).is_some()
 }
 
+/// true if any unmarked line of the content opens a footnote definition:
+/// those interrupt a paragraph, so such content is not one paragraph and
+/// must go through blocks(), which consumes the definition
+pub(crate) fn fn_def_inside(content: &[u8]) -> bool {
+    let mut i = 0;
+    while i < content.len() {
+        let le = line_end(content, i);
+        let line = &content[i..le];
+        if line.first() != Some(&LAZY) {
+            let (ind, k) = lead(line);
+            if ind < 4 && footnotes::fn_def_label(&line[k..]).is_some() {
+                return true;
+            }
+        }
+        i = if le < content.len() { le + 1 } else { le };
+    }
+    false
+}
+
 /// is the item content exactly one paragraph (leading/trailing blanks ok)?
 pub(crate) fn is_single_paragraph(content: &[u8]) -> bool {
     let mut i = skip_blank_lines(content, 0);
@@ -407,7 +426,10 @@ impl Converter<'_> {
         // block at this level keeps the item's paragraph open; a line
         // indented 4+ columns can only be indented code, which cannot
         // interrupt a paragraph, so it is lazy text
-        if last_was_para && (!starts_block(r) || ind >= 4) {
+        if last_was_para
+            && (!starts_block(r) || ind >= 4)
+            && !(self.footnotes && ind < 4 && footnotes::fn_def_label(r).is_some())
+        {
             *pos = after;
             let item = &mut self.itembuf;
             // a line that looks like a block start, a setext underline or a table
@@ -442,7 +464,12 @@ impl Converter<'_> {
             return;
         }
         let after_box = &content[task.map_or(0, |t| t.1)..];
-        if !loose && is_single_paragraph(content) && !opens_with_def(after_box) && !(self.tables && tables::has_delim_line(content)) {
+        if !loose
+            && is_single_paragraph(content)
+            && !opens_with_def(after_box)
+            && !(self.footnotes && fn_def_inside(after_box))
+            && !(self.tables && tables::has_delim_line(content))
+        {
             self.inline(content[task.map_or(0, |t| t.1)..].trim_ascii());
         } else {
             // cmark puts a newline after <li> unless the item opens with a

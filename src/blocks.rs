@@ -93,12 +93,35 @@ impl Converter<'_> {
 
             // link reference definition: consumed, renders as nothing,
             // and feeds the reference map for any later use
+            // link reference definition: consumed, renders as nothing,
+            // and feeds the reference map for any later use
             if indent < 4 && rest[0] == b'[' {
-                if let Some((label, def, end)) = refs::parse_def_at(src, ls) {
-                    let key = refs::normalize(&label);
-                    self.refs.entry(key).or_insert(std::rc::Rc::new(def));
-                    pos = end;
-                    def_end = end;
+                // with footnotes on, a `[^` line tries the footnote scanner
+                // first; a candidate it rejects (whitespace, empty, over-long
+                // label) still gets its chance as a link definition
+                let mut consumed = false;
+                if self.footnotes && rest.get(1) == Some(&b'^') && self.depth < MAX_DEPTH {
+                    if let Some(end) = self.footnote_def(src, ls) {
+                        pos = end;
+                        // a footnote definition is a container, not a
+                        // paragraph fragment: unlike a link definition it
+                        // leaves no open paragraph behind, so the next line
+                        // gets its normal block dispatch (cmark-gfm: `[^a]:t`
+                        // followed by `-` starts an empty list)
+                        def_end = usize::MAX;
+                        consumed = true;
+                    }
+                }
+                if !consumed {
+                    if let Some((label, def, end)) = refs::parse_def_at(src, ls) {
+                        let key = refs::normalize(&label);
+                        self.refs.entry(key).or_insert(std::rc::Rc::new(def));
+                        pos = end;
+                        def_end = end;
+                        consumed = true;
+                    }
+                }
+                if consumed {
                     continue;
                 }
             }
@@ -279,12 +302,16 @@ impl Converter<'_> {
                 let content = &self.scratch[m2..self.scratch.len() - 1];
                 last_was_para = self.para_state(content, &self.scratch[mark..m2], last_was_para, &mut in_table);
             } else if last_was_para
-                && (i2 >= 4 || !starts_block(&l2[k2..]))
+                && (i2 >= 4
+                    || (!starts_block(&l2[k2..])
+                        && !(self.footnotes
+                            && footnotes::fn_def_label(&l2[k2..]).is_some())))
             {
                 // lazy continuation: plain text keeps the quote open
-                // (an open paragraph beats indented code); the lazy marker
-                // marks it - lazy lines can't be setext underlines. a
-                // line already marked deeper keeps one marker
+                // (an open paragraph beats indented code); a footnote
+                // definition line is claimed by the extension, not lazy;
+                // the lazy marker marks it - lazy lines can't be setext
+                // underlines. a line already marked deeper keeps one marker
                 *pos = after;
                 let (ltext, _) = strip_lazy_marker(&l2[k2..]);
                 self.scratch.push(LAZY);
@@ -366,6 +393,14 @@ impl Converter<'_> {
                 if !lazy && self.scratch.len() > mark && is_setext_underline(rest) {
                     setext = rest[0];
                     *pos = if le < n { le + 1 } else { le };
+                    break;
+                }
+                // a footnote definition interrupts a paragraph (cmark-gfm);
+                // a link definition may not
+                if self.footnotes
+                    && self.depth < MAX_DEPTH
+                    && footnotes::fn_def_label(rest).is_some()
+                {
                     break;
                 }
                 if starts_block(rest) && !interrupts_paragraph(rest) {

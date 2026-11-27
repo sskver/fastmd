@@ -7,6 +7,7 @@
 mod blocks;
 mod classify;
 mod entities;
+mod footnotes;
 mod html;
 mod inline;
 mod lines;
@@ -35,6 +36,10 @@ pub struct Options {
     /// GFM task list items (`- [ ] todo`, `- [x] done`) render a disabled
     /// checkbox. off by default
     pub tasklists: bool,
+    /// GFM footnotes: `[^label]` references and `[^label]: body` definitions
+    /// collected into a `<section class="footnotes">` at the end of the
+    /// document, as cmark-gfm renders them. off by default
+    pub footnotes: bool,
     /// cmark's default "safe" output, for untrusted input: raw HTML is replaced
     /// by `<!-- raw HTML omitted -->` and a link, image or autolink whose
     /// destination starts with `javascript:`, `vbscript:`, `file:` or `data:`
@@ -87,11 +92,13 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     c.tables = opt.tables;
     c.tasklists = opt.tasklists;
     c.safe = opt.safe;
+    c.footnotes = opt.footnotes;
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
     c.scanned = !may_have_defs(body);
     c.blocks(body);
+    c.render_footnotes();
     // every consumer strips the marker before text reaches the output (the
     // fuzz corpus never saw one leak); 0xFF in a String would be invalid UTF-8
     debug_assert!(!c.out.as_bytes().contains(&LAZY));
@@ -181,6 +188,11 @@ struct Converter<'a> {
     tables: bool,
     /// GFM task list items are on
     tasklists: bool,
+    /// GFM footnotes are on
+    footnotes: bool,
+    /// footnote definitions, references and numbering; allocated only when
+    /// the extension is on
+    fns: Option<Box<footnotes::Fns>>,
     /// safe output: no raw HTML, no dangerous URLs
     safe: bool,
     /// the first line of the buffer blocks() is about to parse is the same
@@ -239,6 +251,8 @@ impl<'a> Converter<'a> {
             in_tight: false,
             tables: false,
             tasklists: false,
+            footnotes: false,
+            fns: None,
             safe: false,
             in_quote: 0,
             line_shared: false,

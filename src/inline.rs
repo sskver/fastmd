@@ -206,7 +206,7 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
 
 const ESC_SET: [u8; 4] = *b"&<>\"";
 const NL: [u8; 1] = *b"\n";
-const RP: [u8; 1] = *b")";
+pub(crate) const RP: [u8; 1] = *b")";
 const LT: [u8; 1] = *b"<";
 
 /// first byte equal to `needle` or at or below 0x20, the terminator set
@@ -393,9 +393,10 @@ enum Kind {
     Autolink, // autolink inner t[s..e]
     Link,     // children are nodes[oi+1..e], payload dest/title
     Image,    // children are nodes[oi+1..e], payload dest/title
-    Soft, // soft line break
-    Br,   // hard line break
-    Open, // literal '[' or '![', n = is_image
+    Soft,  // soft line break
+    Br,    // hard line break
+    Open,  // literal '[' or '![', n = is_image
+    FnRef, // resolved footnote reference: the sup markup rides in pay.dest
 }
 
 /// one resolved emphasis pair: the closer node index and which wrapper to emit
@@ -530,6 +531,15 @@ fn recycle(
     let (mut i, mut hi) = (lo, hi);
     loop {
         while i < hi {
+            if nodes[i].k == Kind::FnRef {
+                // footnote refs carry their markup in a pool box too
+                if let Some(mut p) = nodes[i].pay.take() {
+                    p.dest.clear();
+                    pool.push(p);
+                }
+                i += 1;
+                continue;
+            }
             if matches!(nodes[i].k, Kind::Link | Kind::Image) {
                 let ce = nodes[i].e as usize;
                 if let Some(mut p) = nodes[i].pay.take() {
@@ -720,16 +730,45 @@ impl Converter<'_> {
                     ts = i;
                 }
                 b'[' => {
+                    // a footnote reference is not a bracket at all: it
+                    // resolves against the definition map and emits its sup
+                    // markup; anything else (bad label, `](`, unknown label)
+                    // falls through to the link machinery
+                    let fr = if self.footnotes && t.get(i + 1) == Some(&b'^') {
+                        self.footnote_ref(t, i)
+                    } else {
+                        crate::footnotes::FnScan::NotCandidate
+                    };
                     if i > ts {
                         out.push(N::new(Kind::Text, ts, i));
                     }
-                    if let Some(&top) = brackets.last() {
-                        out[top].set_after(true);
+                    match fr {
+                        crate::footnotes::FnScan::Sup(markup, next) => {
+                            let mut nd = N::new(Kind::FnRef, i, next);
+                            let mut p = N::new_pay(&mut self.paypool);
+                            p.dest.extend_from_slice(markup.as_bytes());
+                            nd.pay = Some(p);
+                            out.push(nd);
+                            i = next;
+                            ts = i;
+                        }
+                        crate::footnotes::FnScan::Raw(next) => {
+                            // unknown label: the whole candidate is literal
+                            // source text, the scanner claimed the bracket
+                            out.push(N::new(Kind::Text, i, next));
+                            i = next;
+                            ts = i;
+                        }
+                        crate::footnotes::FnScan::NotCandidate => {
+                            if let Some(&top) = brackets.last() {
+                                out[top].set_after(true);
+                            }
+                            brackets.push(out.len());
+                            out.push(N::new(Kind::Open, i, i + 1));
+                            i += 1;
+                            ts = i;
+                        }
                     }
-                    brackets.push(out.len());
-                    out.push(N::new(Kind::Open, i, i + 1));
-                    i += 1;
-                    ts = i;
                 }
                 b']' => {
                     if i > ts {
@@ -946,7 +985,7 @@ impl Converter<'_> {
     /// dry run of the block parser over the rest of the document, with the
     /// inline work switched off: it leaves exactly the definitions the real
     /// pass will consume, in document order
-    fn collect_defs(&mut self) {
+    pub(crate) fn collect_defs(&mut self) {
         let doc = &self.doc[self.consumed..];
         let mut c = Converter::new(0, refs::Map::default(), doc);
         c.collect = true;
@@ -954,13 +993,34 @@ impl Converter<'_> {
         c.tables = self.tables;
         c.tasklists = self.tasklists;
         c.safe = self.safe;
+        c.footnotes = self.footnotes;
         c.blocks(doc);
         for (k, v) in c.refs {
             self.refs.entry(k).or_insert(v);
         }
+        // footnote placeholders found ahead of us: definitions behind us
+        // were already registered by blocks() as it consumed them, and the
+        // real pass fills these in when it reaches them
+        if let Some(cf) = c.fns.take() {
+            let fns = self.fns.get_or_insert_with(|| Box::new(crate::footnotes::Fns::new()));
+            for (key, idx) in cf.defs {
+                if !fns.defs.contains_key(&key) {
+                    let d = &cf.list[idx];
+                    fns.defs.insert(key, fns.list.len());
+                    fns.list.push(crate::footnotes::FnDef {
+                        clean: d.clean.clone(),
+                        body: String::new(),
+                        splice: 0,
+                        rendered: false,
+                        number: 0,
+                        occ: 0,
+                    });
+                }
+            }
+        }
     }
 
-    fn lookup_ref(&mut self, label: &[u8]) -> Option<std::rc::Rc<refs::Def>> {
+    pub(crate) fn lookup_ref(&mut self, label: &[u8]) -> Option<std::rc::Rc<refs::Def>> {
         let key = refs::normalize_into(label, &mut self.normbuf);
         if let Some(def) = self.refs.get(key) {
             return Some(def.clone());
@@ -1139,6 +1199,13 @@ impl Converter<'_> {
                 }
                 Kind::Soft => self.out.push('\n'),
                 Kind::Br => self.out.push_str("<br />\n"),
+                Kind::FnRef => {
+                    let p = nd.pay.take().unwrap();
+                    // SAFETY: the markup is built from String bytes, valid UTF-8
+                    self.out
+                        .push_str(unsafe { std::str::from_utf8_unchecked(&p.dest) });
+                    self.reclaim(p);
+                }
             }
             // open tags started at this node (outermost first)
             if nodes[i].k == Kind::Delim {
@@ -1235,6 +1302,9 @@ impl Converter<'_> {
                 // nesting level, which is quadratic on a chain of nested
                 // images, and cmark's render_plain is one flat pass too
                 Kind::Link | Kind::Image => {}
+                // a footnote reference in alt text counts (it resolved at
+                // scan time) but contributes nothing to the attribute
+                Kind::FnRef => {}
                 Kind::Soft | Kind::Br => self.out.push(' '),
             }
             i += 1;
@@ -1555,7 +1625,7 @@ fn code_bounds(t: &[u8], i: usize, close: usize) -> (usize, usize) {
 /// cmark's MAX_LINK_LABEL_LENGTH: a link label longer than this never
 /// matches, so the search for the closing bracket stops instead of
 /// running to the end of the input
-const MAX_LABEL: usize = 1000;
+pub(crate) const MAX_LABEL: usize = 1000;
 
 fn match_bracket(t: &[u8], i: usize, open: u8, close: u8, limit: usize) -> Option<usize> {
     let end = (i + limit).min(t.len());
@@ -1595,7 +1665,7 @@ fn match_bracket(t: &[u8], i: usize, open: u8, close: u8, limit: usize) -> Optio
 /// (dest, title, index past the closing ')') as borrowed slices
 type Tail<'a> = (&'a [u8], Option<&'a [u8]>, usize);
 
-fn parse_inline_tail(t: &[u8], pos: usize) -> Option<Tail<'_>> {
+pub(crate) fn parse_inline_tail(t: &[u8], pos: usize) -> Option<Tail<'_>> {
     let j = skip_ws(t, pos);
     let (dest, after_dest) = if t.get(j) == Some(&b')') {
         (&b""[..], j)
@@ -1681,7 +1751,7 @@ fn is_dangerous_url(d: &[u8]) -> bool {
 
 /// cmark-style URL output: decode character references, then
 /// percent-encode everything outside the URL-safe set
-fn encode_dest(out: &mut String, s: &[u8]) {
+pub(crate) fn encode_dest(out: &mut String, s: &[u8]) {
     let mut i = 0;
     while i < s.len() {
         // a run of bytes that go out as they are (all ASCII), copied whole
