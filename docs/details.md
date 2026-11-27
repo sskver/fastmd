@@ -211,8 +211,11 @@ the crate is not `forbid(unsafe)`; there are ten sites, each local:
   every slice is split at an ASCII boundary byte, so the UTF-8 invariant
   holds by construction.
 - SSE2 intrinsics in the byte-scan helpers of `inline.rs` (`simd_find`,
-  `simd_find_not` and `simd_find_stop`). all but `simd_find_stop` have an
-  exhaustive boundary test against the obvious byte loop.
+  `simd_find_not` and `simd_find_stop`). all three have an exhaustive
+  boundary test against the obvious byte loop, at every length, hit
+  position and start offset around the 16-byte block edges, and for
+  `simd_find_stop` at every byte value on the edges of its signed-compare
+  trick (0x20/0x21, 0x7f/0x80, 0xa0).
 - one raw small copy in `push_run` (overlapping loads and stores for runs
   up to 32 bytes), tested at every length.
 

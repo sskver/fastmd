@@ -1794,7 +1794,7 @@ fn has_uri_scheme(s: &[u8]) -> bool {
 
 #[cfg(test)]
 mod simd_tests {
-    use super::{simd_find, simd_find_not};
+    use super::{simd_find, simd_find_not, simd_find_stop};
 
     // the simd scanners are checked against the obvious byte loop at every
     // length and offset around the 16-byte block edges
@@ -1849,6 +1849,54 @@ mod simd_tests {
             for from in 0..=len {
                 let want = (from..len).find(|&k| s[k] == b'*').unwrap_or(len);
                 assert_eq!(simd_find(&s, from, *b"*"), want);
+            }
+        }
+    }
+
+    #[test]
+    fn simd_find_stop_matches_the_byte_loop_at_every_boundary() {
+        // stop bytes: the needle and control bytes; near-misses must NOT
+        // stop, and they sit exactly on the edges of the signed-compare
+        // trick (0x20/0x21 straddle the 0x20 test, 0x7f/0x80 straddle the
+        // sign flip, 0xa0 flips to the compare threshold itself,
+        // 0x3d/0x3f/0xbe are the needle plus and minus one, raw and flipped)
+        const NEEDLE: u8 = b'>';
+        for len in 0..=70usize {
+            for hit in 0..=len {
+                for c in [NEEDLE, 0x00, b'\n', 0x1f, 0x20, 0x21, 0x3d, 0x3f, 0x7f, 0x80, 0xa0, 0xbe, 0xff] {
+                    // hit == len means no special byte at all
+                    let mut s = vec![b'a'; len];
+                    if hit < len {
+                        s[hit] = c;
+                    }
+                    for from in 0..=len {
+                        let want = (from..len)
+                            .find(|&k| s[k] == NEEDLE || s[k] <= 0x20)
+                            .unwrap_or(len);
+                        assert_eq!(
+                            simd_find_stop(&s, from, NEEDLE),
+                            want,
+                            "stop len {len} byte {c:#04x} hit {hit} from {from}"
+                        );
+                    }
+                }
+            }
+        }
+        // needle and control bytes interleaved in the last partial block,
+        // which this scan has no overlapping tail load for
+        for len in 16..=48usize {
+            let s: Vec<u8> = (0..len)
+                .map(|k| match k % 5 {
+                    0 => NEEDLE,
+                    3 => b'\n',
+                    _ => b'x',
+                })
+                .collect();
+            for from in 0..=len {
+                let want = (from..len)
+                    .find(|&k| s[k] == NEEDLE || s[k] <= 0x20)
+                    .unwrap_or(len);
+                assert_eq!(simd_find_stop(&s, from, NEEDLE), want, "mixed len {len} from {from}");
             }
         }
     }
