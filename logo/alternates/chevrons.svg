@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <title>fastmd</title>
-  <rect width="256" height="256" rx="56" fill="#14161C"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="22">
-    <polyline points="62,76 112,128 62,180" stroke="#B6F23A" opacity=".35"/>
-    <polyline points="104,76 154,128 104,180" stroke="#B6F23A" opacity=".65"/>
-    <polyline points="146,76 196,128 146,180" stroke="#F4F1E8"/>
-  </g>
-</svg>
