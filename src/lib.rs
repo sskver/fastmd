@@ -32,21 +32,12 @@ pub struct Options {
 
 /// Convert markdown to html with options.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
-    // one pass over the input fixes up everything the rest of the pipeline
-    // refuses to special-case (skipped entirely when none of it is present):
-    // - CommonMark counts both \r\n and a lone \r as line endings, so
-    //   normalize to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD
-    // - the control bytes used for internal line markers are escaped: a
-    //   literal \x01 becomes \x01\x02 and a literal \x02 \x01\x03, so the
-    //   two-byte lazy-continuation marker \x01\x00 can never be text (NUL is
-    //   gone by then, mapped to U+FFFD above)
+    // CommonMark counts both \r\n and a lone \r as line endings, so normalize
+    // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
+    // pass finds out whether either is present, the rewrite only runs if so
     let b0 = src.as_bytes();
-    let needs = inline::any_cr_or_low(b0);
-    // the escape bytes are a rarer subset of those, so only look for them
-    // when the first pass found something
-    let esc = needs && inline::simd_find(b0, 0, [1, 2]) < b0.len();
     let owned;
-    let bytes = if needs {
+    let bytes = if inline::simd_find(b0, 0, [b'\r', 0]) < b0.len() {
         let mut v = Vec::with_capacity(src.len());
         let mut i = 0;
         while i < b0.len() {
@@ -60,16 +51,6 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
                 }
                 0 => {
                     v.extend_from_slice("\u{FFFD}".as_bytes());
-                    i += 1;
-                }
-                1 => {
-                    v.push(1);
-                    v.push(2);
-                    i += 1;
-                }
-                2 => {
-                    v.push(1);
-                    v.push(3);
                     i += 1;
                 }
                 c => {
@@ -94,63 +75,20 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // already consumed
     c.scanned = !may_have_defs(body);
     c.blocks(body);
-    // the fold-back pass runs when the input carried bytes that need it, or
-    // when a lazy marker leaked into the output (an item that is one tight
-    // paragraph renders its buffer straight to inline(), markers and all). the
-    // second case costs one SSE2 pass over the output, so it is only looked
-    // for when the first did not fire, and only if blocks() wrote a marker
-    if esc || (c.lazy_marked && inline::simd_find(c.out.as_bytes(), 0, [1u8; 1]) < c.out.len()) {
-        unmark(&mut c.out);
-    }
+    // every consumer strips the marker before text reaches the output (the
+    // fuzz corpus never saw one leak); 0xFF in a String would be invalid UTF-8
+    debug_assert!(!c.out.as_bytes().contains(&LAZY));
     c.out
 }
 
-/// reverse the input escaping: \x01\x02 -> \x01, \x01\x03 -> \x02, and a
-/// \x01\x00 lazy marker that reached the output is dropped. destinations are
-/// the one place these bytes get percent-encoded before this pass runs, so
-/// refs::unescape_into folds the pairs back at encoding time instead
-fn unmark(out: &mut String) {
-    let bytes = std::mem::take(out).into_bytes();
-    let mut v = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 1 && i + 1 < bytes.len() {
-            match bytes[i + 1] {
-                0 => {
-                    i += 2; // leaked lazy marker
-                    continue;
-                }
-                2 => {
-                    v.push(1);
-                    i += 2;
-                    continue;
-                }
-                3 => {
-                    v.push(2);
-                    i += 2;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        // a top-level line-start \x01 with no escape byte behind it is a
-        // leaked lazy marker
-        if bytes[i] == 1 && (i == 0 || bytes[i - 1] == b'\n') {
-            i += 1;
-            continue;
-        }
-        v.push(bytes[i]);
-        i += 1;
-    }
-    *out = String::from_utf8(v).expect("output was valid utf8");
-}
+/// marks a lazy continuation line in internal buffers. 0xFF never occurs in
+/// UTF-8, and the input is a &str, so no document can contain it
+pub(crate) const LAZY: u8 = 0xFF;
 
-/// a leading \x01\x00 marks a lazy continuation line in internal buffers.
-/// the pair is unambiguous: the document has no NUL bytes left (they
-/// became U+FFFD) and a literal \x01 was escaped to \x01\x02
+/// a leading LAZY byte marks a lazy continuation line in internal buffers
 fn strip_lazy_marker(line: &[u8]) -> (&[u8], bool) {
-    if line.starts_with(b"\x01\x00") {
-        (&line[2..], true)
+    if line.first() == Some(&LAZY) {
+        (&line[1..], true)
     } else {
         (line, false)
     }
@@ -236,9 +174,6 @@ struct Converter<'a> {
     /// container nesting depth of the blocks() recursion; capped so a
     /// pathological input cannot overflow the stack (see MAX_DEPTH)
     depth: u32,
-    /// set when a \x01\x00 lazy marker was written to an internal buffer, so
-    /// the output only gets scanned for a leaked one if that happened
-    lazy_marked: bool,
     /// absolute visual column of column 0 of the buffer blocks() is working
     /// on: nested item and quote buffers are stripped copies, so a tab stop
     /// after a marker has to be computed against this, not against the copy
@@ -275,7 +210,6 @@ impl<'a> Converter<'a> {
             collect: false,
             scanned: false,
             depth: 0,
-            lazy_marked: false,
             base: 0,
         }
     }

@@ -530,9 +530,7 @@ fn raw_html_terminators_may_live_on_a_later_line() {
 
 #[test]
 fn control_bytes_in_destinations_survive() {
-    // the marker-escape scheme must not leak into percent-encoded URLs:
-    // destinations fold the escape pairs back before encoding, so a literal
-    // \x01 stays %01 and \x02 stays %02
+    // control bytes in a destination are percent-encoded like any other
     check("[a](<\x01b>)", "<p><a href=\"%01b\">a</a></p>");
     check("[c](\x02)", "<p><a href=\"%02\">c</a></p>");
     check("[d](\x01)", "<p><a href=\"%01\">d</a></p>");
@@ -540,15 +538,13 @@ fn control_bytes_in_destinations_survive() {
     check("a\u{3}b", "<p>a\u{3}b</p>");
     // lazy markers still strip, and a literal line-start control byte survives
     check("a\n\x01# b", "<p>a\n\u{1}# b</p>");
-    // the lazy marker is the two-byte pair \x01\x00, so a lazy continuation that
-    // itself begins with a raw control byte is no escape pair: the marker strips
-    // and the byte survives, exactly as cmark renders it
+    // the lazy marker is 0xFF, which no &str holds, so a lazy continuation that
+    // itself begins with a raw control byte keeps it, exactly as cmark renders it
     check("> a\n\x03b", "<blockquote>\n<p>a\n\u{3}b</p>\n</blockquote>");
     check("> a\n\x01b", "<blockquote>\n<p>a\n\u{1}b</p>\n</blockquote>");
     check("> a\n\x02b", "<blockquote>\n<p>a\n\u{2}b</p>\n</blockquote>");
     // a lazy line that starts a block (so it carries a marker) inside a
-    // single-paragraph list item reaches the output with the marker
-    // still on it: unmark strips it there too
+    // single-paragraph list item must not leave the marker in the output
     check("- a\n  > b\n- c", "<ul>\n<li>a\n<blockquote>\n<p>b</p>\n</blockquote>\n</li>\n<li>c</li>\n</ul>");
 }
 

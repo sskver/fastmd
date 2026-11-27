@@ -81,7 +81,7 @@ pub(crate) fn is_single_paragraph(content: &[u8]) -> bool {
             return skip_blank_lines(content, i) >= content.len();
         }
         let ind = vis_indent(line);
-        if line.starts_with(b"\x01\x00") {
+        if line.first() == Some(&LAZY) {
             // lazy text: needs paragraph() to strip the marker, so the
             // single-paragraph fast path must not inline it raw
             return false;
@@ -305,8 +305,7 @@ impl Converter<'_> {
                     if starts_block(r) {
                         // too deep to be a new block: mark it as lazy text
                         // so reparsing the item keeps it in the paragraph
-                        item.extend_from_slice(b"\x01\x00");
-                        self.lazy_marked = true;
+                        item.push(LAZY);
                     }
                     item.extend_from_slice(r);
                     item.push(b'\n');

@@ -210,13 +210,12 @@ impl Converter<'_> {
                         && (i2 >= 4 || !starts_block(&l2[k2..]))
                     {
                         // lazy continuation: plain text keeps the quote open
-                        // (an open paragraph beats indented code); \x01\x00
+                        // (an open paragraph beats indented code); the lazy marker
                         // marks it - lazy lines can't be setext underlines. a
                         // line already marked deeper keeps one marker
                         pos = after;
                         let (ltext, _) = strip_lazy_marker(&l2[k2..]);
-                        self.scratch.extend_from_slice(b"\x01\x00");
-                        self.lazy_marked = true;
+                        self.scratch.push(LAZY);
                         self.scratch.extend_from_slice(ltext);
                         self.scratch.push(b'\n');
                     } else {
@@ -314,7 +313,7 @@ impl Converter<'_> {
                 break;
             }
             if lazy {
-                // a \x01\x00-marked lazy line is paragraph text by definition:
+                // a marked lazy line is paragraph text by definition:
                 // it can neither start a block nor be a setext underline
                 self.scratch.push(b'\n');
                 self.scratch.extend_from_slice(line);
