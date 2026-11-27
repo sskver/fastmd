@@ -118,11 +118,11 @@ instead of a crash:
   raw-HTML token fuzz and the `shapes_scale_linearly` timing guard.
 - against `cmark 0.31.2 --unsafe`: every corpus file is byte-identical. a
   differential fuzz over 44,000 generated documents (`review/fuzz.sh`)
-  agrees on 99.1-99.7% of inputs on the standard generators, 98.9% on
+  agrees on 99.3-99.9% of inputs on the standard generators, 98.9% on
   forward references and 95.0% on raw HTML, with no panics and no
   timeouts. about 30 of the 36 distinct raw-HTML disagreements are cmark
   quirks that contradict the spec text (`<!----->`, `<!--<!x>`, `<???>`).
-- the review kit in `review/` is what the numbers above come from: 291
+- the review kit in `review/` is what the numbers above come from: 293
   golden cases (every minimized reproducer found so far, 3 still known
   open), the differential fuzz, the pathological shapes, and a guard that
   proves a comment-only edit changed no code. see `review/README.md`.
