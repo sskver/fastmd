@@ -176,8 +176,9 @@ three runs within 0.5% of each other; expect more drift on a busy machine):
 
 the spec corpus is the worst case: entity dense, reference dense, html
 block dense. ordinary prose runs closer to 2.4x. the command line numbers
-in the table at the top are the corpus repeated 60 times through each
-tool's CLI (process start and I/O included, best of 5).
+in the table at the top come from `scripts/cbench.sh`: the corpus repeated
+60 times through each tool's CLI (process start and I/O included, best of
+5, tools from nixpkgs, cmark in `--unsafe` mode to match fastmd's default).
 
 where the time goes (`perf`, in-process): inline scanning, html escaping,
 block dispatch and output copies each take 10-25%, with no single hot
@@ -254,6 +255,7 @@ GFM_EXT=table,tasklist,footnotes FUZZ_N=4000 review/fuzzgfm.sh  # extensions vs 
 review/patho.sh                # slow and crashing shapes
 cargo bench --bench convert    # vs pulldown-cmark
 scripts/bench.sh cargo bench --bench convert   # same, on quiet cores (see below)
+scripts/bench.sh nix shell nixpkgs#md4c nixpkgs#cmark nixpkgs#comrak nixpkgs#python3 -c scripts/cbench.sh   # the cli table
 ```
 
 `scripts/bench.sh <command>` pins the command to cores 2-5 (`BENCH_CPUS` to

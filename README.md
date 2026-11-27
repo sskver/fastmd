@@ -12,7 +12,17 @@ i compared it with pulldown-cmark, since that's the rust one everyone uses (`car
 | readme (3 KB)   | ~4.0us | ~7.5us         | 1.9x    |
 | spec (205 KB)   | ~440us | ~570us         | 1.3x    |
 
-the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the 2.4x. on the command line it's also ahead of md4c, cmark and comrak.
+the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the 2.4x.
+
+on the command line it's ahead of the other converters people reach for. same machine, each corpus repeated 60 times through each tool's CLI, process start and I/O included, best of 5 (`scripts/bench.sh scripts/cbench.sh`):
+
+| on the command line | fastmd | md4c   | cmark  | comrak |
+|---------------------|--------|--------|--------|--------|
+| spec (12 MB)        | 40ms   | 54ms   | 113ms  | 463ms  |
+| posts (2.6 MB)      | 6.0ms  | 8.1ms  | 15ms   | 17ms  |
+| readme (187 KB)     | 2.7ms  | 3.1ms  | 3.7ms  | 33ms   |
+
+at these sizes a third of the wall time is process start and I/O, which is why the small-file gaps look gentler than the in-process ones.
 
 ## using it
 
