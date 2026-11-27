@@ -643,6 +643,8 @@ impl Converter<'_> {
         // documents without an unclosed `<!--`/`<?` never pay for these scans
         let mut cmt = usize::MAX;
         let mut pi = usize::MAX;
+        // backtick run lengths that have no closing run anywhere ahead
+        let mut no_closer = 0u64;
 
         while i < n {
             match t[i] {
@@ -670,7 +672,7 @@ impl Converter<'_> {
                     ts = i;
                 }
                 b'`' => {
-                    if let Some((close, next)) = code_span(t, i) {
+                    if let Some((close, next)) = code_span(t, i, &mut no_closer) {
                         if i > ts {
                             out.push(N::new(Kind::Text, ts, i));
                         }
@@ -1493,13 +1495,23 @@ fn trim_spaces(t: &[u8], from: usize, to: usize) -> usize {
     k
 }
 
-/// code span at t[i]: returns (closing-run start, index past it) or None
-fn code_span(t: &[u8], i: usize) -> Option<(usize, usize)> {
+/// code span at t[i]: returns (closing-run start, index past it) or None.
+/// `failed` has bit k set once a search for a closing run of length k reached
+/// the end of the text: scans only move forward and always start at the end of
+/// a backtick run, so no later opener of that length can find one either
+/// (without this a flood of unmatched runs rescans the text for each of them)
+fn code_span(t: &[u8], i: usize, failed: &mut u64) -> Option<(usize, usize)> {
     let k = run_len(t, i, b'`');
+    if k < 64 && *failed >> k & 1 == 1 {
+        return None;
+    }
     let mut j = i + k;
     while j < t.len() {
         j = simd_find(t, j, [b'`'; 1]);
         if j >= t.len() {
+            if k < 64 {
+                *failed |= 1 << k;
+            }
             return None;
         }
         let r = run_len(t, j, b'`');
@@ -1507,6 +1519,9 @@ fn code_span(t: &[u8], i: usize) -> Option<(usize, usize)> {
             return Some((j, j + k));
         }
         j += r;
+    }
+    if k < 64 {
+        *failed |= 1 << k;
     }
     None
 }

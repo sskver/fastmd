@@ -50,10 +50,10 @@ SHAPES = [
     ("autolink bracket", lambda k: rep("<http://](u)[[", 10000 * k), 3.0, 1.0, None, False),
     ("image tail", lambda k: nest("![ \n", "a", "](u)", 20000 * k), 3.0, 1.0, None, False),
     ("cdata tail", lambda k: rep("](u)<?<![CDATA[", 10000 * k), 3.0, 1.0, None, False),
+    ("escaped backtick", lambda k: rep(")\\````", 13332 * k), 3.0, 1.0, None, False),
     ("backtick runs", lambda k: "".join("`" * (i % 64 + 1) + "a " for i in range(20000 * k)), 3.0, 1.0, None, False),
     # known quadratic (see the pathological inputs section of the README)
     ("badge flood", lambda k: nest("*[_a", "", "_](u)*", 4000 * k), 5.5, 5.0, "known quadratic (badge flood)", False),
-    ("escaped backtick", lambda k: rep(")\\````", 13332 * k), 5.5, 5.0, "known quadratic", False),
     ("star backtick tail", lambda k: nest("**", "a", "!`***", 20000 * k), 5.5, 5.0, "known quadratic", False),
     ("autolink star", lambda k: nest("***", "a", "]<a@b.c*", 15000 * k), 5.5, 5.0, "known quadratic", False),
     ("quote-list star", lambda k: nest("__1. <http://", "a", "__", 10000 * k), 5.5, 5.0, "known quadratic", False),

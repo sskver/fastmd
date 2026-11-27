@@ -1071,6 +1071,10 @@ fn shapes_scale_linearly() {
         ("deep image chain", |n| {
             "![".repeat(n) + "a" + &"](u)".repeat(n)
         }, 25000, 3.0, 12000),
+        // an escaped backtick leaves an unmatched run of 2 behind, so every later
+        // run is 3 long and each code span search used to walk to the end of the
+        // text for a closer that never comes; a failed length is now remembered
+        ("escaped backtick flood", |n| ")\\````".repeat(n), 13332, 3.0, 12000),
         // plain prose, the most common path in the world: a row rather than the
         // scale, so a constant factor here fails the guard instead of moving it
         ("prose", |n| "the quick brown fox jumps over the lazy dog ".repeat(n), 50000, 3.0, 5000),
@@ -1079,11 +1083,6 @@ fn shapes_scale_linearly() {
         // rather than the 4x of the linear rows because what they guard against
         // is a constant factor on top of a growth that already passes, and no
         // growth cap can see one of those
-        // an escaped backtick leaves an unmatched run of 2 behind, so every later
-        // run is 3 long and each code span search walks to the end of the span
-        // for a closer that never comes. cmark gives up on a run once and steps
-        // past it, so it is linear there and we are not - knowingly, still
-        ("escaped backtick flood", |n| ")\\````".repeat(n), 3000, 5.5, 195000),
         // linear in size times linear in container depth: doubling the depth
         // doubles the size too, so 8x is the expected growth. the indented shape
         // measures 7.9-8.7x and the marker shape 15.9-16.6x (its per-column
@@ -1329,4 +1328,12 @@ fn random_bytes_never_panic() {
         }
         let _ = to_html(&s);
     }
+}
+
+#[test]
+fn a_run_length_with_no_closer_is_remembered_without_hiding_other_lengths() {
+    // the unmatched ``` and `` stay literal, while spans of other lengths
+    // before and after them still match
+    check("``a` ``b `c` ```d `` e`", "<p><code>a` </code>b <code>c</code> ```d `` e`</p>");
+    check("`` ` `` `x` ``", "<p><code>`</code> <code>x</code> ``</p>");
 }
