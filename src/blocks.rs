@@ -48,197 +48,23 @@ impl Converter<'_> {
 
             // indented code block
             if indent >= 4 {
-                self.cr();
-                self.out.push_str("<pre><code>");
-                let floor = self.out.len();
-                if !self.collect {
-                    emit_code_line(&mut self.out, line, 4);
-                }
-                while pos < n {
-                    let le2 = line_end(src, pos);
-                    let l2 = &src[pos..le2];
-                    let after = if le2 < n { le2 + 1 } else { le2 };
-                    let (i2, k2) = lead(l2);
-                    if k2 >= l2.len() {
-                        // blank line: whitespace past the code indent is
-                        // content, anything less renders as an empty line
-                        if self.collect {
-                        } else if i2 >= 4 {
-                            emit_code_line(&mut self.out, l2, 4);
-                        } else {
-                            self.out.push('\n');
-                        }
-                        pos = after;
-                        continue;
-                    }
-                    if i2 < 4 {
-                        break;
-                    }
-                    if !self.collect {
-                        emit_code_line(&mut self.out, l2, 4);
-                    }
-                    pos = after;
-                }
-                // trailing blank lines are stripped from code content
-                while self.out.len() > floor && self.out.ends_with('\n') {
-                    let body = &self.out[floor..self.out.len() - 1];
-                    match body.rfind('\n') {
-                        Some(i) if body[i + 1..].bytes().all(|b| b == b' ' || b == b'\t') => {
-                            let t = floor + i + 1;
-                            self.out.truncate(t);
-                        }
-                        None if body.bytes().all(|b| b == b' ' || b == b'\t') => {
-                            self.out.truncate(floor);
-                        }
-                        _ => break,
-                    }
-                }
-                self.out.push_str("</code></pre>\n");
+                self.indented_code(src, &mut pos, line);
                 continue;
             }
 
             // fenced code
-            if (rest[0] == b'`' || rest[0] == b'~') && byte_run(rest, rest[0]) >= 3 {
-                let fc = rest[0];
-                let flen = byte_run(rest, fc);
-                let info = rest[flen..].trim_ascii();
-                // a backtick fence's info string may not contain backticks
-                let is_fence = fc != b'`' || !info.contains(&b'`');
-                if is_fence {
-                    let lang = info
-                        .iter()
-                        .position(|&b| b == b' ' || b == b'\t')
-                        .map(|i| &info[..i])
-                        .unwrap_or(info);
-                    self.cr();
-                    self.out.push_str("<pre><code");
-                    if !lang.is_empty() {
-                        // backslash escapes and character references apply
-                        self.normbuf.clear();
-                        refs::unescape_into(lang, &mut self.normbuf);
-                        self.out.push_str(" class=\"language-");
-                        escape_html_to(&self.normbuf, &mut self.out, Esc::Entities);
-                        self.out.push('"');
-                    }
-                    self.out.push('>');
-                    let find = indent; // the fence's own indent is stripped
-                    while pos < n {
-                        let le2 = line_end(src, pos);
-                        let l2 = &src[pos..le2];
-                        pos = if le2 < n { le2 + 1 } else { le2 };
-                        let (i2, k2) = lead(l2);
-                        if i2 < find + 4 && l2.len() - k2 >= flen && l2[k2] == fc {
-                            let r2 = byte_run(&l2[k2..], fc);
-                            if r2 >= flen && l2[k2 + r2..].trim_ascii().is_empty() {
-                                break;
-                            }
-                        }
-                        // strip up to the fence's own indent (whitespace only)
-                        if self.collect {
-                            continue;
-                        }
-                        let (b, sp) = dedent(l2, 0, find.min(i2));
-                        for _ in 0..sp {
-                            self.out.push(' ');
-                        }
-                        escape_html_to(&l2[b..], &mut self.out, Esc::Raw);
-                        self.out.push('\n');
-                    }
-                    self.out.push_str("</code></pre>\n");
-                    continue;
-                }
+            if (rest[0] == b'`' || rest[0] == b'~') && self.fenced_code(src, &mut pos, indent, rest) {
+                continue;
             }
 
             // ATX heading
-            if rest[0] == b'#' {
-                let hashes = byte_run(rest, b'#');
-                if hashes <= 6
-                    && (rest.len() == hashes || rest[hashes] == b' ' || rest[hashes] == b'\t')
-                {
-                    let mut content = rest[hashes..].trim_ascii();
-                    let trimmed = content;
-                    if !trimmed.is_empty() && trimmed[trimmed.len() - 1] == b'#' {
-                        let r = byte_run_rev(trimmed, b'#');
-                        let before = &trimmed[..trimmed.len() - r];
-                        if before.is_empty() || before[before.len() - 1] == b' ' {
-                            content = before.trim_ascii_end();
-                        }
-                    }
-                    self.cr();
-                    self.out.push('<');
-                    self.out.push('h');
-                    self.out.push((b'0' + hashes as u8) as char);
-                    self.out.push('>');
-                    self.inline(content);
-                    self.out.push_str("</h");
-                    self.out.push((b'0' + hashes as u8) as char);
-                    self.out.push_str(">\n");
-                    continue;
-                }
+            if rest[0] == b'#' && self.atx_heading(rest) {
+                continue;
             }
 
             // blockquote (at the depth cap the marker is just text)
             if rest[0] == b'>' && self.depth < MAX_DEPTH {
-                let mark = self.scratch.len();
-                bq_strip(line, indent, self.base, &mut self.scratch);
-                self.scratch.push(b'\n');
-                let mut last_was_para = {
-                    let content = &self.scratch[mark..self.scratch.len() - 1];
-                    opens_paragraph(content, false)
-                };
-                loop {
-                    if pos >= n {
-                        break;
-                    }
-                    let le2 = line_end(src, pos);
-                    let l2 = &src[pos..le2];
-                    let after = if le2 < n { le2 + 1 } else { le2 };
-                    let (i2, k2) = lead(l2);
-                    if k2 >= l2.len() {
-                        break; // blank
-                    }
-                    // '>' at 4+ spaces can't open a quote: with a paragraph
-                    // open it is lazy text, otherwise the quote ends
-                    if i2 < 4 && l2.get(k2) == Some(&b'>') {
-                        pos = after;
-                        let m2 = self.scratch.len();
-                        bq_strip(l2, i2, self.base, &mut self.scratch);
-                        self.scratch.push(b'\n');
-                        let content = &self.scratch[m2..self.scratch.len() - 1];
-                        last_was_para = opens_paragraph(content, last_was_para);
-                    } else if last_was_para
-                        && (i2 >= 4 || !starts_block(&l2[k2..]))
-                    {
-                        // lazy continuation: plain text keeps the quote open
-                        // (an open paragraph beats indented code); the lazy marker
-                        // marks it - lazy lines can't be setext underlines. a
-                        // line already marked deeper keeps one marker
-                        pos = after;
-                        let (ltext, _) = strip_lazy_marker(&l2[k2..]);
-                        self.scratch.push(LAZY);
-                        self.scratch.extend_from_slice(ltext);
-                        self.scratch.push(b'\n');
-                    } else {
-                        break;
-                    }
-                }
-                self.cr();
-                self.out.push_str("<blockquote>\n");
-                let end = self.scratch.len();
-                let buf = std::mem::take(&mut self.scratch);
-                let tight = std::mem::replace(&mut self.in_tight, false);
-                self.depth += 1;
-                // the columns the first line's prefix took (indent, `>` and the
-                // space after it): the buffer starts that far into the line
-                let base = self.base;
-                self.base = base + indent + 1 + usize::from(matches!(rest.get(1), Some(b' ' | b'\t')));
-                self.blocks(&buf[mark..end]);
-                self.base = base;
-                self.depth -= 1;
-                self.in_tight = tight;
-                self.scratch = buf;
-                self.scratch.truncate(mark);
-                self.out.push_str("</blockquote>\n");
+                self.blockquote(src, &mut pos, line, indent, rest);
                 continue;
             }
 
@@ -278,6 +104,210 @@ impl Converter<'_> {
             // paragraph
             self.paragraph(src, &mut pos, line);
         }
+    }
+
+    /// an indented code block starting at `line`
+    fn indented_code(&mut self, src: &[u8], pos: &mut usize, line: &[u8]) {
+        let n = src.len();
+        self.cr();
+        self.out.push_str("<pre><code>");
+        let floor = self.out.len();
+        if !self.collect {
+            emit_code_line(&mut self.out, line, 4);
+        }
+        while *pos < n {
+            let le2 = line_end(src, *pos);
+            let l2 = &src[*pos..le2];
+            let after = if le2 < n { le2 + 1 } else { le2 };
+            let (i2, k2) = lead(l2);
+            if k2 >= l2.len() {
+                // blank line: whitespace past the code indent is
+                // content, anything less renders as an empty line
+                if self.collect {
+                } else if i2 >= 4 {
+                    emit_code_line(&mut self.out, l2, 4);
+                } else {
+                    self.out.push('\n');
+                }
+                *pos = after;
+                continue;
+            }
+            if i2 < 4 {
+                break;
+            }
+            if !self.collect {
+                emit_code_line(&mut self.out, l2, 4);
+            }
+            *pos = after;
+        }
+        // trailing blank lines are stripped from code content
+        while self.out.len() > floor && self.out.ends_with('\n') {
+            let body = &self.out[floor..self.out.len() - 1];
+            match body.rfind('\n') {
+                Some(i) if body[i + 1..].bytes().all(|b| b == b' ' || b == b'\t') => {
+                    let t = floor + i + 1;
+                    self.out.truncate(t);
+                }
+                None if body.bytes().all(|b| b == b' ' || b == b'\t') => {
+                    self.out.truncate(floor);
+                }
+                _ => break,
+            }
+        }
+        self.out.push_str("</code></pre>\n");
+    }
+
+    /// a fenced code block opening at `rest` (`indent` columns in); false if
+    /// the line is not a fence
+    fn fenced_code(&mut self, src: &[u8], pos: &mut usize, indent: usize, rest: &[u8]) -> bool {
+        let n = src.len();
+        let fc = rest[0];
+        let flen = byte_run(rest, fc);
+        if flen < 3 {
+            return false;
+        }
+        let info = rest[flen..].trim_ascii();
+        // a backtick fence's info string may not contain backticks
+        let is_fence = fc != b'`' || !info.contains(&b'`');
+        if is_fence {
+            let lang = info
+                .iter()
+                .position(|&b| b == b' ' || b == b'\t')
+                .map(|i| &info[..i])
+                .unwrap_or(info);
+            self.cr();
+            self.out.push_str("<pre><code");
+            if !lang.is_empty() {
+                // backslash escapes and character references apply
+                self.normbuf.clear();
+                refs::unescape_into(lang, &mut self.normbuf);
+                self.out.push_str(" class=\"language-");
+                escape_html_to(&self.normbuf, &mut self.out, Esc::Entities);
+                self.out.push('"');
+            }
+            self.out.push('>');
+            let find = indent; // the fence's own indent is stripped
+            while *pos < n {
+                let le2 = line_end(src, *pos);
+                let l2 = &src[*pos..le2];
+                *pos = if le2 < n { le2 + 1 } else { le2 };
+                let (i2, k2) = lead(l2);
+                if i2 < find + 4 && l2.len() - k2 >= flen && l2[k2] == fc {
+                    let r2 = byte_run(&l2[k2..], fc);
+                    if r2 >= flen && l2[k2 + r2..].trim_ascii().is_empty() {
+                        break;
+                    }
+                }
+                // strip up to the fence's own indent (whitespace only)
+                if self.collect {
+                    continue;
+                }
+                let (b, sp) = dedent(l2, 0, find.min(i2));
+                for _ in 0..sp {
+                    self.out.push(' ');
+                }
+                escape_html_to(&l2[b..], &mut self.out, Esc::Raw);
+                self.out.push('\n');
+            }
+            self.out.push_str("</code></pre>\n");
+            return true;
+        }
+        false
+    }
+
+    /// an ATX heading line; false if `rest` is not one
+    fn atx_heading(&mut self, rest: &[u8]) -> bool {
+        let hashes = byte_run(rest, b'#');
+        if hashes <= 6
+            && (rest.len() == hashes || rest[hashes] == b' ' || rest[hashes] == b'\t')
+        {
+            let mut content = rest[hashes..].trim_ascii();
+            let trimmed = content;
+            if !trimmed.is_empty() && trimmed[trimmed.len() - 1] == b'#' {
+                let r = byte_run_rev(trimmed, b'#');
+                let before = &trimmed[..trimmed.len() - r];
+                if before.is_empty() || before[before.len() - 1] == b' ' {
+                    content = before.trim_ascii_end();
+                }
+            }
+            self.cr();
+            self.out.push('<');
+            self.out.push('h');
+            self.out.push((b'0' + hashes as u8) as char);
+            self.out.push('>');
+            self.inline(content);
+            self.out.push_str("</h");
+            self.out.push((b'0' + hashes as u8) as char);
+            self.out.push_str(">\n");
+            return true;
+        }
+        false
+    }
+
+    /// a blockquote opening at `rest`: gathers its lines (plus lazy
+    /// continuations), parses them as a nested document and renders it
+    fn blockquote(&mut self, src: &[u8], pos: &mut usize, line: &[u8], indent: usize, rest: &[u8]) {
+        let n = src.len();
+        let mark = self.scratch.len();
+        bq_strip(line, indent, self.base, &mut self.scratch);
+        self.scratch.push(b'\n');
+        let mut last_was_para = {
+            let content = &self.scratch[mark..self.scratch.len() - 1];
+            opens_paragraph(content, false)
+        };
+        loop {
+            if *pos >= n {
+                break;
+            }
+            let le2 = line_end(src, *pos);
+            let l2 = &src[*pos..le2];
+            let after = if le2 < n { le2 + 1 } else { le2 };
+            let (i2, k2) = lead(l2);
+            if k2 >= l2.len() {
+                break; // blank
+            }
+            // '>' at 4+ spaces can't open a quote: with a paragraph
+            // open it is lazy text, otherwise the quote ends
+            if i2 < 4 && l2.get(k2) == Some(&b'>') {
+                *pos = after;
+                let m2 = self.scratch.len();
+                bq_strip(l2, i2, self.base, &mut self.scratch);
+                self.scratch.push(b'\n');
+                let content = &self.scratch[m2..self.scratch.len() - 1];
+                last_was_para = opens_paragraph(content, last_was_para);
+            } else if last_was_para
+                && (i2 >= 4 || !starts_block(&l2[k2..]))
+            {
+                // lazy continuation: plain text keeps the quote open
+                // (an open paragraph beats indented code); the lazy marker
+                // marks it - lazy lines can't be setext underlines. a
+                // line already marked deeper keeps one marker
+                *pos = after;
+                let (ltext, _) = strip_lazy_marker(&l2[k2..]);
+                self.scratch.push(LAZY);
+                self.scratch.extend_from_slice(ltext);
+                self.scratch.push(b'\n');
+            } else {
+                break;
+            }
+        }
+        self.cr();
+        self.out.push_str("<blockquote>\n");
+        let end = self.scratch.len();
+        let buf = std::mem::take(&mut self.scratch);
+        let tight = std::mem::replace(&mut self.in_tight, false);
+        self.depth += 1;
+        // the columns the first line's prefix took (indent, `>` and the
+        // space after it): the buffer starts that far into the line
+        let base = self.base;
+        self.base = base + indent + 1 + usize::from(matches!(rest.get(1), Some(b' ' | b'\t')));
+        self.blocks(&buf[mark..end]);
+        self.base = base;
+        self.depth -= 1;
+        self.in_tight = tight;
+        self.scratch = buf;
+        self.scratch.truncate(mark);
+        self.out.push_str("</blockquote>\n");
     }
 
     pub(crate) fn paragraph(&mut self, src: &[u8], pos: &mut usize, first_line: &[u8]) {
