@@ -557,6 +557,35 @@ fn recycle(
     }
 }
 
+/// push the delimiter node for the `*`, `_` or `~` run `t[i..i + k]` (plus a
+/// literal tilde when a `~` run has an odd length)
+fn push_delim_run(t: &[u8], out: &mut Vec<N>, i: usize, c: u8, k: usize) {
+    let (lf, rf) = flanking(t, i, i + k);
+    let (can_open, can_close) = if c == b'_' {
+        (lf && (!rf || precedes_punct(t, i)), rf && (!lf || follows_punct(t, i + k)))
+    } else {
+        (lf, rf)
+    };
+    // strikethrough pairs only: an odd run cannot open or close, and its last
+    // tilde stays literal
+    let pairs = c == b'~';
+    let usable = !pairs || k.is_multiple_of(2);
+    let mut nd = N::new(Kind::Delim, i, i + k);
+    nd.e = NO_NEXT; // open-match chain head
+    nd.s = NO_NEXT; // outermost closer (set on match)
+    nd.c = c;
+    nd.n = if pairs { (k / 2) as u32 } else { k as u32 };
+    nd.orig = k as u32;
+    nd.set_open(can_open && usable);
+    nd.set_close(can_close && usable);
+    out.push(nd);
+    if !usable {
+        let mut lit = N::new(Kind::Esc, i + k - 1, i + k);
+        lit.c = b'~';
+        out.push(lit);
+    }
+}
+
 impl Converter<'_> {
     pub(crate) fn inline(&mut self, t: &[u8]) {
         if self.collect {
@@ -665,43 +694,8 @@ impl Converter<'_> {
                     if i > ts {
                         out.push(N::new(Kind::Text, ts, i));
                     }
-                    let (lf, rf) = flanking(t, i, i + k);
-                    let (can_open, can_close) = if c == b'_' {
-                        (lf && (!rf || precedes_punct(t, i)), rf && (!lf || follows_punct(t, i + k)))
-                    } else {
-                        (lf, rf)
-                    };
-                    if c == b'~' {
-                        // strikethrough: pairs only
-                        let mut nd = N::new(Kind::Delim, i, i + k);
-                        nd.e = NO_NEXT; // open-match chain head
-                        nd.s = NO_NEXT; // outermost closer (set on match)
-                        nd.c = c;
-                        nd.n = (k / 2) as u32;
-                        nd.orig = k as u32;
-                        nd.set_open(can_open && k.is_multiple_of(2));
-                        nd.set_close(can_close && k.is_multiple_of(2));
-                        out.push(nd);
-                        if !k.is_multiple_of(2) {
-                            let mut lit = N::new(Kind::Esc, i + k - 1, i + k);
-                            lit.c = b'~';
-                            out.push(lit);
-                        }
-                        if k >= 2 {
-                            saw_emph = true; // resolution needed for ~~ pairs
-                        }
-                    } else {
-                        let mut nd = N::new(Kind::Delim, i, i + k);
-                        nd.e = NO_NEXT; // open-match chain head
-                        nd.s = NO_NEXT; // outermost closer (set on match)
-                        nd.c = c;
-                        nd.n = k as u32;
-                        nd.orig = k as u32;
-                        nd.set_open(can_open);
-                        nd.set_close(can_close);
-                        out.push(nd);
-                        saw_emph = true;
-                    }
+                    push_delim_run(t, out, i, c, k);
+                    saw_emph = true;
                     i += k;
                     ts = i;
                 }
