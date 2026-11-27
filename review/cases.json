@@ -2132,6 +2132,20 @@
    "markdown": "  -  a\n    1.\n",
    "status": "match",
    "expected": "<ul>\n<li>a\n1.</li>\n</ul>\n"
+  },
+  {
+   "id": "r9-empty-item-tab-ordered",
+   "finding": "R9-empty-item",
+   "markdown": " 11.\n\t1.\n",
+   "status": "match",
+   "expected": "<ol start=\"11\">\n<li></li>\n</ol>\n<pre><code>1.\n</code></pre>\n"
+  },
+  {
+   "id": "r9-empty-item-tab-definition",
+   "finding": "R9-empty-item",
+   "markdown": "1.\n\t[x]:*\n",
+   "status": "match",
+   "expected": "<ol>\n<li></li>\n</ol>\n"
   }
  ]
 }

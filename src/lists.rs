@@ -61,12 +61,11 @@ pub(crate) fn def_ends_item(src: &[u8], pos: usize, content_indent: usize) -> bo
 /// an empty item, while the inline fast path would print the line as text
 pub(crate) fn opens_with_def(content: &[u8]) -> bool {
     let i = skip_blank_lines(content, 0);
-    if content.get(i) == Some(&1) {
-        // a marked (or escaped-control) first line is paragraph text by
-        // definition, never a definition
-        return false;
-    }
-    content.get(i) == Some(&b'[') && refs::parse_def_at(content, i).is_some()
+    let line = &content[i.min(content.len())..];
+    // the definition may be indented (up to three columns) like any block; a
+    // marked first line is paragraph text by definition, never a definition
+    let (indent, k) = lead(line);
+    indent < 4 && line.get(k) == Some(&b'[') && refs::parse_def_at(content, i).is_some()
 }
 
 /// is the item content exactly one paragraph (leading/trailing blanks ok)?
@@ -164,7 +163,6 @@ impl Converter<'_> {
         let imark = self.itemspans.len();
         let mut rest_line: &[u8] = first_rest;
 
-        let list_col = marker_indent; // this list container's column
         loop {
             let istart = self.itembuf.len();
             let first_empty;
@@ -217,7 +215,7 @@ impl Converter<'_> {
             // item's content (else it nests inside it) - except for an empty
             // item, which holds no content to nest in, so `-\n\n  -` is one
             // list with two empty items in cmark, not two lists
-            if ind.saturating_sub(list_col) >= 4 || (!first_empty && ind >= content_indent) {
+            if ind >= 4 || (!first_empty && ind >= content_indent) {
                 break;
             }
             let r = &line[k..];
@@ -398,7 +396,7 @@ impl Converter<'_> {
             continue 'cont;
         }
         // nested list at shallower indent than content, same type
-        if ind >= marker_indent + 2 {
+        if !first_empty && ind >= marker_indent + 2 {
             if let Some((o2, _, ci2, d2)) = list_marker(r) {
                 if o2 == ordered && d2 == delim {
                     *pos = after;

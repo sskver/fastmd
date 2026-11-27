@@ -1337,3 +1337,21 @@ fn a_run_length_with_no_closer_is_remembered_without_hiding_other_lengths() {
     check("``a` ``b `c` ```d `` e`", "<p><code>a` </code>b <code>c</code> ```d `` e`</p>");
     check("`` ` `` `x` ``", "<p><code>`</code> <code>x</code> ``</p>");
 }
+
+#[test]
+fn an_empty_item_holds_nothing_that_is_indented_short_of_its_content_column() {
+    // ` 11.` has no content, so its content column is 5: a tab (column 4) is
+    // short of it, cannot nest a list, and at 4 columns is indented code
+    check(" 11.\n\t1.", "<ol start=\"11\">\n<li></li>\n</ol>\n<pre><code>1.\n</code></pre>");
+    // the same line indented past the column nests as usual
+    check("-\n  - a", "<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>");
+}
+
+#[test]
+fn a_definition_that_is_the_whole_content_of_an_item_renders_nothing_even_with_a_tab() {
+    // the tab dedents to one leftover space, so the definition is indented
+    check("1.\n\t[x]:*", "<ol>\n<li></li>\n</ol>");
+    check("1.\n\t[x]:*\n\n[x]", "<ol>\n<li></li>\n</ol>\n<p><a href=\"*\">x</a></p>");
+    // four columns of leftover indent is code, not a definition
+    check("-\n      [x]: /u", "<ul>\n<li>\n<pre><code>[x]: /u\n</code></pre>\n</li>\n</ul>");
+}
