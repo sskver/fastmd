@@ -88,7 +88,7 @@ fn hard_breaks_and_escapes() {
     check("a\tx\t\nb", "<p>a\tx\nb</p>");
 }
 
-// ---- regressions found in review (REVIEW.md), kept as tests ----
+// ---- regressions found in review, kept as tests ----
 
 #[test]
 fn utf8_survives_the_fast_paths() {

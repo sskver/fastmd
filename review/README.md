@@ -31,7 +31,7 @@ nix shell nixpkgs#python3 nixpkgs#cmark -c python3 -I review/lib/regen_expected.
 
 ## 2. Differential fuzz: `review/fuzz.sh [BASE_COMMIT]`
 
-This uses the review's generators and seeds: 1, 2, 3, 7, 8, 11, 12, 13, 31 (lists and definitions), 51 (raw-HTML constructs) and 71 (forward references with HTML blocks and containers). The same seed gives the same 4000 inputs the review measured, so the numbers can be compared with REVIEW.md.
+This uses the review's generators and seeds: 1, 2, 3, 7, 8, 11, 12, 13, 31 (lists and definitions), 51 (raw-HTML constructs) and 71 (forward references with HTML blocks and containers). The same seed gives the same 4000 inputs the review measured.
 
 For each set it prints:
 - normalized agreement with cmark;

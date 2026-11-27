@@ -7,7 +7,7 @@ license = "MIT"
 readme = "README.md"
 keywords = ["markdown", "commonmark", "html", "gfm", "parser"]
 categories = ["text-processing", "parser-implementations"]
-exclude = ["/logo", "/scripts", "/review", "/flake.nix", "/flake.lock", "/REVIEW.md", "/.github"]
+exclude = ["/logo", "/scripts", "/review", "/flake.nix", "/flake.lock", "/.github"]
 
 [dependencies]
 

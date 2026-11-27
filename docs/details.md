@@ -134,11 +134,10 @@ instead of a crash:
   from plain cmark-gfm are skipped, because cmark-gfm follows the older 0.29
   spec. known differences: a table header that is itself a lazy continuation
   line, and a few exotic combinations of a checkbox with nothing after it.
-- the review kit in `review/` is what the numbers above come from: 300
+- the test kit in `review/` is what the numbers above come from: 300
   golden cases (every minimized reproducer found so far, none still known
   open), the differential fuzzes, the pathological shapes, and a guard that
-  proves a comment-only edit changed no code. see `review/README.md`. the
-  history of what review rounds found and fixed is in `REVIEW.md`.
+  proves a comment-only edit changed no code. see `review/README.md`.
 
 ## speed
 

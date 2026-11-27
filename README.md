@@ -37,7 +37,7 @@ mostly by comparing it with cmark on a lot of generated documents. they agree on
 
 ## more
 
-the long version (how it works, the limits, what's still slow, the few places that use `unsafe`) is in [docs/details.md](docs/details.md). the test kit is in [review/](review/README.md), and [REVIEW.md](REVIEW.md) has what each review round found.
+the long version (how it works, the limits, what's still slow, the few places that use `unsafe`) is in [docs/details.md](docs/details.md). the test kit is in [review/](review/README.md).
 
 ## license
 
