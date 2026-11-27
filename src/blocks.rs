@@ -217,7 +217,7 @@ impl Converter<'_> {
                         let (ltext, _) = strip_lazy_marker(&l2[k2..]);
                         self.scratch.extend_from_slice(b"\x01\x00");
                         self.lazy_marked = true;
-                        self.scratch.extend_from_slice(ltext.trim_ascii_end());
+                        self.scratch.extend_from_slice(ltext);
                         self.scratch.push(b'\n');
                     } else {
                         break;

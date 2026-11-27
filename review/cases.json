@@ -2104,6 +2104,20 @@
    "markdown": "> v\n> <pe>\nb",
    "status": "match",
    "expected": "<blockquote>\n<p>v\n<pe>\nb</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r9-lazy-hard-break-quote",
+   "finding": "R9-lazy-break",
+   "markdown": "> a\nb  \nc\n",
+   "status": "match",
+   "expected": "<blockquote>\n<p>a\nb<br />\nc</p>\n</blockquote>\n"
+  },
+  {
+   "id": "r9-lazy-hard-break-item",
+   "finding": "R9-lazy-break",
+   "markdown": "- a\nb  \nc\n",
+   "status": "match",
+   "expected": "<ul>\n<li>a\nb<br />\nc</li>\n</ul>\n"
   }
  ]
 }

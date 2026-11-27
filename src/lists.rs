@@ -298,7 +298,7 @@ impl Converter<'_> {
                         item.extend_from_slice(b"\x01\x00");
                         self.lazy_marked = true;
                     }
-                    item.extend_from_slice(r.trim_ascii_end());
+                    item.extend_from_slice(r);
                     item.push(b'\n');
                     continue 'cont;
                 }

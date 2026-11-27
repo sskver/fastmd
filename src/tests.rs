@@ -646,6 +646,17 @@ fn type1_block_ends_at_any_of_the_four_closing_tags() {
 }
 
 #[test]
+fn a_lazy_line_keeps_its_two_trailing_spaces_as_a_hard_break() {
+    // the lazy line is paragraph text like any other: trimming its end threw
+    // the break away
+    check("> a\nb  \nc", "<blockquote>\n<p>a\nb<br />\nc</p>\n</blockquote>");
+    check("- a\nb  \nc", "<ul>\n<li>a\nb<br />\nc</li>\n</ul>");
+    // at the end of the paragraph the spaces are still just stripped
+    check("> a\nb  ", "<blockquote>\n<p>a\nb</p>\n</blockquote>");
+    check("- a\nb  ", "<ul>\n<li>a\nb</li>\n</ul>");
+}
+
+#[test]
 fn an_empty_item_takes_an_indented_marker_as_a_sibling() {
     // an item whose marker line was empty holds no content, so nothing can nest
     // inside it and a marker at its content column is the next item of the same
