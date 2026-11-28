@@ -351,8 +351,10 @@ impl Converter<'_> {
         // but resolves `[^a](` (no closer) as a reference against the same
         // definition the link would have used
         if t.get(j + 1) == Some(&b'(') {
-            let rp = inline::simd_find(t, j + 2, inline::RP);
-            if rp < t.len() && inline::parse_inline_tail(t, j + 2).is_some() {
+            // no pre-scan for a `)` ahead: that scan runs to the end of the
+            // span for every candidate, quadratic on `[^a](` repeated with
+            // no closer. the tail parse bails on its own
+            if inline::parse_inline_tail(t, j + 2).is_some() {
                 return FnScan::NotCandidate;
             }
         }

@@ -206,7 +206,7 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
 
 const ESC_SET: [u8; 4] = *b"&<>\"";
 const NL: [u8; 1] = *b"\n";
-pub(crate) const RP: [u8; 1] = *b")";
+const RP: [u8; 1] = *b")";
 const LT: [u8; 1] = *b"<";
 
 /// first byte equal to `needle` or at or below 0x20, the terminator set
