@@ -34,6 +34,13 @@ w("refparen.md", "[^a](" * 200000)
 w("refparenx.md", "[^a](x" * 200000)
 w("refparenword.md", "[^a](" * 100000 + "a" * 900000)
 w("refparentitle.md", '[^a]( "t' * 150000)
+# the leaf tracker behind the lazy-continuation decision (src/leaf.rs): chains
+# past its 16-level cap, long bodies, and every line a candidate
+w("leafdeep.md", ("> " * 20 + "- " * 20 + "```\n") + ("> " * 20 + "x\n") * 2000 + "t\n")
+w("leafdeep2.md", "".join(("> " * (i % 40)) + "- ```\n" + ("> " * (i % 40)) + "  x\nt\n" for i in range(3000)))
+w("leafquotebody.md", ">```\n" + (">x\n" * 200000) + "t\n")
+w("leafhtmlbody.md", "> <div>\n" + ("> x\n" * 200000) + "t\n")
+w("leafmixed.md", "".join(l + "\n" for _ in range(20000) for l in ["> - <!--", ">   x", "> -->", "> - ```", ">   y", ">   ```", "z"]))
 w("selfcycle.md", "[^a]: [^a] " * 2000 + "\n\n[^a]: real note")
 w("cyclepair.md", "[^a]: see [^b]\n[^b]: see [^a]\n\nRef [^a]")
 w("rawp.md", "[^a]: text </p> more </p>\n\nRef [^a]")

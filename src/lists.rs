@@ -315,7 +315,12 @@ impl Converter<'_> {
         html_transition(&mut html_open, first);
     }
     let mut inner_ci: Option<usize> = None;
-    let mut last_was_para = first_para;
+    // the fence and html tracking above serves blank lines; this one serves
+    // the lazy decision, which must know about html blocks of types 6 and 7
+    // and about blocks inside nested containers too
+    let mut leaf = leaf::Leaf::new();
+    let first_in_leaf = leaf.line(first, false);
+    let mut last_was_para = first_para && !first_in_leaf;
     // inside a table whose header and delimiter row this item holds
     let mut in_table = tables::NO_TABLE;
 
@@ -329,6 +334,7 @@ impl Converter<'_> {
         let after = if le < n { le + 1 } else { le };
         let (ind, k) = lead(line);
         if k >= line.len() {
+            leaf.blank();
             // an item whose marker line was empty ends at a blank line
             if first_empty {
                 break;
@@ -414,7 +420,12 @@ impl Converter<'_> {
                 inner_ci = Some(ind + ci2);
             }
             let was_table = in_table;
-            last_was_para = self.para_state(content, &self.itembuf[istart..ls], last_was_para, &mut in_table);
+            last_was_para = if leaf.line(content, last_was_para) {
+                in_table = tables::NO_TABLE;
+                false
+            } else {
+                self.para_state(content, &self.itembuf[istart..ls], last_was_para, &mut in_table)
+            };
             if was_table == tables::TABLE_HEAD_ONLY && in_table == tables::NO_TABLE {
                 // something follows the table inside the item: loose, as above
                 *loose = true;

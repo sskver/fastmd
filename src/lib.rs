@@ -10,6 +10,7 @@ mod entities;
 mod footnotes;
 mod html;
 mod inline;
+mod leaf;
 mod lines;
 mod lists;
 mod refs;
@@ -102,6 +103,16 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // every consumer strips the marker before text reaches the output (the
     // fuzz corpus never saw one leak); 0xFF in a String would be invalid UTF-8
     debug_assert!(!c.out.as_bytes().contains(&LAZY));
+    // belt and braces for a gather shape the leaf tracker does not follow
+    // (a chain of containers deeper than it tracks): the HTML for such an
+    // input may be off, but the String stays valid UTF-8. the input is a
+    // &str, so every 0xFF byte here is the marker
+    if c.out.as_bytes().contains(&LAZY) {
+        let mut v = c.out.into_bytes();
+        v.retain(|&b| b != LAZY);
+        // SAFETY: the marker was the only invalid byte the buffers ever held
+        return unsafe { String::from_utf8_unchecked(v) };
+    }
     c.out
 }
 

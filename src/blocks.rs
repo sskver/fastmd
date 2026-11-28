@@ -277,9 +277,12 @@ impl Converter<'_> {
         bq_strip(line, indent, self.base, &mut self.scratch);
         self.scratch.push(b'\n');
         let mut in_table = tables::NO_TABLE;
+        // a fence or html block inside the quote is no paragraph: an
+        // unmarked line after it ends the quote instead of continuing it
+        let mut leaf = leaf::Leaf::new();
         let mut last_was_para = {
             let content = &self.scratch[mark..self.scratch.len() - 1];
-            opens_paragraph(content, false)
+            !leaf.line(content, false) && opens_paragraph(content, false)
         };
         loop {
             if *pos >= n {
@@ -300,7 +303,15 @@ impl Converter<'_> {
                 bq_strip(l2, i2, self.base, &mut self.scratch);
                 self.scratch.push(b'\n');
                 let content = &self.scratch[m2..self.scratch.len() - 1];
-                last_was_para = self.para_state(content, &self.scratch[mark..m2], last_was_para, &mut in_table);
+                last_was_para = if is_blank(content) {
+                    leaf.blank();
+                    self.para_state(content, &self.scratch[mark..m2], last_was_para, &mut in_table)
+                } else if leaf.line(content, last_was_para) {
+                    in_table = tables::NO_TABLE;
+                    false
+                } else {
+                    self.para_state(content, &self.scratch[mark..m2], last_was_para, &mut in_table)
+                };
             } else if last_was_para
                 && (i2 >= 4
                     || (!starts_block(&l2[k2..])

@@ -1354,3 +1354,43 @@ fn a_definition_that_is_the_whole_content_of_an_item_renders_nothing_even_with_a
     // four columns of leftover indent is code, not a definition
     check("-\n      [x]: /u", "<ul>\n<li>\n<pre><code>[x]: /u\n</code></pre>\n</li>\n</ul>");
 }
+
+#[test]
+fn a_lazy_line_after_an_open_fence_or_html_block_ends_the_container() {
+    // a lazy continuation needs an open paragraph: after the contents of a
+    // fence or an html block the unmarked line leaves the quote or item, and
+    // used to land in the code with the internal marker byte still on it
+    // (invalid UTF-8 in release, a debug_assert in debug; present since 0.1.0)
+    check(">```\n>x\nt", "<blockquote>\n<pre><code>x\n</code></pre>\n</blockquote>\n<p>t</p>");
+    check("- ```\n  x\nt", "<ul>\n<li>\n<pre><code>x\n</code></pre>\n</li>\n</ul>\n<p>t</p>");
+    check("> <div>\n> x\nt", "<blockquote>\n<div>\nx\n</blockquote>\n<p>t</p>");
+    check("- <div>\n  x\nt", "<ul>\n<li>\n<div>\nx\n</li>\n</ul>\n<p>t</p>");
+    check("> <!-- x\n> y -->\nt", "<blockquote>\n<!-- x\ny -->\n</blockquote>\n<p>t</p>");
+    // behind nested containers: the innermost one that loses the line ends it
+    check(
+        "> - ```\n>   x\nt",
+        "<blockquote>\n<ul>\n<li>\n<pre><code>x\n</code></pre>\n</li>\n</ul>\n</blockquote>\n<p>t</p>",
+    );
+    check(
+        "- - ```\n    x\n  t",
+        "<ul>\n<li>\n<ul>\n<li>\n<pre><code>x\n</code></pre>\n</li>\n</ul>\nt</li>\n</ul>",
+    );
+    // a fence the inner quote loses to a missing `>` is over: the line is a
+    // paragraph of the outer quote, and a lazy line may follow it
+    check(
+        "> > ```\n> x\nt",
+        "<blockquote>\n<blockquote>\n<pre><code></code></pre>\n</blockquote>\n<p>x\nt</p>\n</blockquote>",
+    );
+    // an html block of type 7 started in a list item ends with the item
+    check(
+        "> - # h\n>   </script>\n> q\n       code\n> t",
+        "<blockquote>\n<ul>\n<li>\n<h1>h</h1>\n</script>\n</li>\n</ul>\n<p>q\ncode\nt</p>\n</blockquote>",
+    );
+}
+
+#[test]
+fn the_lazy_marker_never_reaches_the_output() {
+    for md in [">```\n>`\nt", "- ```\n  `\nt", ">~~~\n>x\ny", "> <div>\n> x\nt", "> > > > ```\n> > > > x\nt"] {
+        assert!(!to_html(md).as_bytes().contains(&0xFF), "{md:?}");
+    }
+}
