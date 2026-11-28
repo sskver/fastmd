@@ -18,9 +18,11 @@ on the command line it's ahead of the other converters people reach for. same ma
 
 | on the command line | fastmd | md4c   | cmark  | comrak |
 |---------------------|--------|--------|--------|--------|
-| spec (12 MB)        | 40ms   | 54ms   | 113ms  | 463ms  |
-| posts (2.6 MB)      | 6.0ms  | 8.1ms  | 15ms   | 17ms  |
-| readme (187 KB)     | 2.7ms  | 3.1ms  | 3.7ms  | 33ms   |
+| spec (12 MB)        | 40ms   | 54ms   | 112ms  | 132ms  |
+| posts (2.6 MB)      | 6.0ms  | 8.2ms  | 15ms   | 16ms   |
+| readme (187 KB)     | 2.8ms  | 3.0ms  | 3.8ms  | 4.6ms  |
+
+comrak runs with `--unsafe --syntax-highlighting none`, so it does the same job as the others (its cli highlights code blocks by default, which costs it a lot more).
 
 at these sizes a third of the wall time is process start and I/O, which is why the small-file gaps look gentler than the in-process ones.
 
@@ -33,6 +35,7 @@ let html = fastmd::to_html_opt(src, &fastmd::Options {
     tables: true,       // GFM pipe tables
     tasklists: true,    // GFM task list checkboxes
     footnotes: true,    // GFM footnotes, `[^ref]` and `[^ref]: note`
+    single_tilde: true, // `~text~` is strikethrough too, like on github
     autolinks: true,    // GFM autolinks, www.example.com, http:// urls and emails
     safe: true,         // no raw html, no javascript: urls
     front_matter: true, // strip a leading `---` yaml block
@@ -41,7 +44,7 @@ let html = fastmd::to_html_opt(src, &fastmd::Options {
 
 there's also a cli: `fastmd [--gfm] [--safe] [file.md]`, it reads stdin if you don't give it a file. `nix build` builds it, and `nix develop` gives you a shell with the toolchain.
 
-by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task lists, footnotes and autolinks are off unless you ask for them (`--gfm` turns on all four, or set the options one by one). raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
+by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task lists, footnotes, autolinks and one tilde strikethrough are off unless you ask for them (`--gfm` turns on all of them, or set the options one by one). raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
 
 ## how i tested it
 

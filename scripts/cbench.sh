@@ -34,7 +34,7 @@ timeit() { # tool file -> best-of-tries milliseconds with one decimal
       fastmd)  target/release/fastmd <"$file" >/dev/null ;;
       md4c)    md2html <"$file" >/dev/null ;;
       cmark)   cmark --unsafe <"$file" >/dev/null ;;
-      comrak)  comrak <"$file" >/dev/null ;;
+      comrak)  comrak --unsafe --syntax-highlighting none <"$file" >/dev/null ;;
     esac
     t1=$(date +%s%N)
     ms=$(( (t1 - t0) / 100000 ))
