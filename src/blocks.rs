@@ -271,11 +271,16 @@ impl Converter<'_> {
 
     /// a blockquote opening at `rest`: gathers its lines (plus lazy
     /// continuations), parses them as a nested document and renders it
+    #[inline(never)]
     fn blockquote(&mut self, src: &[u8], pos: &mut usize, line: &[u8], indent: usize, rest: &[u8]) {
         let n = src.len();
         let mark = self.scratch.len();
-        bq_strip(line, indent, self.base, &mut self.scratch);
+        let (first_at, first_added) = bq_strip(line, indent, self.base, &mut self.scratch);
         self.scratch.push(b'\n');
+        // where the first line's text sits in `src`: a quote that is that one line alone is parsed from
+        // `src` itself, as an item is (see lists::BORROWED)
+        let first_src = offset_in(src, &line[first_at..]);
+        let text_len = line.len() - first_at;
         let mut in_table = tables::NO_TABLE;
         // a fence or html block inside the quote is no paragraph: an
         // unmarked line after it ends the quote instead of continuing it
@@ -336,6 +341,29 @@ impl Converter<'_> {
         self.cr();
         self.out.push_str("<blockquote>\n");
         let end = self.scratch.len();
+        // a quote of one line, nothing re-indented in front of it and a newline after it in `src`, is
+        // that line's text and the newline: the bytes `src` already holds. a copy on the buffer stack
+        // lives as long as the quote renders, which is the nesting depth times the line
+        let borrowed = match first_src {
+            Some(a)
+                if first_added == 0
+                    && text_len > 0
+                    && end - mark == text_len + 1
+                    && n < (1 << 31)
+                    && a + text_len < n
+                    && src[a + text_len] == b'\n' =>
+            {
+                Some(a)
+            }
+            _ => None,
+        };
+        if borrowed.is_some() {
+            self.scratch.truncate(mark);
+            // the gather grew the buffer for a copy nobody needs: nested quotes would each keep one
+            if self.scratch.is_empty() && self.scratch.capacity() > 16384 {
+                self.scratch = Vec::new();
+            }
+        }
         let buf = std::mem::take(&mut self.scratch);
         let tight = std::mem::replace(&mut self.in_tight, false);
         self.depth += 1;
@@ -344,7 +372,11 @@ impl Converter<'_> {
         let base = self.base;
         self.base = base + indent + 1 + usize::from(matches!(rest.get(1), Some(b' ' | b'\t')));
         self.in_quote += 1;
-        self.blocks(&buf[mark..end]);
+        let content: &[u8] = match borrowed {
+            Some(a) => &src[a..a + text_len + 1],
+            None => &buf[mark..end],
+        };
+        self.blocks(content);
         self.in_quote -= 1;
         self.base = base;
         self.depth -= 1;

@@ -228,7 +228,8 @@ pub(crate) fn cannot_interrupt(indent: usize, rest: &[u8]) -> bool {
 /// track fenced-code state across item lines: blank lines inside a fence
 /// don't end the block and don't make lists loose
 pub(crate) fn fence_transition(f: &mut Option<(u8, usize)>, content: &[u8]) {
-    let t = content.trim_ascii_start();
+    // leading whitespace a block at a time (see lines::SPACE_RUN), then whatever else trim_ascii_start takes
+    let t = content[ws_end(content)..].trim_ascii_start();
     if let Some((fc, flen)) = *f {
         if t.first() == Some(&fc) {
             let r = byte_run(t, fc);

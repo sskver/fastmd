@@ -165,6 +165,10 @@ struct ItemHead {
     content_indent: usize,
 }
 
+/// an item span with this bit set is a range of the source the list was gathered from, not of the item
+/// buffer
+const BORROWED: u32 = 1 << 31;
+
 impl Converter<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn list(
@@ -192,6 +196,11 @@ impl Converter<'_> {
             let istart = self.itembuf.len();
             let first_empty;
             let first_para;
+            // where the first line's content sits in `src`, and how many bytes the re-indent added in
+            // front of it: an item that turns out to be that one line alone is parsed from `src` itself
+            let src_pos;
+            let text_len;
+            let rel;
             {
                 let item = &mut self.itembuf;
                 // content after marker + separator, leading whitespace
@@ -205,7 +214,9 @@ impl Converter<'_> {
                 };
                 let mark_len = item.len();
                 i = norm_ws(rest_line, i, col, content_indent, self.base, item);
-                let rel = item.len() - mark_len;
+                rel = item.len() - mark_len;
+                src_pos = offset_in(src, &rest_line[i..]);
+                text_len = rest_line.len() - i;
                 // a task item with nothing after its checkbox behaves like an item
                 // that opens on a blank line
                 let blank_task = self.tasklists
@@ -224,7 +235,35 @@ impl Converter<'_> {
             let head = ItemHead { istart, first_empty, first_para, content_indent };
             let (ends_in_table, first_empty) = self.gather_item(src, pos, &mut loose, &head);
 
-            self.itemspans.push((istart as u32, self.itembuf.len() as u32, content_indent as u32));
+            // an item that is its first line alone, with nothing added to it, is `rest_line[i..]` and a
+            // newline: bytes `src` already holds. a copy of it on the buffer stack lives for as long as
+            // the item renders, which is the whole nesting depth times the line, so it is parsed in
+            // place instead and the copy dropped at once
+            let borrowed = match src_pos {
+                Some(a)
+                    if rel == 0
+                        && text_len > 0
+                        && self.itembuf.len() - istart == text_len + 1
+                        && n < BORROWED as usize
+                        && a + text_len < n
+                        && src[a + text_len] == b'\n' =>
+                {
+                    Some(a)
+                }
+                _ => None,
+            };
+            if let Some(a) = borrowed {
+                self.itembuf.truncate(istart);
+                // the gather above grew the buffer to hold a copy nobody needs now: a nested list takes this
+                // buffer for the whole time it renders, so every level of a deep chain would keep its own
+                // line-sized allocation alive. a small one is cheaper to keep for the next item
+                if self.itembuf.is_empty() && self.itembuf.capacity() > 16384 {
+                    self.itembuf = Vec::new();
+                }
+                self.itemspans.push((a as u32 | BORROWED, (a + text_len + 1) as u32, content_indent as u32));
+            } else {
+                self.itemspans.push((istart as u32, self.itembuf.len() as u32, content_indent as u32));
+            }
 
             // sibling item? blank lines between items make the list loose
             let mut scan = *pos;
@@ -273,7 +312,8 @@ impl Converter<'_> {
         for i in imark..end {
             // copy: nested lists push more spans while we render ours
             let (s, e, ci) = self.itemspans[i];
-            self.list_item(&buf[s as usize..e as usize], loose, ci as usize, shared && i == imark);
+            let content = if s & BORROWED != 0 { &src[(s & !BORROWED) as usize..e as usize] } else { &buf[s as usize..e as usize] };
+            self.list_item(content, loose, ci as usize, shared && i == imark);
         }
         self.itemspans.truncate(imark);
         self.itembuf = buf;

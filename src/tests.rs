@@ -1077,21 +1077,18 @@ fn shapes_scale_linearly() {
         // plain prose, the most common path in the world: a row rather than the
         // scale, so a constant factor here fails the guard instead of moving it
         ("prose", |n| "the quick brown fox jumps over the lazy dog ".repeat(n), 50000, 3.0, 5000),
-        // the two shapes still superlinear, pinned so a fix shows up here and a
-        // worse shape cannot silently return. they carry ~3x absolute slack
-        // rather than the 4x of the linear rows because what they guard against
-        // is a constant factor on top of a growth that already passes, and no
-        // growth cap can see one of those
-        // linear in size times linear in container depth: doubling the depth
-        // doubles the size too, so 8x is the expected growth. the indented shape
-        // measures 7.9-8.7x and the marker shape 15.9-16.6x (its per-column
-        // markers cost more than the size x depth model predicts), so these two
-        // carry about 25% of slack rather than 10%
+        // the two shapes that are still superlinear, pinned so a fix shows up here and a worse shape
+        // cannot silently return. an item is gathered into a buffer and parsed from there, so a line
+        // of content is looked at once per level of nesting it sits in: size times depth, and doubling
+        // the depth doubles the size too. the cost per look is small now (whitespace is skipped a
+        // block at a time, and an item that is one line of the source is parsed from the source
+        // without a copy, which took a chain of nested markers from a copy per level to none), so the
+        // indented shape measures 4.5-4.6x and the marker shape 8.0-8.2x for twice the depth
         ("indented nested list", |n| {
             (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect()
-        }, 200, 11.0, 220000),
+        }, 200, 6.0, 30000),
         // same, with a marker per column instead of per level
-        ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 11.0, 500000),
+        ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 9.5, 90000),
         // the shapes the destination depth bound and the deactivation watermark
         // made linear: they stay under the linear cap so the fix cannot walk back
         ("def-line bracket flood", |n| {
@@ -1121,9 +1118,6 @@ fn shapes_scale_linearly() {
         ("autolink star flood", |n| {
             "***".repeat(n) + "a" + &"]<a@b.c*".repeat(n)
         }, 20000, 3.0, 10000),
-        ("quote-list star flood", |n| {
-            "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
-        }, 3000, 5.5, 190000),
         // the badge flood (`*[_a` + `_](u)*` repeated) was quadratic and pinned
         // at 5.5x, since a growth cap on a known-quadratic shape cannot see a
         // constant factor. it is linear now, so it moves under the linear cap at
@@ -1131,6 +1125,11 @@ fn shapes_scale_linearly() {
         ("badge emphasis flood", |n| {
             "*[_a".repeat(n) + &"_](u)*".repeat(n)
         }, 20000, 3.0, 20000),
+        // one closing run over many openers: each match resumed its search at the closer and walked
+        // past every opener already taken, quadratic, pinned at 5.5x until it resumed where it left off
+        ("long closing run flood", |n| {
+            "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
+        }, 60000, 3.0, 50000),
     ];
     // every shape is measured even when one fails, and the whole table
     // prints with `cargo test --release -- --nocapture`, so a cap that
@@ -1407,4 +1406,90 @@ fn an_indented_line_continues_an_open_paragraph_for_lazy_text() {
     check("> a\n>     b\nc", "<blockquote>\n<p>a\nb\nc</p>\n</blockquote>");
     check("- a\n      b\nc", "<ul>\n<li>a\nb\nc</li>\n</ul>");
     check("> a\n\n>     b\nc", "<blockquote>\n<p>a</p>\n</blockquote>\n<blockquote>\n<pre><code>b\n</code></pre>\n</blockquote>\n<p>c</p>");
+}
+
+#[test]
+fn items_and_quotes_that_are_one_line_parse_from_the_source_like_the_buffered_ones() {
+    // an item or a quote that is one line of the source is parsed from the source without a copy:
+    // every expected string is cmark 0.31.2 output (`--unsafe`)
+    let cases: &[(&str, &str)] = &[
+        ("- - - a\n", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- - - a", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("> > > a\n", "<blockquote>\n<blockquote>\n<blockquote>\n<p>a</p>\n</blockquote>\n</blockquote>\n</blockquote>\n"),
+        ("> > > a", "<blockquote>\n<blockquote>\n<blockquote>\n<p>a</p>\n</blockquote>\n</blockquote>\n</blockquote>\n"),
+        ("1. 1. 1. a\n", "<ol>\n<li>\n<ol>\n<li>\n<ol>\n<li>a</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n"),
+        ("1. 1. 1. a", "<ol>\n<li>\n<ol>\n<li>\n<ol>\n<li>a</li>\n</ol>\n</li>\n</ol>\n</li>\n</ol>\n"),
+        ("-\ta\n", "<ul>\n<li>a</li>\n</ul>\n"),
+        ("- \ta\n", "<ul>\n<li>a</li>\n</ul>\n"),
+        (">\ta\n", "<blockquote>\n<p>a</p>\n</blockquote>\n"),
+        ("> \ta\n", "<blockquote>\n<p>a</p>\n</blockquote>\n"),
+        (">\t>\ta\n", "<blockquote>\n<blockquote>\n<p>a</p>\n</blockquote>\n</blockquote>\n"),
+        ("- > - > a\n", "<ul>\n<li>\n<blockquote>\n<ul>\n<li>\n<blockquote>\n<p>a</p>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n"),
+        ("> - > - a\n", "<blockquote>\n<ul>\n<li>\n<blockquote>\n<ul>\n<li>a</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n</blockquote>\n"),
+        ("- a\n  - b\n    - c\n", "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("-   - -   a\n", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- - - \n", "<hr />\n"),
+        ("- - -\n", "<hr />\n"),
+        ("> > >\n", "<blockquote>\n<blockquote>\n<blockquote>\n</blockquote>\n</blockquote>\n</blockquote>\n"),
+        ("   - - a\n", "<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- - a\n\n- - b\n", "<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n<li>\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- - a\n  b\n", "<ul>\n<li>\n<ul>\n<li>a\nb</li>\n</ul>\n</li>\n</ul>\n"),
+        ("> > a\nb\n", "<blockquote>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n</blockquote>\n"),
+        ("- > a\nb\n", "<ul>\n<li>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n</li>\n</ul>\n"),
+        ("1.\ta\n", "<ol>\n<li>a</li>\n</ol>\n"),
+        ("- a\n- b\n- c\n", "<ul>\n<li>a</li>\n<li>b</li>\n<li>c</li>\n</ul>\n"),
+        ("> a\n> b\n", "<blockquote>\n<p>a\nb</p>\n</blockquote>\n"),
+        ("> a\n\n> b\n", "<blockquote>\n<p>a</p>\n</blockquote>\n<blockquote>\n<p>b</p>\n</blockquote>\n"),
+        ("- a\n\n  b\n", "<ul>\n<li>\n<p>a</p>\n<p>b</p>\n</li>\n</ul>\n"),
+        ("-  a\n", "<ul>\n<li>a</li>\n</ul>\n"),
+        ("-     a\n", "<ul>\n<li>\n<pre><code>a\n</code></pre>\n</li>\n</ul>\n"),
+        ("- - - a\n  - b\n", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n<li>b</li>\n</ul>\n</li>\n</ul>\n"),
+        ("> > a\n> b\n", "<blockquote>\n<blockquote>\n<p>a\nb</p>\n</blockquote>\n</blockquote>\n"),
+        ("- - - a b *c* `d`\n", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a b <em>c</em> <code>d</code></li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        (">    a\n", "<blockquote>\n<p>a</p>\n</blockquote>\n"),
+        ("- [x]: /u\n", "<ul>\n<li></li>\n</ul>\n"),
+        ("- # h\n", "<ul>\n<li>\n<h1>h</h1>\n</li>\n</ul>\n"),
+        ("- ```\n  code\n  ```\n", "<ul>\n<li>\n<pre><code>code\n</code></pre>\n</li>\n</ul>\n"),
+        ("> > ```\n> > x\n> > ```\n", "<blockquote>\n<blockquote>\n<pre><code>x\n</code></pre>\n</blockquote>\n</blockquote>\n"),
+        ("- - - a\r\n", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("1) - > a\n", "<ol>\n<li>\n<ul>\n<li>\n<blockquote>\n<p>a</p>\n</blockquote>\n</li>\n</ul>\n</li>\n</ol>\n"),
+        ("+ + + a\n", "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("* * a\n", "<ul>\n<li>\n<ul>\n<li>a</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- - ***\n", "<ul>\n<li>\n<ul>\n<li>\n<hr />\n</li>\n</ul>\n</li>\n</ul>\n"),
+        ("- * * *\n", "<ul>\n<li>\n<hr />\n</li>\n</ul>\n"),
+        ("> -\n", "<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n"),
+        ("- >\n", "<ul>\n<li>\n<blockquote>\n</blockquote>\n</li>\n</ul>\n"),
+        ("- >\n  b\n", "<ul>\n<li>\n<blockquote>\n</blockquote>\nb</li>\n</ul>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html(src), want, "input {src:?}");
+    }
+}
+
+#[test]
+fn a_closer_resumes_its_search_at_its_last_opener_without_crossing_a_pair() {
+    // the first two are what resuming past the opener got wrong. expected strings are cmark 0.31.2 output
+    let cases: &[(&str, &str)] = &[
+        ("**)***>*a.**(**\n", "<p><strong>)</strong><em>&gt;*a.</em><em>(</em>*</p>\n"),
+        ("**]***`\n*!**>**\n", "<p><strong>]</strong><em>`\n*!</em><em>&gt;</em>*</p>\n"),
+        ("*a **b* c**\n", "<p><em>a <em><em>b</em> c</em></em></p>\n"),
+        ("***a** b*\n", "<p><em><strong>a</strong> b</em></p>\n"),
+        ("____a____\n", "<p><strong><strong>a</strong></strong></p>\n"),
+        ("__a __b__ c__\n", "<p><strong>a <strong>b</strong> c</strong></p>\n"),
+        ("*_*_a_*_*\n", "<p><em>_</em><em>a</em><em>_</em></p>\n"),
+        ("**a*b*c**d**\n", "<p><strong>a<em>b</em>c</strong>d**</p>\n"),
+        ("*a*a*a*a*\n", "<p><em>a</em>a<em>a</em>a*</p>\n"),
+        ("__1. <http://__1. <http://a____\n", "<p><strong>1. &lt;http://<strong>1. &lt;http://a</strong></strong></p>\n"),
+        ("__x__y__z__ ____\n", "<p><strong>x__y__z</strong> ____</p>\n"),
+        ("***a***b***c***\n", "<p><em><strong>a</strong></em>b<em><strong>c</strong></em></p>\n"),
+        ("*a **b *c* d** e*\n", "<p><em>a <strong>b <em>c</em> d</strong> e</em></p>\n"),
+        ("_a_b_c_ __d__e__\n", "<p><em>a_b_c</em> <strong>d__e</strong></p>\n"),
+        ("* *a* * *b* *\n", "<ul>\n<li><em>a</em> * <em>b</em> *</li>\n</ul>\n"),
+        ("**a**b**c**d**\n", "<p><strong>a</strong>b<strong>c</strong>d**</p>\n"),
+        ("*****a*****\n", "<p><em><strong><strong>a</strong></strong></em></p>\n"),
+        ("a***b***c ***d*** ***\n", "<p>a<em><strong>b</strong></em>c <em><strong>d</strong></em> ***</p>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html(src), want, "input {src:?}");
+    }
 }

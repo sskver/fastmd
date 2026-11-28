@@ -13,6 +13,11 @@ pub(crate) fn is_blank(line: &[u8]) -> bool {
 
 /// (visual indent column, byte index of the first non-whitespace byte);
 /// if the index is the line length the line is blank
+/// how many leading bytes of a space run are stepped one at a time before the rest is skipped a
+/// block at a time: deeply nested content carries long runs of indentation, and every line of it
+/// is looked at once per level
+const SPACE_RUN: usize = 16;
+
 pub(crate) fn lead(line: &[u8]) -> (usize, usize) {
     let mut col = 0;
     let mut i = 0;
@@ -21,6 +26,11 @@ pub(crate) fn lead(line: &[u8]) -> (usize, usize) {
             b' ' | b'\r' => {
                 col += 1;
                 i += 1;
+                if i == SPACE_RUN {
+                    let j = inline::simd_find_not(line, i, *b" ");
+                    col += j - i;
+                    i = j;
+                }
             }
             b'\t' => {
                 col = (col / 4 + 1) * 4;
@@ -34,15 +44,7 @@ pub(crate) fn lead(line: &[u8]) -> (usize, usize) {
 
 /// visual column reached by the leading whitespace run (tabs: 4-col stops)
 pub(crate) fn vis_indent(line: &[u8]) -> usize {
-    let mut col = 0;
-    for &b in line {
-        match b {
-            b' ' | b'\r' => col += 1,
-            b'\t' => col = (col / 4 + 1) * 4,
-            _ => break,
-        }
-    }
-    col
+    lead(line).0
 }
 
 /// consume `cols` visual columns from `line` starting at column `start_col`;
@@ -102,11 +104,22 @@ pub(crate) fn dedented(line: &[u8], cols: usize, base: usize, out: &mut Vec<u8>)
 
 /// strip a blockquote marker (up to 3 spaces + '>' + one optional space),
 /// expanding leading tabs relative to the content column
-pub(crate) fn bq_strip(line: &[u8], indent: usize, base: usize, out: &mut Vec<u8>) {
+/// where `inner` sits inside `outer`, if it does
+pub(crate) fn offset_in(outer: &[u8], inner: &[u8]) -> Option<usize> {
+    let (o, i) = (outer.as_ptr() as usize, inner.as_ptr() as usize);
+    (i >= o && i + inner.len() <= o + outer.len()).then(|| i - o)
+}
+
+/// the text of a quote line past its prefix, appended to `out`. returns where that text starts in
+/// `line` and how many bytes the re-indent of a tab put in front of it
+pub(crate) fn bq_strip(line: &[u8], indent: usize, base: usize, out: &mut Vec<u8>) -> (usize, usize) {
     let (b1, _) = dedent(line, 0, indent + 1); // through the '>'
     // content column if one space follows '>'
+    let before = out.len();
     let i = norm_ws(line, b1, indent + 1, indent + 2, base, out);
+    let added = out.len() - before;
     out.extend_from_slice(&line[i..]);
+    (i, added)
 }
 
 pub(crate) fn byte_run(s: &[u8], b: u8) -> usize {
@@ -138,17 +151,23 @@ pub(crate) fn ws_end(line: &[u8]) -> usize {
     let mut i = 0;
     while i < line.len() && matches!(line[i], b' ' | b'\t' | b'\r') {
         i += 1;
+        if i == SPACE_RUN {
+            i = inline::simd_find_not(line, i, *b" ");
+        }
     }
     i
 }
 
 pub(crate) fn skip_blank_lines(content: &[u8], mut i: usize) -> usize {
+    // a line is blank when nothing but whitespace comes before its newline, so look only as far as
+    // the first byte that is not whitespace: measuring every line first costs the length of a long
+    // line at every nesting level
     while i < content.len() {
-        let le = line_end(content, i);
-        if !is_blank(&content[i..le]) {
+        let j = i + ws_end(&content[i..]);
+        if j < content.len() && content[j] != b'\n' {
             break;
         }
-        i = if le < content.len() { le + 1 } else { le };
+        i = if j < content.len() { j + 1 } else { j };
     }
     i
 }

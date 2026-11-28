@@ -232,14 +232,26 @@ portable (a scalar fallback exists for other targets).
 ### pathological inputs
 
 `cargo run --release --example patho` times each shape at n and 2n
-(best of 3). all but three of the 41 shapes in that table grow linearly
+(best of 3). all but two of the 41 shapes in that table grow linearly
 (1.9-2.3x for 2x input):
 
 | shape                   | growth for 2x input | note                          |
 |-------------------------|---------------------|-------------------------------|
-| quote-list star         | 3.7x                | quadratic, 87 KB takes 41 ms  |
-| indented list depth     | 7.6x                | cost grows with size x depth  |
-| marker list width       | 16.6x               | 625 KB takes 79 ms            |
+| indented list depth     | 4.7x                | cost grows with size x depth  |
+| marker list width       | 7.0x                | 625 KB takes 22 ms            |
+
+the two that are left are nesting. a list item or a quote is gathered into a
+buffer and parsed from there, so a line that sits d levels deep is looked at d
+times, and nothing nests deeper than 1000 levels. what used to make that
+expensive was copying: every level kept its own copy of the content for as long
+as it rendered, so 2.5 MB of nested `  - ` markers on one line took 2 GB and a
+second. an item or a quote that is a single line of the source is now parsed
+from the source itself, with no copy (13 MB and 170 ms for that input, 4 MB for
+a chain of 100000 quote markers). content that spans several lines is still
+copied per level: a megabyte of lines nested a thousand levels deep takes about
+330 MB and 200 ms, which is what a size cap on untrusted input is for. a long
+run of closing emphasis delimiters over many openers used to be quadratic too,
+and is linear now.
 
 nothing aborts the process, and every shape above is pinned by
 `shapes_scale_linearly`, which caps each shape's growth and puts an
@@ -248,17 +260,23 @@ code. a size cap and a timeout are still sensible for untrusted input.
 
 ## unsafe code
 
-the crate is not `forbid(unsafe)`; there are ten sites, each local:
+the crate is not `forbid(unsafe)`; there are fourteen sites, each local:
 
-- `from_utf8_unchecked` in `inline.rs` (x4), `html.rs` and `entities.rs`:
-  every slice is split at an ASCII boundary byte, so the UTF-8 invariant
-  holds by construction.
+- `from_utf8_unchecked` in `inline.rs` (x5), `html.rs`, `entities.rs` and
+  `lib.rs`: every slice is split at an ASCII boundary byte, so the UTF-8
+  invariant holds by construction. the one in `lib.rs` runs on the finished
+  output only if the internal lazy marker byte (0xFF, never valid UTF-8) got
+  into it, after that byte is removed.
 - SSE2 intrinsics in the byte-scan helpers of `inline.rs` (`simd_find`,
   `simd_find_not` and `simd_find_stop`). all three have an exhaustive
   boundary test against the obvious byte loop, at every length, hit
   position and start offset around the 16-byte block edges, and for
   `simd_find_stop` at every byte value on the edges of its signed-compare
   trick (0x20/0x21, 0x7f/0x80, 0xa0).
+- SSE2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which look for
+  `www.`, `://` and `@` a block at a time). both are tested against the
+  obvious loop around the 16-byte block edges, with the patterns planted at
+  every position that matters.
 - one raw small copy in `push_run` (overlapping loads and stores for runs
   up to 32 bytes), tested at every length.
 

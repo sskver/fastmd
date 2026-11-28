@@ -1519,6 +1519,12 @@ fn process_emphasis(
     // delimiters belong to the child, never to a closer outside, so the search
     // hops over them
     let mut spans: Vec<(u32, u32)> = Vec::new();
+    // a closer with characters left matches again at once, and its next opener is left of the one it
+    // just took: everything between them is settled. so its search resumes there, where starting
+    // from the closer walked past every opener it had already matched, once per match, which made
+    // one long closing run over n openers quadratic
+    let mut resume_ci = usize::MAX;
+    let mut resume_j = 0usize;
     while ci < hi {
         let ck = nodes[ci].k;
         if ck == Kind::Link || ck == Kind::Image {
@@ -1536,7 +1542,7 @@ fn process_emphasis(
         let cls = delim_class(&nodes[ci]);
         let floor = bottom[cls];
         let mut found = None;
-        let mut j = ci;
+        let mut j = if resume_ci == ci { resume_j } else { ci };
         // the child-range pointer restarts for every closer: `j` only moves
         // left within one search, so ranges behind it can be dropped as it
         // goes, but a pointer popped by this closer must not be there for the
@@ -1653,6 +1659,10 @@ fn process_emphasis(
         let head = nodes[oi].e;
         nodes[oi].e = ms.len() as u32;
         ms.push(M { ci: ci as u32, tag, next: head });
+        // this closer's next search starts at the opener it took, which is looked at again: it may be
+        // the closer of an earlier pair, and its hop target is what steps over that pair's interior
+        resume_ci = ci;
+        resume_j = oi + 1;
         // a closer with characters left can match again immediately
         if nodes[ci].n == 0 {
             ci += 1;
