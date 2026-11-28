@@ -325,6 +325,7 @@ impl Converter<'_> {
                 // underlines. a line already marked deeper keeps one marker
                 *pos = after;
                 let (ltext, _) = strip_lazy_marker(&l2[k2..]);
+                self.lazy_used = true;
                 self.scratch.push(LAZY);
                 self.scratch.extend_from_slice(ltext);
                 self.scratch.push(b'\n');

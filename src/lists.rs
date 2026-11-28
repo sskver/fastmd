@@ -449,6 +449,7 @@ impl Converter<'_> {
             // delimiter row is still only paragraph text here: mark it so reparsing
             // the item keeps it in the paragraph
             if starts_block(r) || matches!(r[0], b'-' | b'=') && is_setext_underline(r) || (self.tables && tables::delim_row(r, &mut Vec::new())) {
+                self.lazy_used = true;
                 item.push(LAZY);
             }
             item.extend_from_slice(r);
@@ -504,6 +505,7 @@ impl Converter<'_> {
                 // (a definition after it is still a definition)
                 Some((_, skip)) if !is_blank(&after_box[..line_end(after_box, 0)]) && !opens_with_def(after_box) => {
                     let mut text = Vec::with_capacity(content.len() - skip + 1);
+                    self.lazy_used = true;
                     text.push(LAZY);
                     text.extend_from_slice(&content[skip..]);
                     self.blocks(&text);

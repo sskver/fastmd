@@ -107,7 +107,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // (a chain of containers deeper than it tracks): the HTML for such an
     // input may be off, but the String stays valid UTF-8. the input is a
     // &str, so every 0xFF byte here is the marker
-    if c.out.as_bytes().contains(&LAZY) {
+    if c.lazy_used && c.out.as_bytes().contains(&LAZY) {
         let mut v = c.out.into_bytes();
         v.retain(|&b| b != LAZY);
         // SAFETY: the marker was the only invalid byte the buffers ever held
@@ -210,6 +210,8 @@ struct Converter<'a> {
     /// source line as an enclosing item's marker (cmark-gfm gives no checkbox to
     /// an item that opens there: `- - [ ] x`)
     line_shared: bool,
+    /// a lazy marker byte was pushed into some buffer, so the output may hold one
+    lazy_used: bool,
     /// the list blocks() is about to start opens on such a line
     list_shared: bool,
     /// blockquote nesting depth (cmark-gfm applies no task lists inside one)
@@ -267,6 +269,7 @@ impl<'a> Converter<'a> {
             safe: false,
             in_quote: 0,
             line_shared: false,
+            lazy_used: false,
             list_shared: false,
             table_aligns: Vec::new(),
             refs,
