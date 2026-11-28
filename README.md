@@ -1,4 +1,4 @@
-# <img src="logo/logo.svg" width="40" height="40" align="absmiddle" alt="fastmd logo"> fastmd
+# <img src="https://raw.githubusercontent.com/sskver/fastmd/master/logo/logo.svg" width="40" height="40" align="absmiddle" alt="fastmd logo"> fastmd
 
 fastmd is a markdown to html converter written in rust. it started as a random side project, and it ended up quite a bit faster than i expected. it follows CommonMark 0.31.2, has no dependencies, and all 652 examples from the official spec pass. on my test files the output is byte for byte what `cmark` produces.
 
