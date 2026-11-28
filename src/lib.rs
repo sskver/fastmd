@@ -209,6 +209,11 @@ struct Converter<'a> {
     autolinks: bool,
     /// inside the children of a link being written
     in_link: u32,
+    /// the inline text being written has an `@` in it, or an `&` that may spell
+    /// one as an entity, so it may hold an email
+    has_at: bool,
+    /// where the scanner has to stop for a possible extended autolink
+    trig: autolink::Trig,
     /// GFM footnotes are on
     footnotes: bool,
     /// footnote definitions, references and numbering; allocated only when
@@ -277,6 +282,8 @@ impl<'a> Converter<'a> {
             footnotes: false,
             autolinks: false,
             in_link: 0,
+            has_at: false,
+            trig: autolink::Trig::none(),
             fns: None,
             safe: false,
             in_quote: 0,

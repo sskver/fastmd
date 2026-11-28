@@ -156,54 +156,158 @@ pub(crate) fn url(t: &[u8], i: usize, ts: usize) -> Option<(usize, usize)> {
 /// where the scanner has to stop for a possible link: the next `www.` and the
 /// next `://`. both are found lazily and only move forward, so a document pays
 /// for one pass over the text in all
+#[derive(Clone, Copy)]
 pub(crate) struct Trig {
-    init: bool,
     ww: usize,
     cs: usize,
+    /// the text has an `@` in it, or an `&` that may spell one as an entity
+    pub(crate) at: bool,
+}
+
+/// the first place at or after `from` where the N bytes of `pat` occur in a
+/// row, or `t.len()`. sixteen starting positions at a time: one compare per
+/// pattern byte, shifted, and the results anded
+#[cfg(target_arch = "x86_64")]
+fn find_pat<const N: usize>(t: &[u8], from: usize, pat: [u8; N]) -> usize {
+    use std::arch::x86_64::*;
+    let n = t.len();
+    let mut i = from;
+    // SAFETY: SSE2 is part of the x86_64 baseline, and every load stays inside
+    // `t`: the last byte read is at i + 15 + N - 1, which the loop bound keeps
+    // below n
+    unsafe {
+        while i + 16 + N - 1 <= n {
+            let p = t.as_ptr().add(i);
+            let mut m = _mm_cmpeq_epi8(_mm_loadu_si128(p as *const __m128i), _mm_set1_epi8(pat[0] as i8));
+            let mut k = 1;
+            while k < N {
+                let v = _mm_loadu_si128(p.add(k) as *const __m128i);
+                m = _mm_and_si128(m, _mm_cmpeq_epi8(v, _mm_set1_epi8(pat[k] as i8)));
+                k += 1;
+            }
+            let bits = _mm_movemask_epi8(m) as u32;
+            if bits != 0 {
+                return i + bits.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+    }
+    while i + N <= n {
+        if t[i..i + N] == pat {
+            return i;
+        }
+        i += 1;
+    }
+    n
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn find_pat<const N: usize>(t: &[u8], from: usize, pat: [u8; N]) -> usize {
+    let mut i = from;
+    while i + N <= t.len() {
+        if t[i..i + N] == pat {
+            return i;
+        }
+        i += 1;
+    }
+    t.len()
 }
 
 fn find_www(t: &[u8], from: usize) -> usize {
-    let mut p = from + 3;
-    while p < t.len() {
-        let h = simd_find(t, p, *b".");
-        if h >= t.len() {
-            break;
-        }
-        if h >= 3 && h - 3 >= from && &t[h - 3..h] == b"www" {
-            return h - 3;
-        }
-        p = h + 1;
-    }
-    t.len()
+    find_pat(t, from, *b"www.")
 }
 
 fn find_colon(t: &[u8], from: usize) -> usize {
-    let mut p = from;
-    while p < t.len() {
-        let h = simd_find(t, p, *b":");
-        if h >= t.len() {
-            break;
+    find_pat(t, from, *b"://")
+}
+
+/// the first `www.` and the first `://` at or after `from`, in one sweep over
+/// the text (`t.len()` for one that is not there). sixteen positions at a
+/// time with two-byte filters, the rare hit checked in full
+#[cfg(target_arch = "x86_64")]
+fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
+    use std::arch::x86_64::*;
+    let n = t.len();
+    let (mut ww, mut cs, mut at) = (n, n, n);
+    let mut i = from;
+    // SAFETY: SSE2 is part of the x86_64 baseline, and the loop bound keeps the
+    // last byte read, i + 15 + 3, inside `t`
+    unsafe {
+        let (w, dot, colon, slash, atsign, amp) = (
+            _mm_set1_epi8(b'w' as i8),
+            _mm_set1_epi8(b'.' as i8),
+            _mm_set1_epi8(b':' as i8),
+            _mm_set1_epi8(b'/' as i8),
+            _mm_set1_epi8(b'@' as i8),
+            _mm_set1_epi8(b'&' as i8),
+        );
+        while i + 19 <= n && (ww == n || cs == n || at == n) {
+            let p = t.as_ptr().add(i);
+            let v0 = _mm_loadu_si128(p as *const __m128i);
+            let v1 = _mm_loadu_si128(p.add(1) as *const __m128i);
+            let v3 = _mm_loadu_si128(p.add(3) as *const __m128i);
+            let mut mw = _mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(v0, w), _mm_cmpeq_epi8(v3, dot))) as u32;
+            let mut mc = _mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(v0, colon), _mm_cmpeq_epi8(v1, slash))) as u32;
+            while mw != 0 && ww == n {
+                let q = i + mw.trailing_zeros() as usize;
+                if &t[q..q + 4] == b"www." {
+                    ww = q;
+                }
+                mw &= mw - 1;
+            }
+            while mc != 0 && cs == n {
+                let q = i + mc.trailing_zeros() as usize;
+                if t[q + 2] == b'/' {
+                    cs = q;
+                }
+                mc &= mc - 1;
+            }
+            if at == n {
+                let ma = _mm_movemask_epi8(_mm_or_si128(_mm_cmpeq_epi8(v0, atsign), _mm_cmpeq_epi8(v0, amp))) as u32;
+                if ma != 0 {
+                    at = i + ma.trailing_zeros() as usize;
+                }
+            }
+            i += 16;
         }
-        if t.get(h + 1) == Some(&b'/') && t.get(h + 2) == Some(&b'/') {
-            return h;
-        }
-        p = h + 1;
     }
-    t.len()
+    if ww == n {
+        ww = find_pat(t, i, *b"www.");
+    }
+    if cs == n {
+        cs = find_pat(t, i, *b"://");
+    }
+    if at == n {
+        at = simd_find(t, i.min(n), *b"@&");
+    }
+    (ww, cs, at)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
+    (find_www(t, from), find_colon(t, from), simd_find(t, from.min(t.len()), *b"@&"))
 }
 
 impl Trig {
-    pub(crate) fn new() -> Trig {
-        Trig { init: false, ww: 0, cs: 0 }
+    /// for a build without autolinks: never stops anywhere
+    pub(crate) fn none() -> Trig {
+        Trig { ww: usize::MAX, cs: usize::MAX, at: false }
+    }
+
+    /// one sweep over the text for all three triggers
+    pub(crate) fn scan(t: &[u8]) -> Trig {
+        let (ww, cs, at) = find_all(t, 0);
+        Trig { ww, cs, at: at < t.len() }
+    }
+
+    /// could the text of length `n` hold an extended autolink at all? plain
+    /// text that cannot keeps its escape-only fast path
+    pub(crate) fn any(&self, n: usize) -> bool {
+        self.at || self.ww < n || self.cs < n
     }
 
     /// the first stop at or after `i`: `j` is the scanner's own next stop
     pub(crate) fn stop(&mut self, t: &[u8], i: usize, j: usize) -> usize {
-        if !self.init {
-            self.init = true;
-            self.ww = find_www(t, i);
-            self.cs = find_colon(t, i);
-        }
         if self.ww < i {
             self.ww = find_www(t, i);
         }
@@ -212,12 +316,6 @@ impl Trig {
         }
         j.min(self.ww).min(self.cs)
     }
-}
-
-/// could this text hold an extended autolink at all? a cheap look, so that
-/// plain text keeps its escape-only fast path
-pub(crate) fn maybe(t: &[u8]) -> bool {
-    simd_find(t, 0, *b"@") < t.len() || find_colon(t, 0) < t.len() || find_www(t, 0) < t.len()
 }
 
 /// does `d[at..]` hold `proto` ending `rewind` bytes before `at_sign`, with no
@@ -324,5 +422,76 @@ pub(crate) fn emails(d: &[u8], found: &mut Vec<(usize, usize, bool)>) {
         start += offset + max_rewind + link_end;
         remaining -= offset + max_rewind + link_end;
         offset = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_all, find_pat};
+
+    // the sixteen-wide search against the obvious loop, at every length and
+    // offset around the block edges, with the pattern planted at every position
+    fn check<const N: usize>(pat: [u8; N]) {
+        for len in 0..70usize {
+            for at in 0..=len.saturating_sub(pat.len()) {
+                let mut t = vec![b'x'; len];
+                if len >= pat.len() {
+                    t[at..at + pat.len()].copy_from_slice(&pat);
+                }
+                for from in 0..=len {
+                    let want = (from..len.saturating_sub(pat.len() - 1)).find(|&i| t[i..i + pat.len()] == pat).unwrap_or(len);
+                    assert_eq!(find_pat(&t, from, pat), want, "len {len} at {at} from {from}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn find_pat_matches_the_byte_loop_at_every_boundary() {
+        check(*b"www.");
+        check(*b"://");
+    }
+
+    // the fused sweep against the single searches, with `www.`, `://` and an `@`
+    // planted at the positions around the sixteen-byte block edges and the end of
+    // the text. every position at every length is far too slow to run beside the
+    // timing guards, and the block structure is what the edges exercise
+    fn edge(p: usize, len: usize) -> bool {
+        p % 16 < 4 || p % 16 > 12 || p + 6 >= len
+    }
+
+    #[test]
+    fn find_all_matches_the_single_searches_at_every_boundary() {
+        for len in 0..80usize {
+            for a in (0..=len).filter(|&p| edge(p, len)) {
+                for b in (0..=len).filter(|&p| edge(p, len)) {
+                    let mut t = vec![b'x'; len];
+                    if a + 4 <= len {
+                        t[a..a + 4].copy_from_slice(b"www.");
+                    }
+                    if b + 3 <= len && (b + 3 <= a || b >= a + 4) {
+                        t[b..b + 3].copy_from_slice(b"://");
+                    }
+                    let c = (a + b) % (len + 1);
+                    if c < len && t[c] == b'x' && (a + b) % 3 != 0 {
+                        t[c] = if c % 2 == 0 { b'@' } else { b'&' };
+                    }
+                    for from in (0..=len).filter(|&p| edge(p, len)) {
+                        let at = (from..len).find(|&i| t[i] == b'@' || t[i] == b'&').unwrap_or(len);
+                        let want = (find_pat(&t, from, *b"www."), find_pat(&t, from, *b"://"), at);
+                        assert_eq!(find_all(&t, from), want, "len {len} a {a} b {b} from {from}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn find_pat_sees_the_first_of_two_and_partial_matches() {
+        let t = b"wwww.a www.b ://x :/ :// ww.";
+        assert_eq!(find_pat(t, 0, *b"www."), 1);
+        assert_eq!(find_pat(t, 2, *b"www."), 7);
+        assert_eq!(find_pat(t, 0, *b"://"), 13);
+        assert_eq!(find_pat(t, 14, *b"://"), 21);
     }
 }

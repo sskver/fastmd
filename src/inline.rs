@@ -622,7 +622,11 @@ impl Converter<'_> {
         // fast path: no inline syntax at all -> straight escape+decode
         let plain =
             simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
-        if plain && !(AL && autolink::maybe(t)) {
+        if AL {
+            self.trig = autolink::Trig::scan(t);
+            self.has_at = self.trig.at;
+        }
+        if plain && !(AL && self.trig.any(t.len())) {
             escape_html_to(t, &mut self.out, ESC_INLINE);
             return;
         }
@@ -657,7 +661,7 @@ impl Converter<'_> {
         self.dead_upto = 0;
         let mut ts = 0; // text run start
         let al = AL;
-        let mut trig = autolink::Trig::new();
+        let mut trig = self.trig;
         let mut i = simd_find(t, 0, SCAN_SET);
         if al {
             i = trig.stop(t, 0, i);
@@ -1162,7 +1166,7 @@ impl Converter<'_> {
             }
             // extended autolinks: emails are found in merged runs of plain
             // text, outside link labels
-            if AL && self.in_link == 0 && is_run_node(&nodes[i]) {
+            if AL && self.has_at && self.in_link == 0 && is_run_node(&nodes[i]) {
                 i = self.emit_run(t, nodes, i, hi);
                 continue;
             }

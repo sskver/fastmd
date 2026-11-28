@@ -226,3 +226,17 @@ fn autolinks_match_cmark_gfm() {
 fn autolinks_are_off_by_default() {
     assert_eq!(to_html("www.a.b http://c.d e@f.gg"), "<p>www.a.b http://c.d e@f.gg</p>\n");
 }
+
+#[test]
+fn an_entity_can_spell_the_at_sign_of_an_email() {
+    // expected strings are cmark-gfm 0.29 output (`-e autolink --unsafe`)
+    let cases: &[(&str, &str)] = &[
+        ("mail a&#64;b.cc now", "<p>mail <a href=\"mailto:a@b.cc\">a@b.cc</a> now</p>\n"),
+        ("a&commat;b.cc", "<p><a href=\"mailto:a@b.cc\">a@b.cc</a></p>\n"),
+        ("a&#x40;b.cc x&#64;y.zz.", "<p><a href=\"mailto:a@b.cc\">a@b.cc</a> <a href=\"mailto:x@y.zz\">x@y.zz</a>.</p>\n"),
+        ("R&D team a@b.cc", "<p>R&amp;D team <a href=\"mailto:a@b.cc\">a@b.cc</a></p>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { autolinks: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
