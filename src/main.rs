@@ -19,6 +19,7 @@ fn main() {
         tables: gfm,
         tasklists: gfm,
         footnotes: gfm,
+        autolinks: gfm,
         safe,
         ..Default::default()
     };

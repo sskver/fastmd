@@ -4,6 +4,7 @@
 //! handlers, and an inline pass rewrites each text span straight into the
 //! output buffer.
 
+mod autolink;
 mod blocks;
 mod classify;
 mod entities;
@@ -41,6 +42,10 @@ pub struct Options {
     /// collected into a `<section class="footnotes">` at the end of the
     /// document, as cmark-gfm renders them. off by default
     pub footnotes: bool,
+    /// GFM extended autolinks: `www.example.com`, `http://`, `https://` and
+    /// `ftp://` urls and email addresses become links without angle brackets,
+    /// as cmark-gfm renders them. off by default
+    pub autolinks: bool,
     /// cmark's default "safe" output, for untrusted input: raw HTML is replaced
     /// by `<!-- raw HTML omitted -->` and a link, image or autolink whose
     /// destination starts with `javascript:`, `vbscript:`, `file:` or `data:`
@@ -94,6 +99,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     c.tasklists = opt.tasklists;
     c.safe = opt.safe;
     c.footnotes = opt.footnotes;
+    c.autolinks = opt.autolinks;
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
@@ -199,6 +205,10 @@ struct Converter<'a> {
     tables: bool,
     /// GFM task list items are on
     tasklists: bool,
+    /// GFM extended autolinks are on
+    autolinks: bool,
+    /// inside the children of a link being written
+    in_link: u32,
     /// GFM footnotes are on
     footnotes: bool,
     /// footnote definitions, references and numbering; allocated only when
@@ -265,6 +275,8 @@ impl<'a> Converter<'a> {
             tables: false,
             tasklists: false,
             footnotes: false,
+            autolinks: false,
+            in_link: 0,
             fns: None,
             safe: false,
             in_quote: 0,

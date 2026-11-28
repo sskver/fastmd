@@ -72,8 +72,8 @@ all come after their definitions never pay for the dry run.
 
 ## GFM extensions
 
-`--gfm` (or `Options::tables`, `Options::tasklists` and `Options::footnotes`
-one by one) adds three extensions, rendered like cmark-gfm 0.29:
+`--gfm` (or `Options::tables`, `Options::tasklists`, `Options::footnotes` and
+`Options::autolinks` one by one) adds four extensions, rendered like cmark-gfm 0.29:
 
 - pipe tables: `<th align="...">`, short rows padded, long rows cut, `\|` for a
   pipe in a cell, a table ends at a blank line or the next block
@@ -96,9 +96,17 @@ one by one) adds three extensions, rendered like cmark-gfm 0.29:
   definitions can interrupt paragraphs, tables and even lazy blockquote
   lines, and note bodies continue on 4-space-indented or lazy paragraph lines
   with fence state deciding what "lazy" means
+- autolinks: `www.example.com`, `http://`, `https://` and `ftp://` urls and email
+  addresses become links without angle brackets. matching follows cmark-gfm's
+  autolink extension closely: urls are taken from the raw source where the
+  scanner meets them (never inside a link label), so an entity stays as written
+  and a backslash stays in the url; trailing punctuation, an unbalanced `)` and
+  a trailing `&name;` are left out; a `www.` link needs a dot and no underscore
+  in the last two domain segments; emails are found afterwards in the merged
+  text of a paragraph, so `_a@b.cc_` is emphasis around a link
 
 `review/fuzzgfm.sh` compares all three with cmark-gfm on generated inputs
-(`GFM_EXT=table,tasklist,footnotes` turns everything on both sides): 99.97%
+(`GFM_EXT=table,tasklist,footnotes,autolink` turns everything on both sides): 99.97%
 agreement on 24000 for the table and task list generators, and 97.8% / 97.3%
 on 4000+4000 inputs from the two footnote generators, which are deliberately
 adversarial (empty labels, labels with backslashes, brackets or newlines,

@@ -3,7 +3,7 @@
 //! then emit straight into the output buffer.
 
 use super::entities::try_entity;
-use super::{html, refs, Converter, Esc};
+use super::{autolink, html, refs, Converter, Esc};
 
 const ESC_INLINE: Esc = Esc::Entities; // paragraph text: content again
 const ESC_TITLE: Esc = Esc::Entities; // titles decode references too
@@ -397,6 +397,7 @@ enum Kind {
     Br,    // hard line break
     Open,  // literal '[' or '![', n = is_image
     FnRef, // resolved footnote reference: the sup markup rides in pay.dest
+    Bare,  // extended autolink t[s..e], taken raw; c = 1: www, c = 2: email
 }
 
 /// one resolved emphasis pair: the closer node index and which wrapper to emit
@@ -598,13 +599,30 @@ fn push_delim_run(t: &[u8], out: &mut Vec<N>, i: usize, c: u8, k: usize) {
 
 impl Converter<'_> {
     pub(crate) fn inline(&mut self, t: &[u8]) {
+        if self.autolinks {
+            self.inline_al(t);
+        } else {
+            self.inline_body::<false>(t);
+        }
+    }
+
+    // the autolink build of inline_body lives out of line, so the default one
+    // keeps single call sites for scan_into and emit and stays inlined into
+    // inline() as it was before the extension existed
+    #[inline(never)]
+    fn inline_al(&mut self, t: &[u8]) {
+        self.inline_body::<true>(t);
+    }
+
+    #[inline(always)]
+    fn inline_body<const AL: bool>(&mut self, t: &[u8]) {
         if self.collect {
             return;
         }
         // fast path: no inline syntax at all -> straight escape+decode
         let plain =
             simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
-        if plain {
+        if plain && !(AL && autolink::maybe(t)) {
             escape_html_to(t, &mut self.out, ESC_INLINE);
             return;
         }
@@ -612,17 +630,17 @@ impl Converter<'_> {
         nodes.clear();
         let mut c3 = std::mem::take(&mut self.c3buf);
         c3.reset(); // cached terminator positions belong to one span only
-        let saw_emph = self.scan_into(t, &mut nodes, &mut c3);
+        let saw_emph = self.scan_into::<AL>(t, &mut nodes, &mut c3);
         self.c3buf = c3;
         let nlen = nodes.len();
         if saw_emph {
             let mut ms = std::mem::take(&mut self.matchbuf);
             ms.clear();
             process_emphasis(&mut nodes, 0, nlen, &mut ms, 0);
-            self.emit(t, &mut nodes, &ms, 0, nlen, 0);
+            self.emit::<AL>(t, &mut nodes, &ms, 0, nlen, 0);
             self.matchbuf = ms;
         } else {
-            self.emit(t, &mut nodes, &[], 0, nlen, 0);
+            self.emit::<AL>(t, &mut nodes, &[], 0, nlen, 0);
         }
         self.nodebuf = nodes;
     }
@@ -631,14 +649,19 @@ impl Converter<'_> {
     // scan
     // ----------------------------------------------------------------
 
-    fn scan_into(&mut self, t: &[u8], out: &mut Vec<N>, c3: &mut html::Cursor3) -> bool {
+    fn scan_into<const AL: bool>(&mut self, t: &[u8], out: &mut Vec<N>, c3: &mut html::Cursor3) -> bool {
         out.clear();
         let n = t.len();
         let mut brackets = std::mem::take(&mut self.bracketbuf);
         brackets.clear();
         self.dead_upto = 0;
         let mut ts = 0; // text run start
+        let al = AL;
+        let mut trig = autolink::Trig::new();
         let mut i = simd_find(t, 0, SCAN_SET);
+        if al {
+            i = trig.stop(t, 0, i);
+        }
         let mut saw_emph = false; // any */_ delimiter seen
         // monotone cursors: the first '>' or control byte (autolink end)
         // and the first ')' (inline link tail end) at or after `i`. both
@@ -700,7 +723,8 @@ impl Converter<'_> {
                     let k = run_len(t, i, c);
                     if c == b'~' && k < 2 {
                         i += 1;
-                        i = simd_find(t, i, SCAN_SET);
+                        let j = simd_find(t, i, SCAN_SET);
+                        i = if al { trig.stop(t, i, j) } else { j };
                         continue;
                     }
                     if i > ts {
@@ -834,9 +858,46 @@ impl Converter<'_> {
                     }
                     ts = i;
                 }
+                // extended autolinks: the stop here is a `www.` or a `://`
+                // found by the trigger cursors, never an ordinary byte
+                b'w' if al => {
+                    if brackets.is_empty() {
+                        if let Some(end) = autolink::www(t, i) {
+                            if i > ts {
+                                out.push(N::new(Kind::Text, ts, i));
+                            }
+                            let mut nd = N::new(Kind::Bare, i, end);
+                            nd.c = 1;
+                            out.push(nd);
+                            i = end;
+                            ts = i;
+                            let j = simd_find(t, i, SCAN_SET);
+                            i = trig.stop(t, i, j);
+                            continue;
+                        }
+                    }
+                    i += 1;
+                }
+                b':' if al => {
+                    if brackets.is_empty() {
+                        if let Some((a, end)) = autolink::url(t, i, ts) {
+                            if a > ts {
+                                out.push(N::new(Kind::Text, ts, a));
+                            }
+                            out.push(N::new(Kind::Bare, a, end));
+                            i = end;
+                            ts = i;
+                            let j = simd_find(t, i, SCAN_SET);
+                            i = trig.stop(t, i, j);
+                            continue;
+                        }
+                    }
+                    i += 1;
+                }
                 _ => i += 1, // stray '\', '!', '<': literal text
             }
-            i = simd_find(t, i, SCAN_SET);
+            let j = simd_find(t, i, SCAN_SET);
+            i = if al { trig.stop(t, i, j) } else { j };
         }
         if n > ts {
             out.push(N::new(Kind::Text, ts, n));
@@ -1083,7 +1144,7 @@ impl Converter<'_> {
     /// chain of matches it started (its open tags, outermost first). a
     /// node's own text comes between the two, which is how cmark orders
     /// the split remnants of a run that closes one pair and opens another.
-    fn emit(&mut self, t: &[u8], nodes: &mut [N], ms: &[M], lo: usize, hi: usize, depth: u32) {
+    fn emit<const AL: bool>(&mut self, t: &[u8], nodes: &mut [N], ms: &[M], lo: usize, hi: usize, depth: u32) {
         let mut i = lo;
         // monotone pointer into ms for the close runs (match order =
         // closer order, so runs appear in increasing i)
@@ -1098,6 +1159,12 @@ impl Converter<'_> {
                     self.wrap_tag(ms[p].tag, true);
                     p += 1;
                 }
+            }
+            // extended autolinks: emails are found in merged runs of plain
+            // text, outside link labels
+            if AL && self.in_link == 0 && is_run_node(&nodes[i]) {
+                i = self.emit_run(t, nodes, i, hi);
+                continue;
             }
             let nd = &mut nodes[i];
             match nd.k {
@@ -1172,7 +1239,13 @@ impl Converter<'_> {
                         self.emit_title(ti);
                     }
                     self.out.push('>');
-                    self.emit(t, &mut *nodes, ms, i + 1, ce, depth + 1);
+                    if AL {
+                        self.in_link += 1;
+                    }
+                    self.emit::<AL>(t, &mut *nodes, ms, i + 1, ce, depth + 1);
+                    if AL {
+                        self.in_link -= 1;
+                    }
                     self.out.push_str("</a>");
                     self.reclaim(p);
                     i = ce;
@@ -1197,6 +1270,20 @@ impl Converter<'_> {
                     i = ce;
                     continue;
                 }
+                Kind::Bare => {
+                    let (s, e) = (nd.s as usize, nd.e as usize);
+                    let inner = &t[s..e];
+                    self.out.push_str("<a href=\"");
+                    self.out.push_str(match nd.c {
+                        1 => "http://",
+                        2 => "mailto:",
+                        _ => "",
+                    });
+                    encode_dest_raw(&mut self.out, inner);
+                    self.out.push_str("\">");
+                    escape_html_to(inner, &mut self.out, Esc::Raw);
+                    self.out.push_str("</a>");
+                }
                 Kind::Soft => self.out.push('\n'),
                 Kind::Br => self.out.push_str("<br />\n"),
                 Kind::FnRef => {
@@ -1218,6 +1305,51 @@ impl Converter<'_> {
             }
             i += 1;
         }
+    }
+
+    /// write the plain-text nodes from `i` on as one run, then link the emails
+    /// in what was written. a run is what cmark-gfm calls one text node after
+    /// it merges neighbours: text, escapes, delimiter runs that matched
+    /// nothing, and brackets that stayed literal
+    #[inline(never)]
+    fn emit_run(&mut self, t: &[u8], nodes: &[N], i: usize, hi: usize) -> usize {
+        let start = self.out.len();
+        let mut j = i;
+        while j < hi && is_run_node(&nodes[j]) {
+            let nd = &nodes[j];
+            match nd.k {
+                Kind::Text => escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, ESC_INLINE),
+                Kind::Esc => escape_html_to(&[nd.c], &mut self.out, Esc::Raw),
+                Kind::Open => self.out.push_str(if nd.n == 1 { "![" } else { "[" }),
+                _ => {
+                    let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
+                    for _ in 0..rep {
+                        self.out.push(nd.c as char);
+                    }
+                }
+            }
+            j += 1;
+        }
+        if simd_find(self.out.as_bytes(), start, *b"@") < self.out.len() {
+            let written = self.out.split_off(start);
+            let mut found = Vec::new();
+            autolink::emails(written.as_bytes(), &mut found);
+            let mut at = 0;
+            for (s, e, mailto) in found {
+                self.out.push_str(&written[at..s]);
+                self.out.push_str("<a href=\"");
+                if mailto {
+                    self.out.push_str("mailto:");
+                }
+                self.out.push_str(&written[s..e]);
+                self.out.push_str("\">");
+                self.out.push_str(&written[s..e]);
+                self.out.push_str("</a>");
+                at = e;
+            }
+            self.out.push_str(&written[at..]);
+        }
+        j
     }
 
     #[inline]
@@ -1296,6 +1428,7 @@ impl Converter<'_> {
                     &mut self.out,
                     ESC_TITLE,
                 ),
+                Kind::Bare => escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, Esc::Raw),
                 // a nested link or image contributes its children's text, and
                 // those children sit right here in the array, so the walk just
                 // continues through them: recursing re-walks the range once per
@@ -1508,7 +1641,7 @@ fn char_before(t: &[u8], i: usize) -> Option<char> {
 }
 
 /// decode the codepoint starting at byte index j
-fn char_after(t: &[u8], j: usize) -> Option<char> {
+pub(crate) fn char_after(t: &[u8], j: usize) -> Option<char> {
     let b = *t.get(j)?;
     if b.is_ascii() {
         return Some(b as char);
@@ -1538,7 +1671,7 @@ fn c_ws(c: Option<char>) -> bool {
 /// whitespace nor punctuation - treating every non-alphanumeric non-space char
 /// as punctuation made `_>_\x01` emphasize, where cmark keeps both underscores
 /// literal because its `can_close` for `_` fails
-fn c_punct(c: Option<char>) -> bool {
+pub(crate) fn c_punct(c: Option<char>) -> bool {
     c.is_none_or(|c| match c {
         ch if ch.is_ascii() => is_ascii_punct(ch as u8),
         ch => !ch.is_alphanumeric() && !ch.is_whitespace(),
@@ -1779,6 +1912,25 @@ pub(crate) fn encode_dest(out: &mut String, s: &[u8]) {
     }
 }
 
+/// like encode_dest, but the bytes are taken as they are: an extended autolink
+/// keeps `&amp;` as written, so its `&` is escaped like any other
+fn encode_dest_raw(out: &mut String, s: &[u8]) {
+    let mut i = 0;
+    while i < s.len() {
+        let st = i;
+        while i < s.len() && URL_RAW[s[i] as usize] {
+            i += 1;
+        }
+        if i > st {
+            push_run(out, &s[st..i]);
+        }
+        if i < s.len() {
+            push_url_byte(out, s[i]);
+            i += 1;
+        }
+    }
+}
+
 /// the bytes cmark's URL encoder leaves alone. Neither pointy bracket is one of
 /// them: a bare destination may hold a `>` (`[a](x>y)`, and the definition
 /// `[d]:>`) and a wrapped one may hold a `<` behind a backslash (`[a](<a\<b>)`),
@@ -1860,6 +2012,16 @@ fn has_uri_scheme(s: &[u8]) -> bool {
         i += 1;
     }
     i > 1 && i < s.len() && s[i] == b':'
+}
+
+/// a node that is plain text once rendered, with no tag at it: a delimiter run
+/// that matched nothing counts, one with a pair does not
+fn is_run_node(nd: &N) -> bool {
+    match nd.k {
+        Kind::Text | Kind::Esc | Kind::Open => true,
+        Kind::Delim => nd.flags & F_SPAN == 0 && nd.e == NO_NEXT,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -1971,3 +2133,4 @@ mod simd_tests {
         }
     }
 }
+

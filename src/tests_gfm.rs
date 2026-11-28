@@ -182,3 +182,47 @@ fn footnotes_match_cmark_gfm() {
         assert_eq!(&to_html_opt(src, &Options { footnotes: true, ..Default::default() }), want, "input {src:?}");
     }
 }
+
+#[test]
+fn autolinks_match_cmark_gfm() {
+    // every expected string is cmark-gfm 0.29 output (`-e table -e autolink --unsafe`)
+    let cases: &[(&str, &str)] = &[
+        ("see www.example.com/a_b. ok", "<p>see <a href=\"http://www.example.com/a_b\">www.example.com/a_b</a>. ok</p>\n"),
+        ("http://x.org/a(b)c). and https://y.z/q?a=1&b=2;", "<p><a href=\"http://x.org/a(b)c\">http://x.org/a(b)c</a>). and <a href=\"https://y.z/q?a=1&amp;b=2\">https://y.z/q?a=1&amp;b=2</a>;</p>\n"),
+        ("ftp://f.org www.a www.a.b-c_d.com", "<p><a href=\"ftp://f.org\">ftp://f.org</a> <a href=\"http://www.a\">www.a</a> www.a.b-c_d.com</p>\n"),
+        ("<www.x.com> [www.x.com](u) `www.a.b`", "<p>&lt;www.x.com&gt; <a href=\"u\">www.x.com</a> <code>www.a.b</code></p>\n"),
+        ("www.a.com/x&amp; www.b.com/&lt; http://a.b/c_ *www.a.b*", "<p><a href=\"http://www.a.com/x\">www.a.com/x</a>&amp; <a href=\"http://www.b.com/\">www.b.com/</a>&lt; <a href=\"http://a.b/c\">http://a.b/c</a>_ <em><a href=\"http://www.a.b\">www.a.b</a></em></p>\n"),
+        ("www.a.com/?a=1&amp;b=2 x", "<p><a href=\"http://www.a.com/?a=1&amp;amp;b=2\">www.a.com/?a=1&amp;amp;b=2</a> x</p>\n"),
+        ("http://a.b/c\\_d e", "<p><a href=\"http://a.b/c%5C_d\">http://a.b/c\\_d</a> e</p>\n"),
+        ("www.a.com/a*b*c d", "<p><a href=\"http://www.a.com/a*b*c\">www.a.com/a*b*c</a> d</p>\n"),
+        ("a_http://x.y/z xhttp://x.y/z xwww.a.b", "<p>a_<a href=\"http://x.y/z\">http://x.y/z</a> xhttp://x.y/z xwww.a.b</p>\n"),
+        ("(www.a.b) [www.a.b] \"www.a.b\"", "<p>(<a href=\"http://www.a.b\">www.a.b</a>) [www.a.b] &quot;www.a.b&quot;</p>\n"),
+        ("www.a.b/c) www.a.b/c(d) www.a.b/c(d))", "<p><a href=\"http://www.a.b/c\">www.a.b/c</a>) <a href=\"http://www.a.b/c(d)\">www.a.b/c(d)</a> <a href=\"http://www.a.b/c(d)\">www.a.b/c(d)</a>)</p>\n"),
+        ("http:// x www. x www.a. x", "<p>http:// x <a href=\"http://www\">www</a>. x <a href=\"http://www.a\">www.a</a>. x</p>\n"),
+        ("HTTP://A.B/C and Https://x.y", "<p><a href=\"HTTP://A.B/C\">HTTP://A.B/C</a> and <a href=\"Https://x.y\">Https://x.y</a></p>\n"),
+        ("[a](http://x.y) [http://x.y](http://z.w) ![http://x.y](u.png)", "<p><a href=\"http://x.y\">a</a> <a href=\"http://z.w\">http://x.y</a> <img src=\"u.png\" alt=\"http://x.y\" /></p>\n"),
+        ("> quote www.a.b/c\nlazy www.d.e", "<blockquote>\n<p>quote <a href=\"http://www.a.b/c\">www.a.b/c</a>\nlazy <a href=\"http://www.d.e\">www.d.e</a></p>\n</blockquote>\n"),
+        ("http://a.b/c<d>e www.a.b/<i>x</i>", "<p><a href=\"http://a.b/c\">http://a.b/c</a><d>e <a href=\"http://www.a.b/\">www.a.b/</a><i>x</i></p>\n"),
+        ("http://a.b/üñí wörld", "<p><a href=\"http://a.b/%C3%BC%C3%B1%C3%AD\">http://a.b/üñí</a> wörld</p>\n"),
+        ("http://a.b/c;d; http://a.b/c&amp; http://a.b/c&#38; http://a.b/c&x1;", "<p><a href=\"http://a.b/c;d\">http://a.b/c;d</a>; <a href=\"http://a.b/c\">http://a.b/c</a>&amp; <a href=\"http://a.b/c&amp;#38\">http://a.b/c&amp;#38</a>; <a href=\"http://a.b/c&amp;x1\">http://a.b/c&amp;x1</a>;</p>\n"),
+        ("mail me@example.com, or a.b+c@d-e.org.", "<p>mail <a href=\"mailto:me@example.com\">me@example.com</a>, or <a href=\"mailto:a.b+c@d-e.org\">a.b+c@d-e.org</a>.</p>\n"),
+        ("a@b a@b.c a@b.c. a@b.c- a@-b.cc _a@b.cc_ a_b@c.dd x@y.zz/foo", "<p>a@b <a href=\"mailto:a@b.c\">a@b.c</a> <a href=\"mailto:a@b.c\">a@b.c</a>. a@b.c- <a href=\"mailto:a@-b.cc\">a@-b.cc</a> <em><a href=\"mailto:a@b.cc\">a@b.cc</a></em> <a href=\"mailto:a_b@c.dd\">a_b@c.dd</a> <a href=\"mailto:x@y.zz\">x@y.zz</a>/foo</p>\n"),
+        ("mailto:a@b.cc xmpp:a@b.cc xmpp:a@b.cc/x foomailto:a@b.cc", "<p><a href=\"mailto:a@b.cc\">mailto:a@b.cc</a> <a href=\"xmpp:a@b.cc\">xmpp:a@b.cc</a> <a href=\"xmpp:a@b.cc/x\">xmpp:a@b.cc/x</a> foomailto:<a href=\"mailto:a@b.cc\">a@b.cc</a></p>\n"),
+        ("a@b@c.dd a@b.cc@d.ee @a.bb a@ a@.bb a@b..cc", "<p>a@<a href=\"mailto:b@c.dd\">b@c.dd</a> a@<a href=\"mailto:b.cc@d.ee\">b.cc@d.ee</a> @a.bb a@ <a href=\"mailto:a@.bb\">a@.bb</a> a@b..cc</p>\n"),
+        ("*a@b.cc* **a@b.cc** a*b@c.dd", "<p><em><a href=\"mailto:a@b.cc\">a@b.cc</a></em> <strong><a href=\"mailto:a@b.cc\">a@b.cc</a></strong> a*<a href=\"mailto:b@c.dd\">b@c.dd</a></p>\n"),
+        ("[a@b.cc](u) ![a@b.cc](u.png) <a@b.cc> `a@b.cc`", "<p><a href=\"u\">a@b.cc</a> <img src=\"u.png\" alt=\"a@b.cc\" /> <a href=\"mailto:a@b.cc\">a@b.cc</a> <code>a@b.cc</code></p>\n"),
+        ("a@b.cc&amp;x@y.zz a&amp;b@c.dd", "<p><a href=\"mailto:a@b.cc\">a@b.cc</a>&amp;<a href=\"mailto:x@y.zz\">x@y.zz</a> a&amp;<a href=\"mailto:b@c.dd\">b@c.dd</a></p>\n"),
+        ("x@y.zz) (x@y.zz) x@y.zz; x@y.zz: x@y.zz?", "<p><a href=\"mailto:x@y.zz\">x@y.zz</a>) (<a href=\"mailto:x@y.zz\">x@y.zz</a>) <a href=\"mailto:x@y.zz\">x@y.zz</a>; <a href=\"mailto:x@y.zz\">x@y.zz</a>: <a href=\"mailto:x@y.zz\">x@y.zz</a>?</p>\n"),
+        ("http://u:p@h.ii/x http://a@b.cc", "<p><a href=\"http://u:p@h.ii/x\">http://u:p@h.ii/x</a> <a href=\"http://a@b.cc\">http://a@b.cc</a></p>\n"),
+        ("- a@b.cc\n- www.c.d", "<ul>\n<li><a href=\"mailto:a@b.cc\">a@b.cc</a></li>\n<li><a href=\"http://www.c.d\">www.c.d</a></li>\n</ul>\n"),
+        ("| a@b.cc | www.c.d |\n|---|---|\n| e@f.gg | http://h.ii |", "<table>\n<thead>\n<tr>\n<th><a href=\"mailto:a@b.cc\">a@b.cc</a></th>\n<th><a href=\"http://www.c.d\">www.c.d</a></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"mailto:e@f.gg\">e@f.gg</a></td>\n<td><a href=\"http://h.ii\">http://h.ii</a></td>\n</tr>\n</tbody>\n</table>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { tables: true, autolinks: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
+
+#[test]
+fn autolinks_are_off_by_default() {
+    assert_eq!(to_html("www.a.b http://c.d e@f.gg"), "<p>www.a.b http://c.d e@f.gg</p>\n");
+}

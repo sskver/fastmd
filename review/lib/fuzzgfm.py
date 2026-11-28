@@ -16,6 +16,11 @@ TABLE_TOK = ["|", "|", "|", "-", "--", "---", ":", ":-", "-:", ":-:", " ", " ", 
              "a", "b", "foo", "x y", "1", "\\|", "\\", "`", "`a|b`", "*", "**", "_", "[x]", "[x]: /u", "<b>", "&amp;",
              "> ", "- ", "* ", "1. ", "2. ", "# ", "    ", "```", "<div>", "<span>", "===", "***", "  - ", "   > ",
              "- [ ] ", "- [x] ", "[ ] ", "[x] ", "[X] ", "1. [ ] ", "[ ]", "[x]"]
+AUTO_TOK = ["www.a.b", "www.example.com/x_y", "http://a.b/c", "https://x.y/z?q=1&r=2", "ftp://f.g", "HTTP://A.B", "www.", "www", "http://", "://",
+            "a@b.cc", "x.y+z@d-e.org", "mailto:", "xmpp:", "@", "a@", "@b.cc", "me@", ".", ",", ";", ":", "?", "!", "'", "\"", "(", ")", "((", "))",
+            "_", "__", "*", "**", "[", "]", "![", "](u)", "[t](", "<", ">", "<b>", "`", "``", "&amp;", "&lt;", "&copy;", "&#38;", "&x1;", "\\", "\\_", "\\*",
+            "/", "-", "--", "=", "#", "%20", "a", "b", "foo", "xhttp", "x", "1", " ", " ", " ", "  ", "\n", "\n", "\n\n", "> ", "- ", "1. ", "# ",
+            "ü", "é", " ", "\t"]
 if "footnotes" in EXT:
     TABLE_TOK += ["[^a]", "[^b]", "[^a]:", "[^b]: n\n", "[^]", "[^ ]", "[^a\\]b]", "[^a](", " [^c]: def\n", "[^c]"]
 # structured: a header row, a delimiter row and a few body rows with random noise
@@ -105,6 +110,11 @@ def gen(seed, mode):
         return [tasks() for _ in range(N)]
     if mode == "fn":
         return [footnotes() for _ in range(N)]
+    if mode == "mix":
+        pool = AUTO_TOK + AUTO_TOK + TABLE_TOK
+        return ["".join(random.choice(pool) for _ in range(random.randint(3, 30))) for _ in range(N)]
+    if mode == "auto":
+        return ["".join(random.choice(AUTO_TOK) for _ in range(random.randint(2, 24))) for _ in range(N)]
     if mode == "tok":
         return ["".join(random.choice(TABLE_TOK) for _ in range(random.randint(2, 30))) for _ in range(N)]
     return [structured() for _ in range(N)]
@@ -151,9 +161,14 @@ def minimize(md):
 
 
 total_bad = 0
+if "autolink" in EXT:
+    SETS_EXTRA = [("gfm-autolink", 107, "auto"), ("gfm-autolink2", 108, "auto"), ("gfm-autolink3", 109, "auto"), ("gfm-autolink-mix", 110, "mix"), ("gfm-autolink-mix2", 111, "mix")]
+else:
+    SETS_EXTRA = []
 SETS = [("gfm-tok", 101, "tok"), ("gfm-structured", 102, "str"), ("gfm-structured2", 103, "str"), ("gfm-tasks", 104, "task")]
 if "footnotes" in EXT:
     SETS += [("gfm-footnotes", 105, "fn"), ("gfm-footnotes2", 106, "fn")]
+SETS += SETS_EXTRA
 for name, seed, mode in SETS:
     cases = gen(seed, mode)
     bad = [c for c in cases if not ok(c)]

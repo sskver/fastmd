@@ -2,7 +2,7 @@
 name = "fastmd"
 version = "0.2.0"
 edition = "2021"
-description = "Fast CommonMark 0.31.2 markdown to html converter with opt-in GFM tables, task lists and footnotes, and cmark's safe output"
+description = "Fast CommonMark 0.31.2 markdown to html converter with opt-in GFM tables, task lists, footnotes and autolinks, and cmark's safe output"
 license = "MIT"
 repository = "https://github.com/sskver/fastmd"
 readme = "README.md"
