@@ -107,7 +107,7 @@ pub(crate) fn is_single_paragraph(content: &[u8]) -> bool {
         }
         let rest = &line[ws_end(line)..];
         // a setext underline under the first line makes a heading
-        if ind >= 4 || (!first_line && ind > 0) || starts_block(rest) || (!first_line && matches!(rest.first(), Some(b'-' | b'=')) && is_setext_underline(rest)) {
+        if ind >= 4 || (!first_line && ind > 0) || starts_block(rest) || (first_line && html::starts_html_block(rest)) || (!first_line && matches!(rest.first(), Some(b'-' | b'=')) && is_setext_underline(rest)) {
             return false;
         }
         first_line = false;
@@ -124,7 +124,9 @@ pub(crate) fn starts_with_paragraph(content: &[u8]) -> bool {
     let le = line_end(content, i);
     let line = &content[i..le];
     let ind = vis_indent(line);
-    if ind >= 4 || starts_block(&line[ws_end(line)..]) {
+    let rest = &line[ws_end(line)..];
+    // with no paragraph open yet, a type-7 html line opens a block too
+    if ind >= 4 || starts_block(rest) || html::starts_html_block(rest) {
         return false;
     }
     // a setext underline anywhere in the first paragraph block makes it a

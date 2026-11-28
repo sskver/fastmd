@@ -148,7 +148,8 @@ pub(crate) fn opens_paragraph(line: &[u8], open: bool) -> bool {
     let mut stripped = false;
     loop {
         if vis_indent(r) >= 4 {
-            return false; // indented code, not a paragraph
+            // indented code, unless it continues a paragraph that was open
+            return open && !stripped;
         }
         let t = &r[ws_end(r)..];
         if t.is_empty() {

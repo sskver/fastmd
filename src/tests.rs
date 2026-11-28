@@ -1394,3 +1394,17 @@ fn the_lazy_marker_never_reaches_the_output() {
         assert!(!to_html(md).as_bytes().contains(&0xFF), "{md:?}");
     }
 }
+
+#[test]
+fn an_item_opening_with_a_type7_html_line_gets_a_newline_after_li() {
+    check("- <span>", "<ul>\n<li>\n<span>\n</li>\n</ul>");
+    check("1. <a>\n   x", "<ol>\n<li>\n<a>\nx\n</li>\n</ol>");
+    check("- a\n  <span>", "<ul>\n<li>a\n<span></li>\n</ul>");
+}
+
+#[test]
+fn an_indented_line_continues_an_open_paragraph_for_lazy_text() {
+    check("> a\n>     b\nc", "<blockquote>\n<p>a\nb\nc</p>\n</blockquote>");
+    check("- a\n      b\nc", "<ul>\n<li>a\nb\nc</li>\n</ul>");
+    check("> a\n\n>     b\nc", "<blockquote>\n<p>a</p>\n</blockquote>\n<blockquote>\n<pre><code>b\n</code></pre>\n</blockquote>\n<p>c</p>");
+}
