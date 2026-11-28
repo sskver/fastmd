@@ -20,6 +20,7 @@ fn main() {
         tasklists: gfm,
         footnotes: gfm,
         autolinks: gfm,
+        single_tilde: gfm,
         safe,
         ..Default::default()
     };

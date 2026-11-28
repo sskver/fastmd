@@ -11,11 +11,13 @@ N = int(os.environ.get("FUZZ_N", "4000"))
 MINIMIZE = int(os.environ.get("FUZZ_MIN", "5"))
 EXT = [e for e in os.environ.get("GFM_EXT", "table,tasklist").split(",") if e]
 
-# no tildes: cmark-gfm's strikethrough is an extension fastmd always applies its own way
+# tildes only appear in the tilde sets: they are compared without the plain-mode skip rule
 TABLE_TOK = ["|", "|", "|", "-", "--", "---", ":", ":-", "-:", ":-:", " ", " ", "  ", "\t", "\n", "\n", "\n", "\n\n",
              "a", "b", "foo", "x y", "1", "\\|", "\\", "`", "`a|b`", "*", "**", "_", "[x]", "[x]: /u", "<b>", "&amp;",
              "> ", "- ", "* ", "1. ", "2. ", "# ", "    ", "```", "<div>", "<span>", "===", "***", "  - ", "   > ",
              "- [ ] ", "- [x] ", "[ ] ", "[x] ", "[X] ", "1. [ ] ", "[ ]", "[x]"]
+TILDE_TOK = ["~", "~~", "~~~", "~~~~", "a", "b", "foo", " ", " ", "  ", "\n", "*", "**", "_", "__", "`", "``", "[", "]", "](u)", "![", "<b>", "&amp;", "\\", "\\~", ".", ",", "http://a.b/c~d", "www.a.b", "a@b.cc", "\u00e9", "\U0001F344", "(", ")", "'", "\"", "-", "# ", "> ", "- "]
+
 AUTO_TOK = ["www.a.b", "www.example.com/x_y", "http://a.b/c", "https://x.y/z?q=1&r=2", "ftp://f.g", "HTTP://A.B", "www.", "www", "http://", "://",
             "a@b.cc", "x.y+z@d-e.org", "mailto:", "xmpp:", "@", "a@", "@b.cc", "me@", ".", ",", ";", ":", "?", "!", "'", "\"", "(", ")", "((", "))",
             "_", "__", "*", "**", "[", "]", "![", "](u)", "[t](", "<", ">", "<b>", "`", "``", "&amp;", "&lt;", "&copy;", "&#38;", "&x1;", "\\", "\\_", "\\*",
@@ -110,6 +112,8 @@ def gen(seed, mode):
         return [tasks() for _ in range(N)]
     if mode == "fn":
         return [footnotes() for _ in range(N)]
+    if mode == "tilde":
+        return ["".join(random.choice(TILDE_TOK) for _ in range(random.randint(2, 18))) for _ in range(N)]
     if mode == "mix":
         pool = AUTO_TOK + AUTO_TOK + TABLE_TOK
         return ["".join(random.choice(pool) for _ in range(random.randint(3, 30))) for _ in range(N)]
@@ -145,7 +149,18 @@ def ok(md):
     return normalize_html(conv(md, False)) != normalize_html(ref(md, False))
 
 
-def minimize(md):
+def strict_ok(md):
+    """agrees with cmark-gfm. plain fastmd has `~~` strikethrough that plain cmark-gfm lacks, so the usual skip rule would hide every tilde case; here an input is skipped only when plain cmark 0.31.2 and plain cmark-gfm 0.29 already disagree (the emphasis rules around punctuation and symbols changed between the two specs), which no extension is to blame for"""
+    h = conv(md)
+    if h is None:
+        return False
+    if normalize_html(h) == normalize_html(ref(md)):
+        return True
+    plain = subprocess.run(["cmark", "--unsafe"], input=md.encode(), capture_output=True).stdout.decode()
+    return normalize_html(plain) != normalize_html(ref(md, False))
+
+
+def minimize(md, ok=ok):
     changed = True
     while changed:
         changed = False
@@ -162,7 +177,7 @@ def minimize(md):
 
 total_bad = 0
 if "autolink" in EXT:
-    SETS_EXTRA = [("gfm-autolink", 107, "auto"), ("gfm-autolink2", 108, "auto"), ("gfm-autolink3", 109, "auto"), ("gfm-autolink-mix", 110, "mix"), ("gfm-autolink-mix2", 111, "mix")]
+    SETS_EXTRA = [("gfm-autolink", 107, "auto"), ("gfm-autolink2", 108, "auto"), ("gfm-autolink3", 109, "auto"), ("gfm-autolink-mix", 110, "mix"), ("gfm-autolink-mix2", 111, "mix"), ("gfm-tilde", 112, "tilde"), ("gfm-tilde2", 113, "tilde")]
 else:
     SETS_EXTRA = []
 SETS = [("gfm-tok", 101, "tok"), ("gfm-structured", 102, "str"), ("gfm-structured2", 103, "str"), ("gfm-tasks", 104, "task")]
@@ -171,10 +186,11 @@ if "footnotes" in EXT:
 SETS += SETS_EXTRA
 for name, seed, mode in SETS:
     cases = gen(seed, mode)
-    bad = [c for c in cases if not ok(c)]
+    check = strict_ok if mode == "tilde" else ok
+    bad = [c for c in cases if not check(c)]
     total_bad += len(bad)
     print(f"{name:18} {N - len(bad):>5}/{N} {100 * (N - len(bad)) / N:6.2f}%", flush=True)
     for md in bad[:MINIMIZE]:
-        m = minimize(md)
+        m = minimize(md, check)
         print(f"    wrong: {m!r}\n      fastmd: {conv(m)!r}\n      cmark-gfm: {ref(m)!r}", flush=True)
 print(f"total disagreements: {total_bad}")

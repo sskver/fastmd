@@ -42,6 +42,10 @@ pub struct Options {
     /// collected into a `<section class="footnotes">` at the end of the
     /// document, as cmark-gfm renders them. off by default
     pub footnotes: bool,
+    /// strikethrough with one tilde, `~text~`, as GitHub and cmark-gfm have it: a run of
+    /// one or two tildes can open or close, a longer run is plain text, and only runs of the
+    /// same length pair. `~~text~~` is strikethrough with or without this. off by default
+    pub single_tilde: bool,
     /// GFM extended autolinks: `www.example.com`, `http://`, `https://` and
     /// `ftp://` urls and email addresses become links without angle brackets,
     /// as cmark-gfm renders them. off by default
@@ -100,6 +104,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     c.safe = opt.safe;
     c.footnotes = opt.footnotes;
     c.autolinks = opt.autolinks;
+    c.single_tilde = opt.single_tilde;
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
@@ -207,6 +212,8 @@ struct Converter<'a> {
     tasklists: bool,
     /// GFM extended autolinks are on
     autolinks: bool,
+    /// one-tilde strikethrough, with cmark-gfm's rules for runs of tildes
+    single_tilde: bool,
     /// inside the children of a link being written
     in_link: u32,
     /// the inline text being written has an `@` in it, or an `&` that may spell
@@ -281,6 +288,7 @@ impl<'a> Converter<'a> {
             tasklists: false,
             footnotes: false,
             autolinks: false,
+            single_tilde: false,
             in_link: 0,
             has_at: false,
             trig: autolink::Trig::none(),

@@ -446,6 +446,11 @@ const F_AFTER: u8 = 8;
 /// outermost (smallest) opener index it matched, so captured-range
 /// searches hop over the pair in O(1)
 const F_SPAN: u8 = 16;
+/// a `~` delimiter that stands for one tilde rather than a pair (one-tilde strikethrough)
+const F_ONE: u8 = 32;
+/// a `~` delimiter under cmark-gfm's rules: only a run of the same length pairs with it,
+/// and a pair that does not match drops every delimiter between and including them
+const F_STRICT: u8 = 64;
 // no "inside a resolved link" flag: the child-range hop is what keeps a
 // closer from reaching into a link, and a pass that marked every delimiter in
 // the tail per link made nested images quadratic
@@ -570,22 +575,38 @@ fn recycle(
 
 /// push the delimiter node for the `*`, `_` or `~` run `t[i..i + k]` (plus a
 /// literal tilde when a `~` run has an odd length)
-fn push_delim_run(t: &[u8], out: &mut Vec<N>, i: usize, c: u8, k: usize) {
-    let (lf, rf) = flanking(t, i, i + k);
+fn push_delim_run(t: &[u8], out: &mut Vec<N>, i: usize, c: u8, k: usize, strict: bool) {
+    // one-tilde mode: the tildes around an emphasis run do not count (see char_before_skip_tilde)
+    let (lf, rf, punct_before, punct_after) = if strict && c == b'~' {
+        let (l, r) = flank_with(char_before(t, i), char_after(t, i + k), p_punct);
+        (l, r, false, false)
+    } else if strict {
+        let (b, a) = (char_before_skip_tilde(t, i), char_after_skip_tilde(t, i + k));
+        let (l, r) = flank_chars(b, a);
+        (l, r, b.is_some_and(|ch| c_punct(Some(ch))), a.is_some_and(|ch| c_punct(Some(ch))))
+    } else {
+        let (l, r) = flanking(t, i, i + k);
+        (l, r, precedes_punct(t, i), follows_punct(t, i + k))
+    };
     let (can_open, can_close) = if c == b'_' {
-        (lf && (!rf || precedes_punct(t, i)), rf && (!lf || follows_punct(t, i + k)))
+        (lf && (!rf || punct_before), rf && (!lf || punct_after))
     } else {
         (lf, rf)
     };
     // strikethrough pairs only: an odd run cannot open or close, and its last
     // tilde stays literal
     let pairs = c == b'~';
-    let usable = !pairs || k.is_multiple_of(2);
+    let usable = !pairs || strict || k.is_multiple_of(2);
     let mut nd = N::new(Kind::Delim, i, i + k);
     nd.e = NO_NEXT; // open-match chain head
     nd.s = NO_NEXT; // outermost closer (set on match)
     nd.c = c;
-    nd.n = if pairs { (k / 2) as u32 } else { k as u32 };
+    // one-tilde mode: a run of one or two tildes is a single unit either way, and the
+    // flags say which
+    nd.n = if pairs && strict { 1 } else if pairs { (k / 2) as u32 } else { k as u32 };
+    if pairs && strict {
+        nd.flags |= F_STRICT | if k == 1 { F_ONE } else { 0 };
+    }
     nd.orig = k as u32;
     nd.set_open(can_open && usable);
     nd.set_close(can_close && usable);
@@ -725,8 +746,10 @@ impl Converter<'_> {
                 b'*' | b'_' | b'~' => {
                     let c = t[i];
                     let k = run_len(t, i, c);
-                    if c == b'~' && k < 2 {
-                        i += 1;
+                    // one-tilde mode (cmark-gfm): a run of three or more is plain text; otherwise a
+                    // single tilde cannot form anything
+                    if c == b'~' && if self.single_tilde { k > 2 } else { k < 2 } {
+                        i += k;
                         let j = simd_find(t, i, SCAN_SET);
                         i = if al { trig.stop(t, i, j) } else { j };
                         continue;
@@ -734,28 +757,32 @@ impl Converter<'_> {
                     if i > ts {
                         out.push(N::new(Kind::Text, ts, i));
                     }
-                    push_delim_run(t, out, i, c, k);
+                    push_delim_run(t, out, i, c, k, self.single_tilde);
                     saw_emph = true;
                     i += k;
                     ts = i;
                 }
                 b'!' if t.get(i + 1) == Some(&b'[') => {
-                    // image opener: the '!' belongs to the link node, and a
-                    // backslash before it escapes the backslash, not the '!':
-                    // the image still forms and both marks vanish (cmark agrees)
-                    let esc = i > 0 && t[i - 1] == b'\\';
-                    if i > ts {
-                        out.push(N::new(Kind::Text, ts, if esc { i - 1 } else { i }));
+                    // before `[^` the bang is plain text (cmark-gfm), whatever the label turns
+                    // out to be: the `[` that follows is a footnote reference, a link or
+                    // literal text exactly as it would be on its own, never an image
+                    if self.footnotes && t.get(i + 2) == Some(&b'^') && !(i > 0 && t[i - 1] == b'\\') {
+                        i += 1;
+                    } else {
+                        let esc = i > 0 && t[i - 1] == b'\\';
+                        if i > ts {
+                            out.push(N::new(Kind::Text, ts, if esc { i - 1 } else { i }));
+                        }
+                        let mut nd = N::new(Kind::Open, i, i + 2);
+                        nd.n = 1;
+                        if let Some(&top) = brackets.last() {
+                            out[top].set_after(true);
+                        }
+                        brackets.push(out.len());
+                        out.push(nd);
+                        i += 2; // past '!' and '['
+                        ts = i;
                     }
-                    let mut nd = N::new(Kind::Open, i, i + 2);
-                    nd.n = 1;
-                    if let Some(&top) = brackets.last() {
-                        out[top].set_after(true);
-                    }
-                    brackets.push(out.len());
-                    out.push(nd);
-                    i += 2; // past '!' and '['
-                    ts = i;
                 }
                 b'[' => {
                     // a footnote reference is not a bracket at all: it
@@ -1191,7 +1218,7 @@ impl Converter<'_> {
                 }
                 Kind::Delim => {
                     // for '~' the count is pairs; '*' and '_' count chars
-                    let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
+                    let rep = if nd.c != b'~' || nd.flags & F_ONE != 0 { nd.n } else { nd.n * 2 };
                     for _ in 0..rep {
                         self.out.push(nd.c as char);
                     }
@@ -1326,7 +1353,7 @@ impl Converter<'_> {
                 Kind::Esc => escape_html_to(&[nd.c], &mut self.out, Esc::Raw),
                 Kind::Open => self.out.push_str(if nd.n == 1 { "![" } else { "[" }),
                 _ => {
-                    let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
+                    let rep = if nd.c != b'~' || nd.flags & F_ONE != 0 { nd.n } else { nd.n * 2 };
                     for _ in 0..rep {
                         self.out.push(nd.c as char);
                     }
@@ -1409,7 +1436,7 @@ impl Converter<'_> {
                 Kind::Delim => {
                     let bytes = [nd.c];
                     // for '~' the count is pairs; '*' and '_' count chars
-                    let rep = if nd.c == b'~' { nd.n * 2 } else { nd.n };
+                    let rep = if nd.c != b'~' || nd.flags & F_ONE != 0 { nd.n } else { nd.n * 2 };
                     for _ in 0..rep {
                         escape_html_to(&bytes, &mut self.out, Esc::Raw);
                     }
@@ -1580,6 +1607,18 @@ fn process_emphasis(
             ci += 1;
             continue;
         };
+        // cmark-gfm: a strikethrough opener and closer of different lengths (`~` and `~~`) give
+        // up, and every delimiter between them and both of them are dropped
+        if c == b'~' && nodes[oi].flags & F_STRICT != 0 && nodes[oi].orig != nodes[ci].orig {
+            for nd in &mut nodes[oi..=ci] {
+                if nd.k == Kind::Delim {
+                    nd.set_open(false);
+                    nd.set_close(false);
+                }
+            }
+            ci += 1;
+            continue;
+        }
 
         // for '~' the count is in pairs (2 chars each); for */_ in chars
         let used = if c == b'~' {
@@ -1684,17 +1723,50 @@ pub(crate) fn c_punct(c: Option<char>) -> bool {
 
 /// (left-flanking, right-flanking) for a delimiter run t[i..j]
 fn flanking(t: &[u8], i: usize, j: usize) -> (bool, bool) {
-    let before = char_before(t, i);
-    let after = char_after(t, j);
+    flank_chars(char_before(t, i), char_after(t, j))
+}
+
+/// the same from the two characters around the run
+fn flank_chars(before: Option<char>, after: Option<char>) -> (bool, bool) {
+    flank_with(before, after, c_punct)
+}
+
+/// flanking with a choice of what punctuation is
+fn flank_with(before: Option<char>, after: Option<char>, punct: fn(Option<char>) -> bool) -> (bool, bool) {
     let left = match after {
-        Some(a) => !a.is_whitespace() && (c_ws(before) || c_punct(before) || !c_punct(Some(a))),
+        Some(a) => !a.is_whitespace() && (c_ws(before) || punct(before) || !punct(Some(a))),
         None => false,
     };
     let right = match before {
-        Some(b) => !b.is_whitespace() && (c_ws(after) || c_punct(after) || !c_punct(Some(b))),
+        Some(b) => !b.is_whitespace() && (c_ws(after) || punct(after) || !punct(Some(b))),
         None => false,
     };
     (left, right)
+}
+
+/// punctuation as cmark-gfm 0.29 has it: the Unicode P classes only, so a symbol or an emoji is not
+/// punctuation. it decides whether a run of tildes can open or close strikethrough
+fn p_punct(c: Option<char>) -> bool {
+    c.is_none_or(|c| autolink::is_punct_cp(c as u32))
+}
+
+/// the character before `t[i]` with any run of tildes in front of it stepped over, as cmark-gfm
+/// does for `*` and `_` once strikethrough is on: a tilde is invisible to their flanking.
+/// nothing but tildes before it counts as a line start
+fn char_before_skip_tilde(t: &[u8], i: usize) -> Option<char> {
+    let mut p = i;
+    while p > 0 && t[p - 1] == b'~' {
+        p -= 1;
+    }
+    char_before(t, p)
+}
+
+fn char_after_skip_tilde(t: &[u8], j: usize) -> Option<char> {
+    let mut p = j;
+    while p < t.len() && t[p] == b'~' {
+        p += 1;
+    }
+    char_after(t, p)
 }
 
 fn precedes_punct(t: &[u8], i: usize) -> bool {

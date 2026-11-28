@@ -4,4 +4,4 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$("$here/lib/build.sh" "$PWD" "$PWD/target")
-exec nix shell nixpkgs#python3 nixpkgs#cmark-gfm -c python3 -I "$here/lib/fuzzgfm.py" "$bin"
+exec nix shell nixpkgs#python3 nixpkgs#cmark-gfm nixpkgs#cmark -c python3 -I "$here/lib/fuzzgfm.py" "$bin"

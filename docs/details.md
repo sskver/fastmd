@@ -72,8 +72,9 @@ all come after their definitions never pay for the dry run.
 
 ## GFM extensions
 
-`--gfm` (or `Options::tables`, `Options::tasklists`, `Options::footnotes` and
-`Options::autolinks` one by one) adds four extensions, rendered like cmark-gfm 0.29:
+`--gfm` (or `Options::tables`, `Options::tasklists`, `Options::footnotes`,
+`Options::autolinks` and `Options::single_tilde` one by one) turns on the
+extensions below, rendered like cmark-gfm 0.29:
 
 - pipe tables: `<th align="...">`, short rows padded, long rows cut, `\|` for a
   pipe in a cell, a table ends at a blank line or the next block
@@ -96,6 +97,7 @@ all come after their definitions never pay for the dry run.
   definitions can interrupt paragraphs, tables and even lazy blockquote
   lines, and note bodies continue on 4-space-indented or lazy paragraph lines
   with fence state deciding what "lazy" means
+  (a `!` right before `[^` is plain text, so `![^1]` is a reference after a bang)
 - autolinks: `www.example.com`, `http://`, `https://` and `ftp://` urls and email
   addresses become links without angle brackets. matching follows cmark-gfm's
   autolink extension closely: urls are taken from the raw source where the
@@ -103,10 +105,19 @@ all come after their definitions never pay for the dry run.
   and a backslash stays in the url; trailing punctuation, an unbalanced `)` and
   a trailing `&name;` are left out; a `www.` link needs a dot and no underscore
   in the last two domain segments; emails are found afterwards in the merged
-  text of a paragraph, so `_a@b.cc_` is emphasis around a link
+  text of a paragraph, so `_a@b.cc_` is emphasis around a link, and an email
+  whose at sign is an entity (`a&#64;b.cc`) is found too. host names may hold
+  symbols and emoji: only real punctuation ends one, with cmark-gfm's own table
+  of which characters that is
+- one tilde strikethrough: `~text~` is `<del>` as well as `~~text~~`. a run of
+  one or two tildes can open or close, a longer run is plain text, only runs of
+  the same length pair (otherwise cmark-gfm gives up on the pair and drops every
+  delimiter between), and `*` and `_` look past the tildes around them when they
+  work out whether they can open or close, so `*a~*b` is emphasis. without this
+  option only `~~text~~` is strikethrough, as before
 
 `review/fuzzgfm.sh` compares all three with cmark-gfm on generated inputs
-(`GFM_EXT=table,tasklist,footnotes,autolink` turns everything on both sides): 99.97%
+(`GFM_EXT=table,tasklist,footnotes,autolink,strikethrough` turns everything on both sides): 99.97%
 agreement on 24000 for the table and task list generators, and 97.8% / 97.3%
 on 4000+4000 inputs from the two footnote generators, which are deliberately
 adversarial (empty labels, labels with backslashes, brackets or newlines,

@@ -240,3 +240,64 @@ fn an_entity_can_spell_the_at_sign_of_an_email() {
         assert_eq!(&to_html_opt(src, &Options { autolinks: true, ..Default::default() }), want, "input {src:?}");
     }
 }
+
+#[test]
+fn one_tilde_strikethrough_matches_cmark_gfm() {
+    // every expected string is cmark-gfm 0.29 output (`-e strikethrough --unsafe`)
+    let cases: &[(&str, &str)] = &[
+        ("A proper ~strikethrough~.", "<p>A proper <del>strikethrough</del>.</p>\n"),
+        ("This is ~not strikethroughs.", "<p>This is ~not strikethroughs.</p>\n"),
+        ("This ~is ~ legit~ isn't ~ legit.", "<p>This <del>is ~ legit</del> isn't ~ legit.</p>\n"),
+        ("This is not ~~~~~one~~~~~ huge strikethrough.", "<p>This is not ~~~~~one~~~~~ huge strikethrough.</p>\n"),
+        ("~one~ ~~two~~ ~~~three~~~", "<p><del>one</del> <del>two</del> ~~~three~~~</p>\n"),
+        ("No ~mismatch~~", "<p>No ~mismatch~~</p>\n"),
+        ("~a~~ ~~b~ ~a~ ~~b~~", "<p>~a~~ ~~b~ <del>a</del> <del>b</del></p>\n"),
+        ("~~~~x~~~~ ~~~x~~~ ~~x~~ ~x~", "<pre><code class=\"language-x~~~~\"></code></pre>\n"),
+        ("~a *b~ c*", "<p><del>a *b</del> c*</p>\n"),
+        ("*a ~b* c~", "<p><em>a ~b</em> c~</p>\n"),
+        ("~~a ~b~ c~~", "<p><del>a <del>b</del> c</del></p>\n"),
+        ("~a ~~b~~ c~", "<p><del>a <del>b</del> c</del></p>\n"),
+        ("a ~ b ~ c ~d~ e", "<p>a ~ b ~ c <del>d</del> e</p>\n"),
+        ("~~ a~~ ~~a ~~", "<p>~~ a~~ ~~a ~~</p>\n"),
+        ("**a ~b** c~", "<p><strong>a ~b</strong> c~</p>\n"),
+        ("[~a~](u) ~[a](u)~ ![~a~](u.png)", "<p><a href=\"u\"><del>a</del></a> <del><a href=\"u\">a</a></del> <img src=\"u.png\" alt=\"a\" /></p>\n"),
+        ("~a~b~ ~a~~b~", "<p><del>a</del>b~ <del>a~~b</del></p>\n"),
+        ("~`code`~ ~\\~a~", "<p><del><code>code</code></del> <del>~a</del></p>\n"),
+        ("~a_b~ _~a~_", "<p><del>a_b</del> <em><del>a</del></em></p>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { single_tilde: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
+
+#[test]
+fn symbols_and_emoji_can_be_part_of_an_autolink_host() {
+    // every expected string is cmark-gfm 0.29 output (`-e autolink --unsafe`)
+    let cases: &[(&str, &str)] = &[
+        ("http://🍄.ga/ x", "<p><a href=\"http://%F0%9F%8D%84.ga/\">http://🍄.ga/</a> x</p>\n"),
+        ("http://x🍄.ga/ and www.🍄.com", "<p><a href=\"http://x%F0%9F%8D%84.ga/\">http://x🍄.ga/</a> and <a href=\"http://www.%F0%9F%8D%84.com\">www.🍄.com</a></p>\n"),
+        ("http://a。b.com/ http://a·b.com/", "<p><a href=\"http://a%E3%80%82b.com/\">http://a。b.com/</a> <a href=\"http://a%C2%B7b.com/\">http://a·b.com/</a></p>\n"),
+        ("www.a.b/🍄 http://☃.net", "<p><a href=\"http://www.a.b/%F0%9F%8D%84\">www.a.b/🍄</a> <a href=\"http://%E2%98%83.net\">http://☃.net</a></p>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { autolinks: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
+
+#[test]
+fn a_bang_before_a_footnote_reference_is_plain_text() {
+    // every expected string is cmark-gfm 0.29 output (`-e footnotes --unsafe`)
+    let cases: &[(&str, &str)] = &[
+        ("This is some text![^1]. Other text.[^footnote].\n\n[^1]: Some *bolded* footnote definition.\n\n[^footnote]: Hi!", "<p>This is some text!<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref>1</a></sup>. Other text.<sup class=\"footnote-ref\"><a href=\"#fn-footnote\" id=\"fnref-footnote\" data-footnote-ref>2</a></sup>.</p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>Some <em>bolded</em> footnote definition. <a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n<li id=\"fn-footnote\">\n<p>Hi! <a href=\"#fnref-footnote\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"2\" aria-label=\"Back to reference 2\">↩</a></p>\n</li>\n</ol>\n</section>\n"),
+        ("a ![^x] b\n\n[^x]: n", "<p>a !<sup class=\"footnote-ref\"><a href=\"#fn-x\" id=\"fnref-x\" data-footnote-ref>1</a></sup> b</p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-x\">\n<p>n <a href=\"#fnref-x\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n</ol>\n</section>\n"),
+        ("a ![^zz] b", "<p>a ![^zz] b</p>\n"),
+        ("a ![^zz](u) b", "<p>a !<a href=\"u\">^zz</a> b</p>\n"),
+        ("![^1][^1]\n\n[^1]: d", "<p>!<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref>1</a></sup><sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1-2\" data-footnote-ref>1</a></sup></p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>d <a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a> <a href=\"#fnref-1-2\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1-2\" aria-label=\"Back to reference 1-2\">↩<sup class=\"footnote-ref\">2</sup></a></p>\n</li>\n</ol>\n</section>\n"),
+        ("\\![^1]\n\n[^1]: d", "<p>!<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref>1</a></sup></p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>d <a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n</ol>\n</section>\n"),
+        ("![alt](u) ![^1]\n\n[^1]: d", "<p><img src=\"u\" alt=\"alt\" /> !<sup class=\"footnote-ref\"><a href=\"#fn-1\" id=\"fnref-1\" data-footnote-ref>1</a></sup></p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-1\">\n<p>d <a href=\"#fnref-1\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n</ol>\n</section>\n"),
+        ("x![^b]\n\n[^b]: d", "<p>x!<sup class=\"footnote-ref\"><a href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>1</a></sup></p>\n<section class=\"footnotes\" data-footnotes>\n<ol>\n<li id=\"fn-b\">\n<p>d <a href=\"#fnref-b\" class=\"footnote-backref\" data-footnote-backref data-footnote-backref-idx=\"1\" aria-label=\"Back to reference 1\">↩</a></p>\n</li>\n</ol>\n</section>\n"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(&to_html_opt(src, &Options { footnotes: true, ..Default::default() }), want, "input {src:?}");
+    }
+}
