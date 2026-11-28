@@ -153,8 +153,8 @@ impl Leaf {
             // every container the block is in
             let mut rest = content;
             let mut inside = true;
-            for i in 0..self.depth {
-                match eat(self.stack[i], rest) {
+            for p in self.stack.iter().take(self.depth) {
+                match eat(*p, rest) {
                     Some(r) => rest = r,
                     None => {
                         inside = false;
