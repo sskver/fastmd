@@ -1,6 +1,6 @@
 # review kit
 
-These are the checks from the six review rounds. Run everything from the repo root.
+These are the checks the converter is tested with. Run everything from the repo root.
 
 The tools come from nix: `cargo`, `rustc` and `gcc` for the build, and `python3` and `cmark` 0.31.2 for the checks. Python always runs with `python3 -I` and uses only the standard library.
 
@@ -8,7 +8,7 @@ Each script release-builds the `fastmd` CLI into `target/` first. The inputs and
 
 ## 1. Golden cases: `review/run_cases.sh`
 
-This replays `review/cases.json`: 283 inputs, including every minimized reproducer from rounds 1-6, the 53-case definition/HTML-block matrix and the fuzz regressions.
+This replays `review/cases.json`: 300 inputs, including every minimized reproducer found along the way, the 53-case definition/HTML-block matrix and the fuzz regressions.
 
 Each case runs in its own process. Its output is compared with cmark 0.31.2 `--unsafe`, either byte for byte or after the official spec-test normalization. Each case has a `status`:
 
@@ -50,7 +50,7 @@ A full run spawns cmark and fastmd about 44,000 times each, plus 44,000 more bas
 
 ## 3. Pathological inputs: `review/patho.sh`
 
-This covers every slow or crashing shape from rounds 1-6. Each shape is converted by the CLI in a subprocess on the normal 8 MB main-thread stack. The recursion shapes run a second time with a 2 MB stack, the size of a typical worker thread.
+This covers every slow or crashing shape found so far. Each shape is converted by the CLI in a subprocess on the normal 8 MB main-thread stack. The recursion shapes run a second time with a 2 MB stack, the size of a typical worker thread.
 
 Each shape is timed at n and 2n, best of 3. A flagged row is re-timed with best of 5 before it counts. The flags are:
 
