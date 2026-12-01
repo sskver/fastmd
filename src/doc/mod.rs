@@ -423,6 +423,46 @@ impl<'a> Parser<'a> {
                 return;
             }
         }
+        // an unindented ATX heading at the top level is one line long: it closes the open paragraph,
+        // if any, and is closed itself at once
+        if ls < le && self.src[ls] == b'#' {
+            let top = self.cur == ROOT || {
+                let c = &self.d.nodes[self.cur as usize];
+                c.kind == K::Para && c.parent == ROOT
+            };
+            if top {
+                if let Some(h) = atx_level(&self.src[ls..le]) {
+                    if self.cur != ROOT {
+                        self.cur = self.finalize(self.cur);
+                    }
+                    self.line_no += 1;
+                    let rest = &self.src[ls + h..le];
+                    let lead = rest.iter().take_while(|&&b| is_space_or_tab(b)).count();
+                    let (s, e) = atx_content(&rest[lead..]);
+                    let id = self.d.nodes.len() as u32;
+                    let ln = self.d.lines.len() as u32;
+                    let mut node = Node::new(K::Heading, ROOT, self.line_no);
+                    node.open = false;
+                    node.n0 = h as u32;
+                    node.l0 = ln;
+                    node.l1 = ln + 1;
+                    let root = &mut self.d.nodes[ROOT as usize];
+                    node.prev = root.last_child;
+                    let last = root.last_child;
+                    root.last_child = id;
+                    if last == NIL {
+                        root.first_child = id;
+                    }
+                    self.d.nodes.push(node);
+                    if last != NIL {
+                        self.d.nodes[last as usize].next = id;
+                    }
+                    let base = ls + h + lead;
+                    self.d.lines.push(Line { s: (base + s) as u32, e: (base + e) as u32, pad: 0 });
+                    return;
+                }
+            }
+        }
         // a line that opens no block and matches no prefix, at the top level: it is the text of the
         // open paragraph or the start of a new one
         if ls < le && self.plain[self.src[ls] as usize] {
@@ -974,4 +1014,18 @@ fn can_not_close(line: &[u8], fc: u8) -> bool {
         }
         b => b != fc,
     }
+}
+
+/// the part of an ATX heading line past its opening hashes and spaces that is the heading's text:
+/// trailing spaces and a closing run of hashes are not
+fn atx_content(rest: &[u8]) -> (usize, usize) {
+    let mut e = rest.trim_ascii_end().len();
+    if e > 0 && rest[e - 1] == b'#' {
+        let r = byte_run_rev(&rest[..e], b'#');
+        let before = &rest[..e - r];
+        if before.is_empty() || is_space_or_tab(before[before.len() - 1]) {
+            e = before.trim_ascii_end().len();
+        }
+    }
+    (0, e)
 }
