@@ -1,23 +1,19 @@
 //! fastmd - pragmatic markdown -> html.
 //!
-//! Two-stage design, no AST: a line-based block scanner dispatches to
-//! handlers, and an inline pass rewrites each text span straight into the
-//! output buffer.
+//! Three stages. A line-by-line block parser, which follows cmark's algorithm, builds a flat tree
+//! of blocks whose text stays in the source as ranges. A walk over that tree writes the html, and
+//! an inline pass rewrites each text span straight into the output buffer.
 
 mod autolink;
-mod blocks;
 mod classify;
 mod doc;
-mod render;
 mod entities;
 mod footnotes;
 mod html;
 mod inline;
-mod leaf;
 mod lines;
-mod lists;
 mod refs;
-mod tables;
+mod render;
 
 use classify::*;
 use inline::escape_html_to;
@@ -62,7 +58,12 @@ pub struct Options {
 }
 
 /// Convert markdown to html with options.
-pub fn to_html_old(src: &str, opt: &Options) -> String {
+///
+/// # Panics
+///
+/// If `src` is 4 GiB or longer: the block tree keeps its text as 32 bit offsets into the source.
+pub fn to_html_opt(src: &str, opt: &Options) -> String {
+    assert!(src.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
     // CommonMark counts both \r\n and a lone \r as line endings, so normalize
     // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
     // pass finds out whether either is present, the rewrite only runs if so
@@ -95,45 +96,14 @@ pub fn to_html_old(src: &str, opt: &Options) -> String {
     } else {
         b0
     };
-    let body = if opt.front_matter {
-        skip_front_matter(bytes).unwrap_or(bytes)
-    } else {
-        bytes
-    };
-    let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body, *opt);
-    // the dry run that finds later definitions is lazy: it only runs if
-    // blocks() meets a reference it cannot resolve from definitions it has
-    // already consumed
-    c.scanned = !may_have_defs(body);
-    c.blocks(body);
+    let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
+    // the blocks first: every definition and footnote is known before the first inline is rendered
+    let mut d = doc::Parser::new(body, *opt).parse();
+    let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), *opt);
+    c.render_doc(body, &d);
     c.render_footnotes();
-    // every consumer strips the marker before text reaches the output (the
-    // fuzz corpus never saw one leak); 0xFF in a String would be invalid UTF-8
-    debug_assert!(!c.out.as_bytes().contains(&LAZY));
-    // belt and braces for a gather shape the leaf tracker does not follow
-    // (a chain of containers deeper than it tracks): the HTML for such an
-    // input may be off, but the String stays valid UTF-8. the input is a
-    // &str, so every 0xFF byte here is the marker
-    if c.lazy_used && c.out.as_bytes().contains(&LAZY) {
-        let mut v = c.out.into_bytes();
-        v.retain(|&b| b != LAZY);
-        // SAFETY: the marker was the only invalid byte the buffers ever held
-        return unsafe { String::from_utf8_unchecked(v) };
-    }
+    d.recycle();
     c.out
-}
-
-/// marks a lazy continuation line in internal buffers. 0xFF never occurs in
-/// UTF-8, and the input is a &str, so no document can contain it
-pub(crate) const LAZY: u8 = 0xFF;
-
-/// a leading LAZY byte marks a lazy continuation line in internal buffers
-fn strip_lazy_marker(line: &[u8]) -> (&[u8], bool) {
-    if line.first() == Some(&LAZY) {
-        (&line[1..], true)
-    } else {
-        (line, false)
-    }
 }
 
 /// if the document opens with a `---` line that is later closed by another
@@ -157,26 +127,10 @@ fn skip_front_matter(src: &[u8]) -> Option<&[u8]> {
     None // unterminated: not front matter
 }
 
-/// is there a `]` followed by `:` anywhere?
-fn may_have_defs(src: &[u8]) -> bool {
-    let mut i = inline::simd_find(src, 0, [b']'; 1]);
-    while i + 1 < src.len() {
-        if src[i + 1] == b':' {
-            return true;
-        }
-        i = inline::simd_find(src, i + 1, [b']'; 1]);
-    }
-    false
-}
-
-struct Converter<'a> {
+struct Converter {
     out: String,
-    /// scratch buffer reused for paragraph/blockquote accumulation
+    /// scratch buffer reused for paragraph text gathered from several lines
     scratch: Vec<u8>,
-    /// shared buffer holding gathered list item contents (ranges in items)
-    itembuf: Vec<u8>,
-    /// item ranges into itembuf, reused across (nested) lists
-    itemspans: Vec<(u32, u32, u32)>,
     /// inline node buffer, reused across paragraphs
     nodebuf: Vec<inline::N>,
     /// cached next `-->`/`]]>`/`?>`/`>`/newline positions; the buffer is
@@ -200,8 +154,6 @@ struct Converter<'a> {
     matchbuf: Vec<inline::M>,
     /// scratch for normalized reference labels
     normbuf: Vec<u8>,
-    /// inside a tight list item: paragraphs render without <p> wrappers
-    in_tight: bool,
     /// the extensions and output mode that are switched on
     opt: Options,
     /// extended autolink state, touched only when `opt.autolinks` is on
@@ -209,49 +161,23 @@ struct Converter<'a> {
     /// footnote definitions, references and numbering; allocated only when
     /// the extension is on
     fns: Option<Box<footnotes::Fns>>,
-    /// where task list items may appear, for cmark-gfm's rules about them
-    task: lists::TaskCtx,
-    /// a lazy marker byte was pushed into some buffer, so the output may hold one
-    lazy_used: bool,
-    /// alignments of the delimiter row of the table being started
-    table_aligns: Vec<u8>,
     /// the column of the table cell being rendered
     tcol: u32,
-    /// link reference definitions, collected as they are consumed;
-    /// completed by a dry run on the first unresolved reference
+    /// link reference definitions, collected by the block parser
     refs: refs::Map,
-    /// whole document (for the dry run)
-    doc: &'a [u8],
-    /// bytes of `doc` fully processed at the top level so far
-    consumed: usize,
-    /// true when no dry run is needed or it already ran
-    scanned: bool,
-    /// definition-collecting dry run: block parsing only, no inline work
-    collect: bool,
-    /// container nesting depth of the blocks() recursion; capped so a
-    /// pathological input cannot overflow the stack (see MAX_DEPTH)
-    depth: u32,
-    /// absolute visual column of column 0 of the buffer blocks() is working
-    /// on: nested item and quote buffers are stripped copies, so a tab stop
-    /// after a marker has to be computed against this, not against the copy
-    base: usize,
 }
 
-/// hard limit on recursion depth for block containers and for inline
-/// link/emphasis nesting. cmark nests arbitrarily deep (its frames are
-/// tiny); our blocks() frame is ~450 bytes, so 1000 levels stay under
-/// 0.5 MB of stack on any thread. past the cap blockquote/list markers
-/// become paragraph text and deep inline wrappers render flattened
-/// (links) or with an empty alt (images) instead of aborting the process
+/// hard limit on the nesting of block containers and of inline link/emphasis. past the cap
+/// blockquote/list markers become paragraph text and deep inline wrappers render flattened (links)
+/// or with an empty alt (images) instead of aborting the process, and the work per line stays
+/// bounded by the cap
 const MAX_DEPTH: u32 = 1000;
 
-impl<'a> Converter<'a> {
-    fn new(cap: usize, refs: refs::Map, doc: &'a [u8], opt: Options) -> Self {
+impl Converter {
+    fn new(cap: usize, refs: refs::Map, opt: Options) -> Self {
         Converter {
             out: String::with_capacity(cap),
             scratch: Vec::new(),
-            itembuf: Vec::new(),
-            itemspans: Vec::new(),
             nodebuf: Vec::new(),
             c3buf: html::Cursor3::new(),
             paypool: Vec::new(),
@@ -260,27 +186,13 @@ impl<'a> Converter<'a> {
             dead_upto: 0,
             matchbuf: Vec::new(),
             normbuf: Vec::new(),
-            in_tight: false,
             opt,
             al: autolink::State::new(),
             fns: None,
-            task: lists::TaskCtx::default(),
-            lazy_used: false,
-            table_aligns: Vec::new(),
             tcol: 0,
             refs,
-            doc,
-            consumed: 0,
-            collect: false,
-            scanned: false,
-            depth: 0,
-            base: 0,
         }
     }
-
-    // ------------------------------------------------------------------
-    // block level
-    // ------------------------------------------------------------------
 
     /// cmark's cr(): separate blocks with a newline, but never at the very
     /// start of the output nor twice in a row
@@ -290,10 +202,6 @@ impl<'a> Converter<'a> {
         }
     }
 }
-
-// ----------------------------------------------------------------------
-// helpers
-// ----------------------------------------------------------------------
 
 /// escaping mode for text that goes into the output: `&`, `<`, `>` and
 /// `"` are always escaped (cmark escapes quotes in text too, so one rule
@@ -312,54 +220,3 @@ pub(crate) enum Esc {
 mod tests;
 #[cfg(test)]
 mod tests_gfm;
-
-/// block parser and renderer of the tree-first core (development entry point).
-/// extensions that the new core does not carry yet fall back to `to_html_opt`
-pub fn to_html_opt(src: &str, opt: &Options) -> String {
-    if src.len() >= (1 << 31) {
-        return to_html_old(src, opt);
-    }
-    let b0 = src.as_bytes();
-    let owned;
-    let bytes = if inline::simd_find(b0, 0, [b'\r', 0]) < b0.len() {
-        let mut v = Vec::with_capacity(src.len());
-        let mut i = 0;
-        while i < b0.len() {
-            match b0[i] {
-                b'\r' => {
-                    v.push(b'\n');
-                    i += 1;
-                    if i < b0.len() && b0[i] == b'\n' {
-                        i += 1;
-                    }
-                }
-                0 => {
-                    v.extend_from_slice("\u{FFFD}".as_bytes());
-                    i += 1;
-                }
-                c => {
-                    v.push(c);
-                    i += 1;
-                }
-            }
-        }
-        owned = v;
-        &owned[..]
-    } else {
-        b0
-    };
-    let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
-    let mut d = doc::Parser::new(body, *opt).parse();
-    let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), body, *opt);
-    c.scanned = true;
-    c.render_doc(body, &d);
-    c.render_footnotes();
-    d.recycle();
-    c.out
-}
-
-#[doc(hidden)]
-pub fn core_parse_only(src: &str) -> usize {
-    let d = doc::Parser::new(src.as_bytes(), Options::default()).parse();
-    d.nodes.len() + d.lines.len()
-}

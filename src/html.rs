@@ -10,7 +10,6 @@
 //!   7: complete open/close tag then EOL       -> ends on blank line
 //! types 1-6 interrupt paragraphs, 7 does not.
 
-use super::Converter;
 
 const BLOCK_TAGS: [&[u8]; 4] = [b"script", b"pre", b"textarea", b"style"];
 
@@ -24,17 +23,6 @@ const BLOCK_TAG_NAMES: &[&[u8]] = &[
     b"section", b"search", b"summary", b"table", b"tbody", b"td", b"tfoot", b"th",
     b"thead", b"title", b"tr", b"track", b"ul",
 ];
-
-/// does this line start a type-7 HTML block: a complete tag with only spaces
-/// after it to the end of the line?
-pub(crate) fn is_type7_start(rest: &[u8]) -> bool {
-    html_block_type(rest, false) == 7
-        && matches!(tag_end(rest, 1), Some(e) if rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'))
-}
-
-pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
-    html_block_type(rest, true) != 0
-}
 
 /// cmark's type-1 end condition: a line holding `</` followed by *any* of the
 /// four type-1 names, not only the one that opened the block: `<style` is
@@ -56,64 +44,6 @@ pub(crate) fn type1_end_hit(line: &[u8]) -> bool {
         i += 1;
     }
     false
-}
-
-/// does this line open an HTML block of any type? unlike
-/// is_html_block_start_1_6 this includes type 7 with its full condition
-/// (complete tag, then only spaces to end of line).
-fn html_block_opens(rest: &[u8]) -> bool {
-    // the tests carry the `<` of `rest` (type1_tag reads rest[1..] for the
-    // same reason)
-    type1_tag(rest).is_some()
-        || starts_with_ci(rest, b"<!--")
-        || starts_with_ci(rest, b"<?")
-        || starts_with_ci(rest, b"<![CDATA[")
-        || (starts_with_ci(rest, b"<!") && rest.len() > 2 && rest[2].is_ascii_alphabetic())
-        || match html_block_type(rest, false) {
-            6 => true,
-            7 => tag_end(rest, 1)
-                .is_some_and(|e| rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r')),
-            _ => false,
-        }
-}
-
-/// does this line start an HTML block of any type (1-7)? a type-7 line cannot
-/// interrupt an open paragraph, but with no paragraph open it is a block, so
-/// lazy continuation tests need this stricter version than types 1-6
-pub(crate) fn starts_html_block(rest: &[u8]) -> bool {
-    html_block_opens(rest)
-}
-
-/// how an html block of types 1-5 ends. unlike types 6 and 7 these run over
-/// blank lines, so an item that ends inside one keeps its blank lines
-pub(crate) enum OpenEnd {
-    Type1,
-    Seq(&'static [u8]),
-}
-
-/// the end condition of the html block `rest` opens, for types 1-5
-pub(crate) fn open_end(rest: &[u8]) -> Option<OpenEnd> {
-    if type1_tag(rest).is_some() {
-        Some(OpenEnd::Type1)
-    } else if starts_with_ci(rest, b"<!--") {
-        Some(OpenEnd::Seq(b"-->"))
-    } else if starts_with_ci(rest, b"<?") {
-        Some(OpenEnd::Seq(b"?>"))
-    } else if starts_with_ci(rest, b"<![CDATA[") {
-        Some(OpenEnd::Seq(b"]]>"))
-    } else if starts_with_ci(rest, b"<!") && rest.len() > 2 && rest[2].is_ascii_alphabetic() {
-        Some(OpenEnd::Seq(b">"))
-    } else {
-        None
-    }
-}
-
-/// does this line close the open block?
-pub(crate) fn open_end_hit(end: &OpenEnd, line: &[u8]) -> bool {
-    match end {
-        OpenEnd::Type1 => type1_end_hit(line),
-        OpenEnd::Seq(s) => line.windows(s.len()).any(|w| w == *s),
-    }
 }
 
 /// cmark's type-1 start: <script|pre|textarea|style + (spacechar | >),
@@ -343,78 +273,6 @@ fn block_tagname_at(s: &[u8], j: usize) -> Option<usize> {
         .filter(|name| s.len() >= j + name.len() && eq_ci(&s[j..j + name.len()], name))
         .map(|name| name.len())
         .max()
-}
-
-/// consume an HTML block starting at `rest` (the current line already
-/// fetched); returns true if one was recognized (lines consumed via pos).
-pub(crate) fn html_block(
-    c: &mut Converter,
-    src: &[u8],
-    pos: &mut usize,
-    line: &[u8],
-    rest: &[u8],
-) -> bool {
-    let n = src.len();
-    let ty = html_block_type(rest, false);
-    if ty == 0 {
-        return false;
-    }
-    c.cr();
-    // for type 7 the tag must be complete and followed only by spaces + EOL
-    if ty == 7 {
-        match tag_end(rest, 1) {
-            Some(e) if rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r') => {}
-            _ => return false,
-        }
-    }
-
-    enum End {
-        Contains(&'static str),
-        Type1,
-        Blank,
-    }
-    let end = match ty {
-        1 => End::Type1,
-        2 => End::Contains("-->"),
-        3 => End::Contains("?>"),
-        4 => End::Contains(">"),
-        5 => End::Contains("]]>"),
-        _ => End::Blank,
-    };
-
-    // safe output: the whole block becomes one comment
-    if c.opt.safe && !c.collect {
-        c.out.push_str("<!-- raw HTML omitted -->\n");
-    }
-    let mut l = Some(line);
-    loop {
-        let cur = match l {
-            Some(cur) => cur,
-            None => return true,
-        };
-        // an absorbed lazy line carries our internal marker: strip it, the
-        // html block takes the text verbatim either way
-        let (cur, _) = super::strip_lazy_marker(cur);
-        if !c.collect && !c.opt.safe {
-            c.out.push_str(unsafe { std::str::from_utf8_unchecked(cur) });
-            c.out.push('\n');
-        }
-        let done = match &end {
-            End::Contains(seq) => std::str::from_utf8(cur).is_ok_and(|s| s.contains(seq)),
-            End::Type1 => type1_end_hit(cur),
-            End::Blank => false,
-        };
-        if done || *pos >= n {
-            return true;
-        }
-        let le = super::line_end(src, *pos);
-        let next_line = &src[*pos..le];
-        *pos = if le < n { le + 1 } else { le };
-        if matches!(end, End::Blank) && super::is_blank(next_line) {
-            return true; // blank line ends types 6/7
-        }
-        l = Some(next_line);
-    }
 }
 
 /// inline raw HTML tag/comment at `i`; returns the index just past it. the

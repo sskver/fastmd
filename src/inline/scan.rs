@@ -21,7 +21,7 @@ pub(super) fn has_trailing_space_nl(t: &[u8]) -> bool {
     false
 }
 
-impl Converter<'_> {
+impl Converter {
     pub(crate) fn inline(&mut self, t: &[u8]) {
         if self.opt.autolinks {
             self.inline_al(t);
@@ -40,9 +40,6 @@ impl Converter<'_> {
 
     #[inline(always)]
     pub(super) fn inline_body<const AL: bool>(&mut self, t: &[u8]) {
-        if self.collect {
-            return;
-        }
         // fast path: no inline syntax at all -> straight escape+decode
         let plain =
             simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);

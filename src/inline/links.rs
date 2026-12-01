@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Converter<'_> {
+impl Converter {
     // ----------------------------------------------------------------
     // links and images
     // ----------------------------------------------------------------
@@ -122,54 +122,10 @@ impl Converter<'_> {
         }
     }
 
-    /// dry run of the block parser over the rest of the document, with the
-    /// inline work switched off: it leaves exactly the definitions the real
-    /// pass will consume, in document order
-    pub(crate) fn collect_defs(&mut self) {
-        let doc = &self.doc[self.consumed..];
-        let mut c = Converter::new(0, refs::Map::default(), doc, self.opt);
-        c.collect = true;
-        c.scanned = true;
-        c.blocks(doc);
-        for (k, v) in c.refs {
-            self.refs.entry(k).or_insert(v);
-        }
-        // footnote placeholders found ahead of us: definitions behind us
-        // were already registered by blocks() as it consumed them, and the
-        // real pass fills these in when it reaches them
-        if let Some(cf) = c.fns.take() {
-            let fns = self.fns.get_or_insert_with(|| Box::new(crate::footnotes::Fns::new()));
-            for (key, idx) in cf.defs {
-                if !fns.defs.contains_key(&key) {
-                    let d = &cf.list[idx];
-                    fns.defs.insert(key, fns.list.len());
-                    fns.list.push(crate::footnotes::FnDef {
-                        clean: d.clean.clone(),
-                        body: String::new(),
-                        splice: 0,
-                        rendered: false,
-                        number: 0,
-                        occ: 0,
-                    });
-                }
-            }
-        }
-    }
-
     pub(crate) fn lookup_ref(&mut self, label: &[u8]) -> Option<std::rc::Rc<refs::Def>> {
         let key = refs::normalize_into(label, &mut self.normbuf);
         if let Some(def) = self.refs.get(key) {
             return Some(def.clone());
-        }
-        if !self.scanned {
-            // first unresolved reference: its definition may still be
-            // ahead of us (forward reference) - scan the rest of the
-            // document now. definitions behind us were already collected
-            // by blocks() as it consumed them
-            self.scanned = true;
-            self.collect_defs();
-            let key = refs::normalize_into(label, &mut self.normbuf);
-            return self.refs.get(key).cloned();
         }
         None
     }

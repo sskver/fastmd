@@ -3,7 +3,7 @@
 use super::doc::*;
 use super::*;
 
-impl Converter<'_> {
+impl Converter {
     pub(crate) fn render_doc(&mut self, src: &[u8], d: &Doc) {
         if d.has_fn {
             self.register_footnotes(src, d);

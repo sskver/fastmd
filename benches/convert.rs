@@ -31,15 +31,6 @@ fn bench(c: &mut Criterion) {
         })
     });
 
-    let plain = fastmd::Options::default();
-    for (name, src) in [("spec", spec), ("readme", readme), ("posts", posts)] {
-        c.bench_function(&format!("fastmd-core/{name}"), |b| b.iter(|| fastmd::to_html_core(criterion::black_box(src), &plain)));
-    }
-
-    for (name, src) in [("spec", spec), ("readme", readme), ("posts", posts)] {
-        c.bench_function(&format!("core-parse/{name}"), |b| b.iter(|| fastmd::core_parse_only(criterion::black_box(src))));
-    }
-
     let al = fastmd::Options { autolinks: true, ..Default::default() };
     for (name, src) in [("spec", spec), ("readme", readme), ("posts", posts)] {
         c.bench_function(&format!("fastmd-autolinks/{name}"), |b| b.iter(|| fastmd::to_html_opt(criterion::black_box(src), &al)));

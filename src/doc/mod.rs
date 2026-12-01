@@ -698,7 +698,7 @@ impl<'a> Parser<'a> {
                 }
                 let i = self.column - save_col;
                 let padding;
-                if i >= 5 || i < 1 || self.pk(self.offset) == b'\n' {
+                if !(1..5).contains(&i) || self.pk(self.offset) == b'\n' {
                     padding = matched + 1;
                     self.offset = save_off;
                     self.column = save_col;
@@ -861,7 +861,7 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// `#` run of 1..=6 followed by a space, tab or the end of the line
 fn atx_level(rest: &[u8]) -> Option<usize> {
     let h = byte_run(rest, b'#');
-    (h >= 1 && h <= 6 && (rest.len() == h || is_space_or_tab(rest[h]))).then_some(h)
+    ((1..=6).contains(&h) && (rest.len() == h || is_space_or_tab(rest[h]))).then_some(h)
 }
 
 /// length of the fence run if `rest` opens a code fence
@@ -950,14 +950,6 @@ impl Node {
             start_line: line,
             depth: 0,
         }
-    }
-}
-
-#[cfg(test)]
-mod size_tests {
-    #[test]
-    fn node_size() {
-        eprintln!("Node = {} bytes, Line = {}", std::mem::size_of::<super::Node>(), std::mem::size_of::<super::Line>());
     }
 }
 
