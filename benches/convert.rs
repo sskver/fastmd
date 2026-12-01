@@ -30,6 +30,11 @@ fn bench(c: &mut Criterion) {
             out
         })
     });
+
+    let al = fastmd::Options { autolinks: true, ..Default::default() };
+    for (name, src) in [("spec", spec), ("readme", readme), ("posts", posts)] {
+        c.bench_function(&format!("fastmd-autolinks/{name}"), |b| b.iter(|| fastmd::to_html_opt(criterion::black_box(src), &al)));
+    }
 }
 
 criterion_group!(benches, bench);

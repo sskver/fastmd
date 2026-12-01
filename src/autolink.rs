@@ -305,6 +305,28 @@ fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
             _mm_set1_epi8(b'&' as i8),
         );
         while i + 19 <= n && (ww == n || cs == n || at == n) {
+            // quiet stretches (almost all prose) are skipped 32 bytes at a
+            // time on one combined test; a possible hit falls through to the
+            // exact per-block code below
+            if i + 35 <= n {
+                let cand = |q: usize| {
+                    let p = t.as_ptr().add(q);
+                    let v0 = _mm_loadu_si128(p as *const __m128i);
+                    let a = _mm_and_si128(
+                        _mm_cmpeq_epi8(v0, w),
+                        _mm_cmpeq_epi8(_mm_loadu_si128(p.add(3) as *const __m128i), dot),
+                    );
+                    let b = _mm_and_si128(
+                        _mm_cmpeq_epi8(v0, colon),
+                        _mm_cmpeq_epi8(_mm_loadu_si128(p.add(1) as *const __m128i), slash),
+                    );
+                    _mm_or_si128(_mm_or_si128(a, b), _mm_or_si128(_mm_cmpeq_epi8(v0, atsign), _mm_cmpeq_epi8(v0, amp)))
+                };
+                if _mm_movemask_epi8(_mm_or_si128(cand(i), cand(i + 16))) == 0 {
+                    i += 32;
+                    continue;
+                }
+            }
             let p = t.as_ptr().add(i);
             let v0 = _mm_loadu_si128(p as *const __m128i);
             let v1 = _mm_loadu_si128(p.add(1) as *const __m128i);
@@ -334,14 +356,16 @@ fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
             i += 16;
         }
     }
-    if ww == n {
-        ww = find_pat(t, i, *b"www.");
-    }
-    if cs == n {
-        cs = find_pat(t, i, *b"://");
-    }
-    if at == n {
-        at = simd_find(t, i.min(n), *b"@&");
+    // the last few bytes, all three triggers in one pass
+    let mut q = i.min(n);
+    while q < n && (ww == n || cs == n || at == n) {
+        match t[q] {
+            b'w' if ww == n && t[q..].starts_with(b"www.") => ww = q,
+            b':' if cs == n && t[q..].starts_with(b"://") => cs = q,
+            b'@' | b'&' if at == n => at = q,
+            _ => {}
+        }
+        q += 1;
     }
     (ww, cs, at)
 }
@@ -525,7 +549,7 @@ mod tests {
 
     #[test]
     fn find_all_matches_the_single_searches_at_every_boundary() {
-        for len in 0..80usize {
+        for len in 0..100usize {
             for a in (0..=len).filter(|&p| edge(p, len)) {
                 for b in (0..=len).filter(|&p| edge(p, len)) {
                     let mut t = vec![b'x'; len];
