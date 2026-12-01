@@ -24,7 +24,7 @@ fn main() {
         safe,
         ..Default::default()
     };
-    let html = if std::env::var_os("FASTMD_CORE").is_some() { fastmd::to_html_core(&src, &opt) } else { fastmd::to_html_opt(&src, &opt) };
+    let html = fastmd::to_html_opt(&src, &opt);
     let stdout = std::io::stdout();
     let mut w = stdout.lock();
     w.write_all(html.as_bytes()).unwrap();

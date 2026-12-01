@@ -62,7 +62,7 @@ pub struct Options {
 }
 
 /// Convert markdown to html with options.
-pub fn to_html_opt(src: &str, opt: &Options) -> String {
+pub fn to_html_old(src: &str, opt: &Options) -> String {
     // CommonMark counts both \r\n and a lone \r as line endings, so normalize
     // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
     // pass finds out whether either is present, the rewrite only runs if so
@@ -315,10 +315,9 @@ mod tests_gfm;
 
 /// block parser and renderer of the tree-first core (development entry point).
 /// extensions that the new core does not carry yet fall back to `to_html_opt`
-#[doc(hidden)]
-pub fn to_html_core(src: &str, opt: &Options) -> String {
+pub fn to_html_opt(src: &str, opt: &Options) -> String {
     if src.len() >= (1 << 31) {
-        return to_html_opt(src, opt);
+        return to_html_old(src, opt);
     }
     let b0 = src.as_bytes();
     let owned;
