@@ -288,7 +288,7 @@ fn find_colon(t: &[u8], from: usize) -> usize {
 /// the text (`t.len()` for one that is not there). sixteen positions at a
 /// time with two-byte filters, the rare hit checked in full
 #[cfg(target_arch = "x86_64")]
-fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
+fn find_all_sse2(t: &[u8], from: usize) -> (usize, usize, usize) {
     use std::arch::x86_64::*;
     let n = t.len();
     let (mut ww, mut cs, mut at) = (n, n, n);
@@ -370,6 +370,141 @@ fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
     (ww, cs, at)
 }
 
+/// the same sweep with 32 positions per step (AVX2, found at run time), for
+/// text of at least 35 bytes from `from`.
+///
+/// a block is first tested with a filter that is only a few instructions: a
+/// `:`, an `@` or an `&` at one of its 32 positions, or a `ww` at one of the
+/// pairs that start at an odd offset (every `www.` has a `ww` that starts at
+/// each parity, so the pair test sees it from the block that holds its first
+/// byte). two blocks at a time are skipped when both are quiet, which is
+/// nearly all prose. a block that is not quiet goes through the exact test.
+/// the end of the text is a last block laid back over the one before it, so
+/// there is no byte-at-a-time tail: a match found twice is the same match
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_all_avx2(t: &[u8], from: usize) -> (usize, usize, usize) {
+    use std::arch::x86_64::*;
+    let n = t.len();
+    debug_assert!(from + 35 <= n);
+    let (mut ww, mut cs, mut at) = (n, n, n);
+    let w = _mm256_set1_epi8(b'w' as i8);
+    let dot = _mm256_set1_epi8(b'.' as i8);
+    let colon = _mm256_set1_epi8(b':' as i8);
+    let slash = _mm256_set1_epi8(b'/' as i8);
+    let atsign = _mm256_set1_epi8(b'@' as i8);
+    let amp = _mm256_set1_epi8(b'&' as i8);
+    let pair = _mm256_set1_epi16(0x7777);
+    // a block starts at most here: its widest load ends at b + 3 + 32 <= n
+    let last = n - 35;
+    // SAFETY (all loads): a block at b <= last reads bytes b..b + 35 <= n
+    let quiet = |b: usize| {
+        let p = t.as_ptr().add(b);
+        let v0 = _mm256_loadu_si256(p as *const __m256i);
+        let v1 = _mm256_loadu_si256(p.add(1) as *const __m256i);
+        _mm256_or_si256(
+            _mm256_cmpeq_epi16(v1, pair),
+            _mm256_or_si256(
+                _mm256_cmpeq_epi8(v0, colon),
+                _mm256_or_si256(_mm256_cmpeq_epi8(v0, atsign), _mm256_cmpeq_epi8(v0, amp)),
+            ),
+        )
+    };
+    // the exact test of the 32 match starts b..b + 31
+    macro_rules! exact {
+        ($b:expr) => {{
+            let b: usize = $b;
+            let p = t.as_ptr().add(b);
+            let v0 = _mm256_loadu_si256(p as *const __m256i);
+            let v1 = _mm256_loadu_si256(p.add(1) as *const __m256i);
+            let v3 = _mm256_loadu_si256(p.add(3) as *const __m256i);
+            let mut mw =
+                _mm256_movemask_epi8(_mm256_and_si256(_mm256_cmpeq_epi8(v0, w), _mm256_cmpeq_epi8(v3, dot))) as u32;
+            let mut mc =
+                _mm256_movemask_epi8(_mm256_and_si256(_mm256_cmpeq_epi8(v0, colon), _mm256_cmpeq_epi8(v1, slash)))
+                    as u32;
+            while mw != 0 && ww == n {
+                let q = b + mw.trailing_zeros() as usize;
+                if &t[q..q + 4] == b"www." {
+                    ww = q;
+                }
+                mw &= mw - 1;
+            }
+            while mc != 0 && cs == n {
+                let q = b + mc.trailing_zeros() as usize;
+                if t[q + 2] == b'/' {
+                    cs = q;
+                }
+                mc &= mc - 1;
+            }
+            if at == n {
+                let ma = _mm256_movemask_epi8(_mm256_or_si256(
+                    _mm256_cmpeq_epi8(v0, atsign),
+                    _mm256_cmpeq_epi8(v0, amp),
+                )) as u32;
+                if ma != 0 {
+                    at = b + ma.trailing_zeros() as usize;
+                }
+            }
+        }};
+    }
+    let mut b = from;
+    loop {
+        // quiet stretches, two blocks a step, until one of the two is not
+        let mut hit = false;
+        while b + 32 <= last {
+            let (qa, qb) = (quiet(b), quiet(b + 32));
+            let both = _mm256_or_si256(qa, qb);
+            if _mm256_testz_si256(both, both) == 0 {
+                if _mm256_testz_si256(qa, qa) == 0 {
+                    exact!(b);
+                }
+                if _mm256_testz_si256(qb, qb) == 0 {
+                    exact!(b + 32);
+                }
+                hit = true;
+                b += 64;
+                break;
+            }
+            b += 64;
+        }
+        if hit {
+            if ww == n || cs == n || at == n {
+                continue;
+            }
+            break;
+        }
+        // fewer than two blocks left: the last blocks, the final one laid back
+        // over the one before it
+        let b = b.min(last);
+        exact!(b);
+        if b < last {
+            exact!(last);
+        }
+        break;
+    }
+    // the blocks stop at match starts n - 4; `://` can start at n - 3 and an
+    // `@` or `&` as late as n - 1
+    if cs == n && t[n - 3..] == *b"://" {
+        cs = n - 3;
+    }
+    if at == n {
+        if let Some(k) = t[n - 3..].iter().position(|&c| c == b'@' || c == b'&') {
+            at = n - 3 + k;
+        }
+    }
+    (ww, cs, at)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
+    if from + 35 <= t.len() && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 was just detected, and the length is checked above
+        return unsafe { find_all_avx2(t, from) };
+    }
+    find_all_sse2(t, from)
+}
+
 #[cfg(not(target_arch = "x86_64"))]
 fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
     (find_www(t, from), find_colon(t, from), simd_find(t, from.min(t.len()), *b"@&"))
@@ -381,10 +516,14 @@ impl Trig {
         Trig { ww: usize::MAX, cs: usize::MAX, at: false }
     }
 
-    /// one sweep over the text for all three triggers
-    pub(crate) fn scan(t: &[u8]) -> Trig {
+    /// one sweep over the text for all three triggers, written field by field
+    /// (moving the whole struct out of the sweep cost a store-forwarding stall
+    /// per paragraph)
+    pub(crate) fn sweep(&mut self, t: &[u8]) {
         let (ww, cs, at) = find_all(t, 0);
-        Trig { ww, cs, at: at < t.len() }
+        self.ww = ww;
+        self.cs = cs;
+        self.at = at < t.len();
     }
 
     /// could the text of length `n` hold an extended autolink at all? plain
@@ -515,6 +654,8 @@ pub(crate) fn emails(d: &[u8], found: &mut Vec<(usize, usize, bool)>) {
 #[cfg(test)]
 mod tests {
     use super::{find_all, find_pat};
+    #[cfg(target_arch = "x86_64")]
+    use super::{find_all_avx2, find_all_sse2};
 
     // the sixteen-wide search against the obvious loop, at every length and
     // offset around the block edges, with the pattern planted at every position
@@ -549,7 +690,7 @@ mod tests {
 
     #[test]
     fn find_all_matches_the_single_searches_at_every_boundary() {
-        for len in 0..100usize {
+        for len in 0..150usize {
             for a in (0..=len).filter(|&p| edge(p, len)) {
                 for b in (0..=len).filter(|&p| edge(p, len)) {
                     let mut t = vec![b'x'; len];
@@ -567,9 +708,54 @@ mod tests {
                         let at = (from..len).find(|&i| t[i] == b'@' || t[i] == b'&').unwrap_or(len);
                         let want = (find_pat(&t, from, *b"www."), find_pat(&t, from, *b"://"), at);
                         assert_eq!(find_all(&t, from), want, "len {len} a {a} b {b} from {from}");
+                        #[cfg(target_arch = "x86_64")]
+                        assert_eq!(find_all_sse2(&t, from), want, "sse2 len {len} a {a} b {b} from {from}");
+                        #[cfg(target_arch = "x86_64")]
+                        if from + 35 <= len && is_x86_feature_detected!("avx2") {
+                            // SAFETY: avx2 detected, length checked
+                            assert_eq!(unsafe { find_all_avx2(&t, from) }, want, "avx2 len {len} a {a} b {b} from {from}");
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // random text against the plain definition: mostly filler, with the trigger
+    // bytes and `www.` / `://` sprinkled in at a few densities, so quiet
+    // stretches, hits at either parity and hits at the very end all occur
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn find_all_avx2_matches_a_plain_search_on_random_text() {
+        if !is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for round in 0..6000usize {
+            let len = 35 + (next() % 200) as usize;
+            let density = [0u64, 1, 8, 40][round % 4];
+            let mut t = vec![b'x'; len];
+            for c in t.iter_mut() {
+                if next() % 100 < density {
+                    *c = b"w.:/@&. "[(next() % 8) as usize];
+                }
+            }
+            for _ in 0..(next() % 3) {
+                let pat: &[u8] = if next() % 2 == 0 { b"www." } else { b"://" };
+                let at = (next() % (len - pat.len() + 1) as u64) as usize;
+                t[at..at + pat.len()].copy_from_slice(pat);
+            }
+            let from = (next() % (len - 34) as u64) as usize;
+            let at = (from..len).find(|&i| t[i] == b'@' || t[i] == b'&').unwrap_or(len);
+            let want = (find_pat(&t, from, *b"www."), find_pat(&t, from, *b"://"), at);
+            // SAFETY: avx2 detected, from + 35 <= len by construction
+            assert_eq!(unsafe { find_all_avx2(&t, from) }, want, "{:?} from {from}", String::from_utf8_lossy(&t));
         }
     }
 

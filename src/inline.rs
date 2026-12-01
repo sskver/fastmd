@@ -644,7 +644,7 @@ impl Converter<'_> {
         let plain =
             simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
         if AL {
-            self.trig = autolink::Trig::scan(t);
+            self.trig.sweep(t);
             self.has_at = self.trig.at;
         }
         if plain && !(AL && self.trig.any(t.len())) {

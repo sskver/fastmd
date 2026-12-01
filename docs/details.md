@@ -225,8 +225,11 @@ measured earlier on the same machine (Zen 4, full AVX-512):
 most slices are under 64 bytes (paragraph text, individual lines), so a
 wide block loop rarely runs more than once while the per-call cost goes
 up. `-Ctarget-cpu=native` is equal or slightly slower here. SSE2 is the
-x86-64 baseline, so the shipped path needs no runtime detection and stays
-portable (a scalar fallback exists for other targets).
+x86-64 baseline, so the main path needs no runtime detection and stays
+portable (a scalar fallback exists for other targets). the one exception is
+the opt-in autolink sweep: it reads whole paragraphs (a few hundred bytes in
+prose) for three rare triggers, which is the shape wide blocks do suit, so on
+x86-64 it uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise.
 
 
 ### pathological inputs
@@ -260,7 +263,7 @@ code. a size cap and a timeout are still sensible for untrusted input.
 
 ## unsafe code
 
-the crate is not `forbid(unsafe)`; there are fourteen sites, each local:
+the crate is not `forbid(unsafe)`; there are fifteen sites, each local:
 
 - `from_utf8_unchecked` in `inline.rs` (x5), `html.rs`, `entities.rs` and
   `lib.rs`: every slice is split at an ASCII boundary byte, so the UTF-8
@@ -273,10 +276,12 @@ the crate is not `forbid(unsafe)`; there are fourteen sites, each local:
   position and start offset around the 16-byte block edges, and for
   `simd_find_stop` at every byte value on the edges of its signed-compare
   trick (0x20/0x21, 0x7f/0x80, 0xa0).
-- SSE2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which look for
-  `www.`, `://` and `@` a block at a time). both are tested against the
-  obvious loop around the 16-byte block edges, with the patterns planted at
-  every position that matters.
+- SSE2 and AVX2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which
+  look for `www.`, `://` and `@` a block at a time; the AVX2 version is a
+  `target_feature` function called only after `is_x86_feature_detected!`).
+  they are tested against the obvious loop around the block edges, with the
+  patterns planted at every position that matters, and the AVX2 one also on
+  random text at several densities.
 - one raw small copy in `push_run` (overlapping loads and stores for runs
   up to 32 bytes), tested at every length.
 
