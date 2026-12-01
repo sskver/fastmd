@@ -7,6 +7,8 @@
 mod autolink;
 mod blocks;
 mod classify;
+mod doc;
+mod render;
 mod entities;
 mod footnotes;
 mod html;
@@ -307,3 +309,53 @@ pub(crate) enum Esc {
 mod tests;
 #[cfg(test)]
 mod tests_gfm;
+
+/// block parser and renderer of the tree-first core (development entry point).
+/// extensions that the new core does not carry yet fall back to `to_html_opt`
+#[doc(hidden)]
+pub fn to_html_core(src: &str, opt: &Options) -> String {
+    if opt.tables || opt.tasklists || opt.footnotes || src.len() >= (1 << 31) {
+        return to_html_opt(src, opt);
+    }
+    let b0 = src.as_bytes();
+    let owned;
+    let bytes = if inline::simd_find(b0, 0, [b'\r', 0]) < b0.len() {
+        let mut v = Vec::with_capacity(src.len());
+        let mut i = 0;
+        while i < b0.len() {
+            match b0[i] {
+                b'\r' => {
+                    v.push(b'\n');
+                    i += 1;
+                    if i < b0.len() && b0[i] == b'\n' {
+                        i += 1;
+                    }
+                }
+                0 => {
+                    v.extend_from_slice("\u{FFFD}".as_bytes());
+                    i += 1;
+                }
+                c => {
+                    v.push(c);
+                    i += 1;
+                }
+            }
+        }
+        owned = v;
+        &owned[..]
+    } else {
+        b0
+    };
+    let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
+    let mut d = doc::Parser::new(body).parse();
+    let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), body, *opt);
+    c.scanned = true;
+    c.render_doc(body, &d);
+    c.out
+}
+
+#[doc(hidden)]
+pub fn core_parse_only(src: &str) -> usize {
+    let d = doc::Parser::new(src.as_bytes()).parse();
+    d.nodes.len() + d.lines.len()
+}

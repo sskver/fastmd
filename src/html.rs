@@ -41,7 +41,7 @@ pub(crate) fn is_html_block_start_1_6(rest: &[u8]) -> bool {
 /// closed by `</pre>`, and `<pre </script>` is a whole type-1 block on its
 /// opening line. the spec's "line contains an identical string" is ambiguous
 /// between the readings; cmark takes any-of-them, and so do we
-fn type1_end_hit(line: &[u8]) -> bool {
+pub(crate) fn type1_end_hit(line: &[u8]) -> bool {
     let mut i = 0;
     while i + 2 <= line.len() {
         if line[i] == b'<' && line[i + 1] == b'/' {
@@ -136,7 +136,7 @@ fn type1_tag(rest: &[u8]) -> Option<&'static [u8]> {
 
 /// classify the line: returns 1-7 or 0. `complete` restricts to the types that
 /// may interrupt a paragraph (1-6)
-fn html_block_type(rest: &[u8], complete: bool) -> u8 {
+pub(crate) fn html_block_type(rest: &[u8], complete: bool) -> u8 {
     if rest.len() < 2 || rest[0] != b'<' {
         return 0;
     }
@@ -193,7 +193,7 @@ fn html_block_type(rest: &[u8], complete: bool) -> u8 {
 
 /// byte index just past a complete tag starting at `<` (s[0]=='<'), or None.
 /// Handles `</name>`, comments handled by caller.
-fn tag_end(s: &[u8], mut j: usize) -> Option<usize> {
+pub(crate) fn tag_end(s: &[u8], mut j: usize) -> Option<usize> {
     let n = s.len();
     if j >= n || !(s[j].is_ascii_alphabetic() || s[j] == b'/') {
         return None;
@@ -583,10 +583,15 @@ impl Cursor3 {
     }
 }
 
-fn starts_with_ci(s: &[u8], prefix: &[u8]) -> bool {
+pub(crate) fn starts_with_ci(s: &[u8], prefix: &[u8]) -> bool {
     s.len() >= prefix.len() && eq_ci(&s[..prefix.len()], prefix)
 }
 
 fn eq_ci(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(|(&x, &y)| x.eq_ignore_ascii_case(&y))
+}
+
+/// a type-7 candidate is a block only when nothing but spaces follows its tag
+pub(crate) fn type7_tail_ok(rest: &[u8]) -> bool {
+    matches!(tag_end(rest, 1), Some(e) if rest[e..].iter().all(|&b| b == b' ' || b == b'\t' || b == b'\r'))
 }
