@@ -17,7 +17,9 @@ impl Converter<'_> {
                 continue;
             }
             loop {
-                self.exit(d, i);
+                if matches!(d.nodes[i as usize].kind, K::Quote | K::List | K::Item) {
+                    self.exit(d, i);
+                }
                 let n = &d.nodes[i as usize];
                 if n.next != NIL {
                     i = n.next;

@@ -107,13 +107,15 @@ impl<'a> Parser<'a> {
     pub(crate) fn new(src: &'a [u8]) -> Self {
         let mut root = Node::new(K::Root, NIL, 0);
         root.open = true;
-        let mut nodes = Vec::with_capacity(src.len() / 64 + 8);
+        let (mut nodes, mut lines) = POOL.with(|p| p.take()).unwrap_or_default();
+        nodes.clear();
+        lines.clear();
         nodes.push(root);
         Parser {
             src,
             line: &[],
             ls: 0,
-            d: Doc { nodes, lines: Vec::with_capacity(src.len() / 32 + 8), refs: refs::Map::default() },
+            d: Doc { nodes, lines, refs: refs::Map::default() },
             cur: ROOT,
             line_no: 0,
             offset: 0,
@@ -161,27 +163,19 @@ impl<'a> Parser<'a> {
 
     fn find_first_nonspace(&mut self) {
         if self.fns <= self.offset {
-            self.fns = self.offset;
-            self.fns_col = self.column;
-            let mut chars_to_tab = 4 - (self.column % 4);
-            loop {
-                match self.pk(self.fns) {
-                    b' ' => {
-                        self.fns += 1;
-                        self.fns_col += 1;
-                        chars_to_tab -= 1;
-                        if chars_to_tab == 0 {
-                            chars_to_tab = 4;
-                        }
-                    }
-                    b'\t' => {
-                        self.fns += 1;
-                        self.fns_col += chars_to_tab;
-                        chars_to_tab = 4;
-                    }
+            let line = self.line;
+            let mut i = self.offset;
+            let mut col = self.column;
+            while i < line.len() {
+                match line[i] {
+                    b' ' => col += 1,
+                    b'\t' => col = (col / 4 + 1) * 4,
                     _ => break,
                 }
+                i += 1;
             }
+            self.fns = i;
+            self.fns_col = col;
         }
         self.indent = self.fns_col - self.column;
         self.blank = self.fns >= self.line.len();
@@ -362,6 +356,42 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------------------
 
     fn process_line(&mut self, ls: usize, le: usize) {
+        // inside a fence at the top level that is not indented, a line is code unless it can close the fence
+        {
+            let c = &self.d.nodes[self.cur as usize];
+            if c.kind == K::Code && c.fenced && c.parent == ROOT && c.n1 == 0 && (ls == le || !matches!(self.src[ls], b' ' | b'\t') && self.src[ls] != c.ch) {
+                self.line_no += 1;
+                let cur = self.cur;
+                let ln = self.d.lines.len() as u32;
+                let n = &mut self.d.nodes[cur as usize];
+                if n.l0 == n.l1 {
+                    n.l0 = ln;
+                }
+                n.l1 = ln + 1;
+                self.d.lines.push(Line { s: ls as u32, e: le as u32, pad: 0 });
+                return;
+            }
+        }
+        // an empty line at the top level only closes the open paragraph, if there is one
+        if ls == le {
+            if self.cur == ROOT {
+                self.line_no += 1;
+                return;
+            }
+            let c = &self.d.nodes[self.cur as usize];
+            if c.kind == K::Para && c.parent == ROOT {
+                self.line_no += 1;
+                let cur = self.cur;
+                // a paragraph that cannot start a definition has nothing to resolve
+                if self.src[self.d.lines[c.l0 as usize].s as usize] != b'[' {
+                    self.d.nodes[cur as usize].open = false;
+                    self.cur = ROOT;
+                } else {
+                    self.cur = self.finalize(cur);
+                }
+                return;
+            }
+        }
         // a line that opens no block and matches no prefix, at the top level: it is the text of the
         // open paragraph or the start of a new one
         if ls < le && PLAIN_START[self.src[ls] as usize] {
@@ -369,12 +399,24 @@ impl<'a> Parser<'a> {
                 self.line_no += 1;
                 self.line = &self.src[ls..le];
                 self.ls = ls;
-                let p = self.add_child(ROOT, K::Para);
-                self.offset = 0;
-                self.pct = false;
-                self.add_line(p, 0);
+                let p = self.d.nodes.len() as u32;
+                let ln = self.d.lines.len() as u32;
+                let mut node = Node::new(K::Para, ROOT, self.line_no);
+                let root = &mut self.d.nodes[ROOT as usize];
+                node.prev = root.last_child;
+                let last = root.last_child;
+                root.last_child = p;
+                if last == NIL {
+                    root.first_child = p;
+                }
+                node.l0 = ln;
+                node.l1 = ln + 1;
+                self.d.nodes.push(node);
+                if last != NIL {
+                    self.d.nodes[last as usize].next = p;
+                }
+                self.d.lines.push(Line { s: ls as u32, e: le as u32, pad: 0 });
                 self.cur = p;
-                self.d.nodes[ROOT as usize].last_line_blank = false;
                 return;
             }
             if self.d.nodes[self.cur as usize].parent == ROOT && self.d.nodes[self.cur as usize].kind == K::Para {
@@ -846,3 +888,17 @@ static PLAIN_START: [bool; 256] = {
     }
     t
 };
+
+thread_local! {
+    /// the node and line arrays of the last document, kept for the next one
+    static POOL: std::cell::Cell<Option<(Vec<Node>, Vec<Line>)>> = const { std::cell::Cell::new(None) };
+}
+
+impl Doc {
+    /// hand the arrays back for the next document; a very large one is not worth keeping
+    pub(crate) fn recycle(self) {
+        if self.nodes.capacity() <= 1 << 16 && self.lines.capacity() <= 1 << 16 {
+            POOL.with(|p| p.set(Some((self.nodes, self.lines))));
+        }
+    }
+}

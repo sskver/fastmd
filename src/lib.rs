@@ -351,6 +351,7 @@ pub fn to_html_core(src: &str, opt: &Options) -> String {
     let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), body, *opt);
     c.scanned = true;
     c.render_doc(body, &d);
+    d.recycle();
     c.out
 }
 
