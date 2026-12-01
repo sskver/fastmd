@@ -9,7 +9,7 @@ repository = "https://github.com/sskver/fastmd"
 readme = "README.md"
 keywords = ["markdown", "commonmark", "html", "gfm", "parser"]
 categories = ["text-processing", "parser-implementations"]
-exclude = ["/logo", "/scripts", "/review", "/flake.nix", "/flake.lock", "/.github"]
+exclude = ["/logo", "/scripts", "/review", "/flake.nix", "/flake.lock", "/.github", "/release-plz.toml"]
 
 [dependencies]
 
