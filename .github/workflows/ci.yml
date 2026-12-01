@@ -33,3 +33,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: check
         run: cargo check --release --target ${{ matrix.target }}
+
+  # the oldest compiler the crate promises to build with (rust-version)
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - name: check
+        run: cargo check --release --lib
