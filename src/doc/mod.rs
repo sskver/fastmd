@@ -7,6 +7,8 @@
 
 use super::*;
 
+mod gfm;
+
 pub(crate) const NIL: u32 = u32::MAX;
 pub(crate) const ROOT: u32 = 0;
 
@@ -21,6 +23,12 @@ pub(crate) enum K {
     Code,
     Html,
     Thematic,
+    /// gfm: a table, its rows and their cells (see `gfm.rs`)
+    Table,
+    Row,
+    Cell,
+    /// gfm: a footnote definition, a container with a four column content indent
+    FnDef,
 }
 
 #[derive(Clone)]
@@ -48,6 +56,9 @@ pub(crate) struct Node {
     pub tight: bool,
     pub fenced: bool,
     pub setext: bool,
+    /// extension state: an item's task box (1 open, 2 checked), a header row (1), a paragraph that
+    /// was cut off a table header (1) or already tried as one (2)
+    pub ext: u8,
     pub start_line: u32,
     /// quotes and items this node sits in, itself included
     pub depth: u16,
@@ -66,9 +77,17 @@ pub(crate) struct Doc {
     pub nodes: Vec<Node>,
     pub lines: Vec<Line>,
     pub refs: refs::Map,
+    /// column alignments of every table, one run per table
+    pub aligns: Vec<u8>,
+    /// some footnote definition was parsed
+    pub has_fn: bool,
 }
 
 pub(crate) struct Parser<'a> {
+    opt: Options,
+    /// first bytes of a line that cannot start anything or continue a table, for the prose fast path
+    plain: &'static [bool; 256],
+    tmp2: Vec<u8>,
     src: &'a [u8],
     line: &'a [u8],
     ls: usize,
@@ -88,8 +107,10 @@ pub(crate) struct Parser<'a> {
 
 fn can_contain(parent: K, child: K) -> bool {
     match parent {
-        K::Root | K::Quote | K::Item => child != K::Item,
+        K::Root | K::Quote | K::Item | K::FnDef => child != K::Item,
         K::List => child == K::Item,
+        K::Table => child == K::Row,
+        K::Row => child == K::Cell,
         _ => false,
     }
 }
@@ -104,7 +125,13 @@ fn is_space_or_tab(b: u8) -> bool {
 }
 
 impl<'a> Parser<'a> {
-    pub(crate) fn new(src: &'a [u8]) -> Self {
+    pub(crate) fn new(src: &'a [u8], opt: Options) -> Self {
+        let plain = match (opt.tables, opt.footnotes) {
+            (false, false) => &PLAIN_START,
+            (true, false) => &PLAIN_TABLES,
+            (false, true) => &PLAIN_FOOTNOTES,
+            (true, true) => &PLAIN_BOTH,
+        };
         let mut root = Node::new(K::Root, NIL, 0);
         root.open = true;
         let (mut nodes, mut lines) = POOL.with(|p| p.take()).unwrap_or_default();
@@ -112,10 +139,13 @@ impl<'a> Parser<'a> {
         lines.clear();
         nodes.push(root);
         Parser {
+            opt,
+            plain,
+            tmp2: Vec::new(),
             src,
             line: &[],
             ls: 0,
-            d: Doc { nodes, lines, refs: refs::Map::default() },
+            d: Doc { nodes, lines, refs: refs::Map::default(), aligns: Vec::new(), has_fn: false },
             cur: ROOT,
             line_no: 0,
             offset: 0,
@@ -223,7 +253,7 @@ impl<'a> Parser<'a> {
         let id = self.d.nodes.len() as u32;
         let mut node = Node::new(kind, parent, self.line_no);
         node.prev = self.d.nodes[parent as usize].last_child;
-        node.depth = self.d.nodes[parent as usize].depth + u16::from(matches!(kind, K::Quote | K::Item));
+        node.depth = self.d.nodes[parent as usize].depth + u16::from(matches!(kind, K::Quote | K::Item | K::FnDef));
         self.d.nodes.push(node);
         let p = &mut self.d.nodes[parent as usize];
         let last = p.last_child;
@@ -355,11 +385,12 @@ impl<'a> Parser<'a> {
     // one line
     // ------------------------------------------------------------------
 
+    #[inline(always)]
     fn process_line(&mut self, ls: usize, le: usize) {
         // inside a fence at the top level that is not indented, a line is code unless it can close the fence
         {
             let c = &self.d.nodes[self.cur as usize];
-            if c.kind == K::Code && c.fenced && c.parent == ROOT && c.n1 == 0 && (ls == le || !matches!(self.src[ls], b' ' | b'\t') && self.src[ls] != c.ch) {
+            if c.kind == K::Code && c.fenced && c.parent == ROOT && c.n1 == 0 && (ls == le || can_not_close(&self.src[ls..le], c.ch)) {
                 self.line_no += 1;
                 let cur = self.cur;
                 let ln = self.d.lines.len() as u32;
@@ -394,7 +425,7 @@ impl<'a> Parser<'a> {
         }
         // a line that opens no block and matches no prefix, at the top level: it is the text of the
         // open paragraph or the start of a new one
-        if ls < le && PLAIN_START[self.src[ls] as usize] {
+        if ls < le && self.plain[self.src[ls] as usize] {
             if self.cur == ROOT {
                 self.line_no += 1;
                 self.line = &self.src[ls..le];
@@ -428,6 +459,11 @@ impl<'a> Parser<'a> {
                 return;
             }
         }
+        self.slow_line(ls, le);
+    }
+
+    #[inline(never)]
+    fn slow_line(&mut self, ls: usize, le: usize) {
         self.line = &self.src[ls..le];
         self.ls = ls;
         self.line_no += 1;
@@ -468,6 +504,9 @@ impl<'a> Parser<'a> {
                         t <= 5 || !self.blank
                     }
                     K::Para => !self.blank,
+                    K::Table => self.table_matches(),
+                    K::Row | K::Cell => false,
+                    K::FnDef => self.fn_prefix(),
                     _ => true,
                 };
                 if !ok {
@@ -608,6 +647,8 @@ impl<'a> Parser<'a> {
             } else if !indented && matches!(c, b'-' | b'*' | b'_') && is_thematic(rest) {
                 *container = self.add_child(*container, K::Thematic);
                 self.advance(self.line.len() - self.offset, false);
+            } else if !indented && self.opt.footnotes && self.depth_ok(*container) && c == b'[' && self.fn_def_open(container, rest) {
+                // opened a footnote definition
             } else if let Some((matched, ordered, ch, start)) = lm {
                 let marker_indent = self.indent;
                 self.advance(self.fns + matched - self.offset, false);
@@ -646,6 +687,8 @@ impl<'a> Parser<'a> {
             } else if indented && !maybe_lazy && !self.blank {
                 self.advance(4, true);
                 *container = self.add_child(*container, K::Code);
+            } else if let Some(c) = self.ext_open(*container, indented) {
+                *container = c;
             } else {
                 break;
             }
@@ -863,6 +906,7 @@ impl Node {
             tight: false,
             fenced: false,
             setext: false,
+            ext: 0,
             start_line: line,
             depth: 0,
         }
@@ -878,7 +922,7 @@ mod size_tests {
 }
 
 /// first bytes that can neither start a block nor be whitespace
-static PLAIN_START: [bool; 256] = {
+const fn plain_table(extra: &[u8]) -> [bool; 256] {
     let mut t = [true; 256];
     let special = b" \t\n>#`~<-*+_=0123456789";
     let mut i = 0;
@@ -886,8 +930,20 @@ static PLAIN_START: [bool; 256] = {
         t[special[i] as usize] = false;
         i += 1;
     }
+    let mut j = 0;
+    while j < extra.len() {
+        t[extra[j] as usize] = false;
+        j += 1;
+    }
     t
-};
+}
+
+static PLAIN_START: [bool; 256] = plain_table(b"");
+/// a table row or delimiter row can start with a pipe or a colon
+static PLAIN_TABLES: [bool; 256] = plain_table(b"|:");
+/// a footnote definition starts with a bracket
+static PLAIN_FOOTNOTES: [bool; 256] = plain_table(b"[");
+static PLAIN_BOTH: [bool; 256] = plain_table(b"|:[");
 
 thread_local! {
     /// the node and line arrays of the last document, kept for the next one
@@ -900,5 +956,22 @@ impl Doc {
         if self.nodes.capacity() <= 1 << 16 && self.lines.capacity() <= 1 << 16 {
             POOL.with(|p| p.set(Some((self.nodes, self.lines))));
         }
+    }
+}
+
+/// a line that cannot close a fence of `fc`: its first non-space is not the fence character, or it
+/// is indented four columns or more
+#[inline]
+fn can_not_close(line: &[u8], fc: u8) -> bool {
+    match line[0] {
+        b'\t' => true,
+        b' ' => {
+            let mut k = 1;
+            while k < 4 && k < line.len() && line[k] == b' ' {
+                k += 1;
+            }
+            k >= 4 || k >= line.len() || line[k] != fc
+        }
+        b => b != fc,
     }
 }

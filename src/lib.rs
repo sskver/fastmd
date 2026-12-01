@@ -215,6 +215,8 @@ struct Converter<'a> {
     lazy_used: bool,
     /// alignments of the delimiter row of the table being started
     table_aligns: Vec<u8>,
+    /// the column of the table cell being rendered
+    tcol: u32,
     /// link reference definitions, collected as they are consumed;
     /// completed by a dry run on the first unresolved reference
     refs: refs::Map,
@@ -265,6 +267,7 @@ impl<'a> Converter<'a> {
             task: lists::TaskCtx::default(),
             lazy_used: false,
             table_aligns: Vec::new(),
+            tcol: 0,
             refs,
             doc,
             consumed: 0,
@@ -314,7 +317,7 @@ mod tests_gfm;
 /// extensions that the new core does not carry yet fall back to `to_html_opt`
 #[doc(hidden)]
 pub fn to_html_core(src: &str, opt: &Options) -> String {
-    if opt.tables || opt.tasklists || opt.footnotes || src.len() >= (1 << 31) {
+    if src.len() >= (1 << 31) {
         return to_html_opt(src, opt);
     }
     let b0 = src.as_bytes();
@@ -347,16 +350,17 @@ pub fn to_html_core(src: &str, opt: &Options) -> String {
         b0
     };
     let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
-    let mut d = doc::Parser::new(body).parse();
+    let mut d = doc::Parser::new(body, *opt).parse();
     let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), body, *opt);
     c.scanned = true;
     c.render_doc(body, &d);
+    c.render_footnotes();
     d.recycle();
     c.out
 }
 
 #[doc(hidden)]
 pub fn core_parse_only(src: &str) -> usize {
-    let d = doc::Parser::new(src.as_bytes()).parse();
+    let d = doc::Parser::new(src.as_bytes(), Options::default()).parse();
     d.nodes.len() + d.lines.len()
 }
