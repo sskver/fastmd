@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// what the block parser knows about where it is, for cmark-gfm's rules on task
+/// list items
+#[derive(Default)]
+pub(crate) struct TaskCtx {
+    /// the first line of the buffer blocks() is about to parse is the same
+    /// source line as an enclosing item's marker (cmark-gfm gives no checkbox to
+    /// an item that opens there: `- - [ ] x`)
+    pub(crate) line_shared: bool,
+    /// the list blocks() is about to start opens on such a line
+    pub(crate) list_shared: bool,
+    /// blockquote nesting depth (cmark-gfm applies no task lists inside one)
+    pub(crate) in_quote: u32,
+}
+
 /// is the block at `pos` a link reference definition with nothing but
 /// blank lines after it within this item? when the item is parsed the
 /// definition is consumed and renders as nothing, so the item is left
@@ -182,7 +196,7 @@ impl Converter<'_> {
         mut content_indent: usize,
     ) {
         let n = src.len();
-        let shared = std::mem::take(&mut self.list_shared);
+        let shared = std::mem::take(&mut self.task.list_shared);
         self.open_list(ordered, first_rest);
 
         // gather all items first: blank lines anywhere make the whole list
@@ -219,8 +233,8 @@ impl Converter<'_> {
                 text_len = rest_line.len() - i;
                 // a task item with nothing after its checkbox behaves like an item
                 // that opens on a blank line
-                let blank_task = self.tasklists
-                    && self.in_quote == 0
+                let blank_task = self.opt.tasklists
+                    && self.task.in_quote == 0
                     && !(shared && self.itemspans.len() == imark)
                     && task_prefix(&rest_line[i..]).is_some_and(|(_, skip)| is_blank(&rest_line[i + skip..]));
                 first_empty = blank_task || rest_line[i..].iter().all(|b| matches!(b, b' ' | b'\t' | b'\r'));
@@ -481,14 +495,14 @@ impl Converter<'_> {
         // interrupt a paragraph, so it is lazy text
         if last_was_para
             && (!starts_block(r) || ind >= 4)
-            && !(self.footnotes && ind < 4 && footnotes::fn_def_label(r).is_some())
+            && !(self.opt.footnotes && ind < 4 && footnotes::fn_def_label(r).is_some())
         {
             *pos = after;
             let item = &mut self.itembuf;
             // a line that looks like a block start, a setext underline or a table
             // delimiter row is still only paragraph text here: mark it so reparsing
             // the item keeps it in the paragraph
-            if starts_block(r) || matches!(r[0], b'-' | b'=') && is_setext_underline(r) || (self.tables && tables::delim_row(r, &mut Vec::new())) {
+            if starts_block(r) || matches!(r[0], b'-' | b'=') && is_setext_underline(r) || (self.opt.tables && tables::delim_row(r, &mut Vec::new())) {
                 self.lazy_used = true;
                 item.push(LAZY);
             }
@@ -504,7 +518,7 @@ impl Converter<'_> {
     pub(crate) fn list_item(&mut self, content: &[u8], loose: bool, content_indent: usize, shared: bool) {
         self.cr();
         self.out.push_str("<li>");
-        let task = if self.tasklists && self.in_quote == 0 && !shared { task_prefix(content) } else { None };
+        let task = if self.opt.tasklists && self.task.in_quote == 0 && !shared { task_prefix(content) } else { None };
         if let Some((checked, _)) = task {
             self.out.push_str(if checked {
                 "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> "
@@ -521,8 +535,8 @@ impl Converter<'_> {
         if !loose
             && is_single_paragraph(content)
             && !opens_with_def(after_box)
-            && !(self.footnotes && fn_def_inside(after_box))
-            && !(self.tables && tables::has_delim_line(content))
+            && !(self.opt.footnotes && fn_def_inside(after_box))
+            && !(self.opt.tables && tables::has_delim_line(content))
         {
             self.inline(content[task.map_or(0, |t| t.1)..].trim_ascii());
         } else {
@@ -538,7 +552,7 @@ impl Converter<'_> {
             // the definition dry run needs no suppression here: it latches
             // `scanned`, so it runs once per document, and `consumed` is the
             // enclosing document line, behind everything this item holds
-            self.line_shared = true;
+            self.task.line_shared = true;
             match task {
                 // the text after the checkbox is paragraph text, whatever it
                 // looks like: a marker byte keeps it from being read as a block

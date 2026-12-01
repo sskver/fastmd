@@ -15,7 +15,7 @@ impl Converter<'_> {
     pub(crate) fn blocks(&mut self, src: &[u8]) {
         let n = src.len();
         let mut pos = 0;
-        let shared_first = std::mem::take(&mut self.line_shared);
+        let shared_first = std::mem::take(&mut self.task.line_shared);
         // only the document itself maps line positions to document positions:
         // nested calls work on a synthesized buffer (a blockquote's stripped
         // lines, a list item's dedented copy) whose offsets mean nothing to the
@@ -80,7 +80,7 @@ impl Converter<'_> {
             if self.depth < MAX_DEPTH {
                 if let Some((ordered, marker_len, content_off, delim)) = list_marker(rest) {
                     let ci = item_col(indent, self.base, rest, marker_len, content_off);
-                    self.list_shared = shared_first && ls == 0;
+                    self.task.list_shared = shared_first && ls == 0;
                     self.list(src, &mut pos, indent, rest, ordered, delim, ci);
                     continue;
                 }
@@ -100,7 +100,7 @@ impl Converter<'_> {
                 // first; a candidate it rejects (whitespace, empty, over-long
                 // label) still gets its chance as a link definition
                 let mut consumed = false;
-                if self.footnotes && rest.get(1) == Some(&b'^') && self.depth < MAX_DEPTH {
+                if self.opt.footnotes && rest.get(1) == Some(&b'^') && self.depth < MAX_DEPTH {
                     if let Some(end) = self.footnote_def(src, ls) {
                         pos = end;
                         // a footnote definition is a container, not a
@@ -320,7 +320,7 @@ impl Converter<'_> {
             } else if last_was_para
                 && (i2 >= 4
                     || (!starts_block(&l2[k2..])
-                        && !(self.footnotes
+                        && !(self.opt.footnotes
                             && footnotes::fn_def_label(&l2[k2..]).is_some())))
             {
                 // lazy continuation: plain text keeps the quote open
@@ -371,13 +371,13 @@ impl Converter<'_> {
         // space after it): the buffer starts that far into the line
         let base = self.base;
         self.base = base + indent + 1 + usize::from(matches!(rest.get(1), Some(b' ' | b'\t')));
-        self.in_quote += 1;
+        self.task.in_quote += 1;
         let content: &[u8] = match borrowed {
             Some(a) => &src[a..a + text_len + 1],
             None => &buf[mark..end],
         };
         self.blocks(content);
-        self.in_quote -= 1;
+        self.task.in_quote -= 1;
         self.base = base;
         self.depth -= 1;
         self.in_tight = tight;
@@ -441,7 +441,7 @@ impl Converter<'_> {
                 }
                 // a footnote definition interrupts a paragraph (cmark-gfm);
                 // a link definition may not
-                if self.footnotes
+                if self.opt.footnotes
                     && self.depth < MAX_DEPTH
                     && footnotes::fn_def_label(rest).is_some()
                 {
@@ -458,7 +458,7 @@ impl Converter<'_> {
                 if starts_block(rest) {
                     break;
                 }
-                if self.tables {
+                if self.opt.tables {
                     if let Some(hs) = self.table_header(mark, rest) {
                         *pos = if le < n { le + 1 } else { le };
                         table_hs = hs;

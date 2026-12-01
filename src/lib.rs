@@ -98,13 +98,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     } else {
         bytes
     };
-    let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body);
-    c.tables = opt.tables;
-    c.tasklists = opt.tasklists;
-    c.safe = opt.safe;
-    c.footnotes = opt.footnotes;
-    c.autolinks = opt.autolinks;
-    c.single_tilde = opt.single_tilde;
+    let mut c = Converter::new(src.len() + src.len() / 2, refs::Map::default(), body, *opt);
     // the dry run that finds later definitions is lazy: it only runs if
     // blocks() meets a reference it cannot resolve from definitions it has
     // already consumed
@@ -206,38 +200,17 @@ struct Converter<'a> {
     normbuf: Vec<u8>,
     /// inside a tight list item: paragraphs render without <p> wrappers
     in_tight: bool,
-    /// GFM tables are on
-    tables: bool,
-    /// GFM task list items are on
-    tasklists: bool,
-    /// GFM extended autolinks are on
-    autolinks: bool,
-    /// one-tilde strikethrough, with cmark-gfm's rules for runs of tildes
-    single_tilde: bool,
-    /// inside the children of a link being written
-    in_link: u32,
-    /// the inline text being written has an `@` in it, or an `&` that may spell
-    /// one as an entity, so it may hold an email
-    has_at: bool,
-    /// where the scanner has to stop for a possible extended autolink
-    trig: autolink::Trig,
-    /// GFM footnotes are on
-    footnotes: bool,
+    /// the extensions and output mode that are switched on
+    opt: Options,
+    /// extended autolink state, touched only when `opt.autolinks` is on
+    al: autolink::State,
     /// footnote definitions, references and numbering; allocated only when
     /// the extension is on
     fns: Option<Box<footnotes::Fns>>,
-    /// safe output: no raw HTML, no dangerous URLs
-    safe: bool,
-    /// the first line of the buffer blocks() is about to parse is the same
-    /// source line as an enclosing item's marker (cmark-gfm gives no checkbox to
-    /// an item that opens there: `- - [ ] x`)
-    line_shared: bool,
+    /// where task list items may appear, for cmark-gfm's rules about them
+    task: lists::TaskCtx,
     /// a lazy marker byte was pushed into some buffer, so the output may hold one
     lazy_used: bool,
-    /// the list blocks() is about to start opens on such a line
-    list_shared: bool,
-    /// blockquote nesting depth (cmark-gfm applies no task lists inside one)
-    in_quote: u32,
     /// alignments of the delimiter row of the table being started
     table_aligns: Vec<u8>,
     /// link reference definitions, collected as they are consumed;
@@ -269,7 +242,7 @@ struct Converter<'a> {
 const MAX_DEPTH: u32 = 1000;
 
 impl<'a> Converter<'a> {
-    fn new(cap: usize, refs: refs::Map, doc: &'a [u8]) -> Self {
+    fn new(cap: usize, refs: refs::Map, doc: &'a [u8], opt: Options) -> Self {
         Converter {
             out: String::with_capacity(cap),
             scratch: Vec::new(),
@@ -284,20 +257,11 @@ impl<'a> Converter<'a> {
             matchbuf: Vec::new(),
             normbuf: Vec::new(),
             in_tight: false,
-            tables: false,
-            tasklists: false,
-            footnotes: false,
-            autolinks: false,
-            single_tilde: false,
-            in_link: 0,
-            has_at: false,
-            trig: autolink::Trig::none(),
+            opt,
+            al: autolink::State::new(),
             fns: None,
-            safe: false,
-            in_quote: 0,
-            line_shared: false,
+            task: lists::TaskCtx::default(),
             lazy_used: false,
-            list_shared: false,
             table_aligns: Vec::new(),
             refs,
             doc,

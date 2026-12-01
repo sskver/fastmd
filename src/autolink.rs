@@ -216,6 +216,23 @@ pub(crate) fn url(t: &[u8], i: usize, ts: usize) -> Option<(usize, usize)> {
     (le > 0).then_some((i - rw, i + le))
 }
 
+/// the autolink state a converter carries between inline spans
+pub(crate) struct State {
+    /// where the scanner has to stop for a possible extended autolink
+    pub(crate) trig: Trig,
+    /// the inline text being written has an `@` in it, or an `&` that may spell
+    /// one as an entity, so it may hold an email
+    pub(crate) has_at: bool,
+    /// inside the children of a link being written
+    pub(crate) in_link: u32,
+}
+
+impl State {
+    pub(crate) fn new() -> State {
+        State { trig: Trig::none(), has_at: false, in_link: 0 }
+    }
+}
+
 /// where the scanner has to stop for a possible link: the next `www.` and the
 /// next `://`. both are found lazily and only move forward, so a document pays
 /// for one pass over the text in all

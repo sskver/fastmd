@@ -23,7 +23,7 @@ pub(super) fn has_trailing_space_nl(t: &[u8]) -> bool {
 
 impl Converter<'_> {
     pub(crate) fn inline(&mut self, t: &[u8]) {
-        if self.autolinks {
+        if self.opt.autolinks {
             self.inline_al(t);
         } else {
             self.inline_body::<false>(t);
@@ -47,10 +47,10 @@ impl Converter<'_> {
         let plain =
             simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
         if AL {
-            self.trig.sweep(t);
-            self.has_at = self.trig.at;
+            self.al.trig.sweep(t);
+            self.al.has_at = self.al.trig.at;
         }
-        if plain && !(AL && self.trig.any(t.len())) {
+        if plain && !(AL && self.al.trig.any(t.len())) {
             escape_html_to(t, &mut self.out, ESC_INLINE);
             return;
         }
@@ -85,7 +85,7 @@ impl Converter<'_> {
         self.dead_upto = 0;
         let mut ts = 0; // text run start
         let al = AL;
-        let mut trig = self.trig;
+        let mut trig = self.al.trig;
         let mut i = simd_find(t, 0, SCAN_SET);
         if al {
             i = trig.stop(t, 0, i);
@@ -151,7 +151,7 @@ impl Converter<'_> {
                     let k = run_len(t, i, c);
                     // one-tilde mode (cmark-gfm): a run of three or more is plain text; otherwise a
                     // single tilde cannot form anything
-                    if c == b'~' && if self.single_tilde { k > 2 } else { k < 2 } {
+                    if c == b'~' && if self.opt.single_tilde { k > 2 } else { k < 2 } {
                         i += k;
                         let j = simd_find(t, i, SCAN_SET);
                         i = if al { trig.stop(t, i, j) } else { j };
@@ -160,7 +160,7 @@ impl Converter<'_> {
                     if i > ts {
                         out.push(N::new(Kind::Text, ts, i));
                     }
-                    push_delim_run(t, out, i, c, k, self.single_tilde);
+                    push_delim_run(t, out, i, c, k, self.opt.single_tilde);
                     saw_emph = true;
                     i += k;
                     ts = i;
@@ -169,7 +169,7 @@ impl Converter<'_> {
                     // before `[^` the bang is plain text (cmark-gfm), whatever the label turns
                     // out to be: the `[` that follows is a footnote reference, a link or
                     // literal text exactly as it would be on its own, never an image
-                    if self.footnotes && t.get(i + 2) == Some(&b'^') && !(i > 0 && t[i - 1] == b'\\') {
+                    if self.opt.footnotes && t.get(i + 2) == Some(&b'^') && !(i > 0 && t[i - 1] == b'\\') {
                         i += 1;
                     } else {
                         let esc = i > 0 && t[i - 1] == b'\\';
@@ -192,7 +192,7 @@ impl Converter<'_> {
                     // resolves against the definition map and emits its sup
                     // markup; anything else (bad label, `](`, unknown label)
                     // falls through to the link machinery
-                    let fr = if self.footnotes && t.get(i + 1) == Some(&b'^') {
+                    let fr = if self.opt.footnotes && t.get(i + 1) == Some(&b'^') {
                         self.footnote_ref(t, i)
                     } else {
                         crate::footnotes::FnScan::NotCandidate

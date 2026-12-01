@@ -127,13 +127,9 @@ impl Converter<'_> {
     /// pass will consume, in document order
     pub(crate) fn collect_defs(&mut self) {
         let doc = &self.doc[self.consumed..];
-        let mut c = Converter::new(0, refs::Map::default(), doc);
+        let mut c = Converter::new(0, refs::Map::default(), doc, self.opt);
         c.collect = true;
         c.scanned = true;
-        c.tables = self.tables;
-        c.tasklists = self.tasklists;
-        c.safe = self.safe;
-        c.footnotes = self.footnotes;
         c.blocks(doc);
         for (k, v) in c.refs {
             self.refs.entry(k).or_insert(v);

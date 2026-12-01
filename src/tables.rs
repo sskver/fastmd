@@ -163,7 +163,7 @@ impl Converter<'_> {
     /// text: no lazy continuation may follow them
     #[inline]
     pub(crate) fn para_state(&self, content: &[u8], prev: &[u8], open: bool, in_table: &mut u8) -> bool {
-        if self.tables {
+        if self.opt.tables {
             let (ind, k) = lead(content);
             if *in_table != NO_TABLE {
                 let rest = &content[k.min(content.len())..];
@@ -222,7 +222,7 @@ impl Converter<'_> {
             if line[0] == LAZY
                 || starts_block(rest)
                 || (rest[0] == b'<' && html::starts_html_block(rest))
-                || (self.footnotes && footnotes::fn_def_label(rest).is_some())
+                || (self.opt.footnotes && footnotes::fn_def_label(rest).is_some())
             {
                 break;
             }

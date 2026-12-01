@@ -31,7 +31,7 @@ impl Converter<'_> {
             }
             // extended autolinks: emails are found in merged runs of plain
             // text, outside link labels
-            if AL && self.has_at && self.in_link == 0 && is_run_node(&nodes[i]) {
+            if AL && self.al.has_at && self.al.in_link == 0 && is_run_node(&nodes[i]) {
                 i = self.emit_run(t, nodes, i, hi);
                 continue;
             }
@@ -69,7 +69,7 @@ impl Converter<'_> {
                 }
                 Kind::Html => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
-                    if self.safe {
+                    if self.opt.safe {
                         self.out.push_str("<!-- raw HTML omitted -->");
                     } else {
                         self.out
@@ -83,7 +83,7 @@ impl Converter<'_> {
                     if !has_uri_scheme(inner) {
                         self.out.push_str("mailto:");
                     }
-                    if !(self.safe && is_dangerous_url(inner)) {
+                    if !(self.opt.safe && is_dangerous_url(inner)) {
                         encode_dest(&mut self.out, inner);
                     }
                     self.out.push_str("\">");
@@ -100,7 +100,7 @@ impl Converter<'_> {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
                     self.out.push_str("<a href=\"");
-                    if !(self.safe && is_dangerous_url(&p.dest)) {
+                    if !(self.opt.safe && is_dangerous_url(&p.dest)) {
                         encode_dest(&mut self.out, &p.dest);
                     }
                     self.out.push('"');
@@ -109,11 +109,11 @@ impl Converter<'_> {
                     }
                     self.out.push('>');
                     if AL {
-                        self.in_link += 1;
+                        self.al.in_link += 1;
                     }
                     self.emit::<AL>(t, &mut *nodes, ms, i + 1, ce, depth + 1);
                     if AL {
-                        self.in_link -= 1;
+                        self.al.in_link -= 1;
                     }
                     self.out.push_str("</a>");
                     self.reclaim(p);
@@ -124,7 +124,7 @@ impl Converter<'_> {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
                     self.out.push_str("<img src=\"");
-                    if !(self.safe && is_dangerous_url(&p.dest)) {
+                    if !(self.opt.safe && is_dangerous_url(&p.dest)) {
                         encode_dest(&mut self.out, &p.dest);
                     }
                     self.out.push_str("\" alt=\"");
