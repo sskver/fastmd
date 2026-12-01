@@ -265,12 +265,12 @@ code. a size cap and a timeout are still sensible for untrusted input.
 
 the crate is not `forbid(unsafe)`; there are fifteen sites, each local:
 
-- `from_utf8_unchecked` in `inline.rs` (x5), `html.rs`, `entities.rs` and
+- `from_utf8_unchecked` in `inline/` (x5), `html.rs`, `entities.rs` and
   `lib.rs`: every slice is split at an ASCII boundary byte, so the UTF-8
   invariant holds by construction. the one in `lib.rs` runs on the finished
   output only if the internal lazy marker byte (0xFF, never valid UTF-8) got
   into it, after that byte is removed.
-- SSE2 intrinsics in the byte-scan helpers of `inline.rs` (`simd_find`,
+- SSE2 intrinsics in the byte-scan helpers of `inline/simd.rs` (`simd_find`,
   `simd_find_not` and `simd_find_stop`). all three have an exhaustive
   boundary test against the obvious byte loop, at every length, hit
   position and start offset around the 16-byte block edges, and for
