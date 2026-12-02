@@ -48,6 +48,10 @@ Options:
 
 A full run spawns cmark and fastmd about 44,000 times each, plus 44,000 more base runs when a base commit is given. That takes minutes.
 
+## 2b. Tab and non-ASCII fuzz: `review/utf8fuzz.sh`
+
+Random lines made of tabs, container markers and multibyte characters, converted in plain, `--gfm` and `--safe` mode. **Pass** means every output is valid UTF-8 and nothing crashes. This is the check that catches a block offset landing inside a character. Options: `FUZZ_N`, `FUZZ_SEEDS`. `DEBUG=1` runs a debug build, where `render.rs` asserts that every block line starts and ends on a character boundary.
+
 ## 3. Pathological inputs: `review/patho.sh`
 
 This covers every slow or crashing shape found so far. Each shape is converted by the CLI in a subprocess on the normal 8 MB main-thread stack. The recursion shapes run a second time with a 2 MB stack, the size of a typical worker thread.
