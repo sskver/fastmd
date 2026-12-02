@@ -293,13 +293,33 @@ impl Converter {
         if n.fenced {
             if n.l0 < n.l1 {
                 let l = d.lines[first];
-                let info = line_text(src, &l).trim_ascii();
-                let lang = info.iter().position(|&b| b == b' ' || b == b'\t').map(|i| &info[..i]).unwrap_or(info);
-                if !lang.is_empty() {
-                    self.normbuf.clear();
-                    refs::unescape_into(lang, &mut self.normbuf);
+                // cmark's order: decode character references, trim, strip backslash escapes, and only
+                // then take the first word, so `a&#32;b` is the word `a`
+                let mut dec = std::mem::take(&mut self.scratch);
+                dec.clear();
+                let raw = line_text(src, &l);
+                let mut k = 0;
+                while k < raw.len() {
+                    if raw[k] == b'&' {
+                        if let Some((used, d)) = entities::try_entity(&raw[k..]) {
+                            dec.extend_from_slice(d.bytes());
+                            k += used;
+                            continue;
+                        }
+                    }
+                    dec.push(raw[k]);
+                    k += 1;
+                }
+                self.normbuf.clear();
+                let is_ws = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+                let a = dec.iter().position(|b| !is_ws(b)).unwrap_or(dec.len());
+                let z = dec.iter().rposition(|b| !is_ws(b)).map_or(a, |p| p + 1);
+                refs::unescape_into(&dec[a..z], &mut self.normbuf);
+                let end = self.normbuf.iter().position(is_ws).unwrap_or(self.normbuf.len());
+                self.scratch = dec;
+                if end > 0 {
                     self.out.push_str(" class=\"language-");
-                    escape_html_to(&self.normbuf, &mut self.out, Esc::Entities);
+                    escape_html_to(&self.normbuf[..end], &mut self.out, Esc::Raw);
                     self.out.push('"');
                 }
             }

@@ -1506,3 +1506,12 @@ fn no_space_between_definition_label_and_colon() {
     check("[x] :/u\n\n[x]\n", "<p>[x] :/u</p>\n<p>[x]</p>\n");
     check("- [x] foo\nbar\n", "<ul>\n<li>[x] foo\nbar</li>\n</ul>\n");
 }
+
+#[test]
+fn fence_info_word_is_taken_after_decoding() {
+    // cmark decodes character references and escapes first, then cuts at the first whitespace
+    check("```a&#32;b\nx\n```\n", "<pre><code class=\"language-a\">x\n</code></pre>\n");
+    check("``` &#32;a b\nx\n```\n", "<pre><code class=\"language-a\">x\n</code></pre>\n");
+    check("```a&amp;b c\nx\n```\n", "<pre><code class=\"language-a&amp;b\">x\n</code></pre>\n");
+    check("```\u{b}js\nx\n```\n", "<pre><code class=\"language-js\">x\n</code></pre>\n");
+}
