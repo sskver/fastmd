@@ -20,7 +20,7 @@ impl Converter {
                 continue;
             }
             let l = d.lines[n.l0 as usize];
-            let label = &src[l.s as usize..l.e as usize];
+            let label = line_text(src, &l);
             let key = refs::normalize(label);
             if !fns.defs.contains_key(&key) {
                 let mut clean = String::new();
@@ -65,7 +65,7 @@ impl Converter {
     /// references inside it are numbered where cmark-gfm numbers them
     fn render_footnote_def(&mut self, src: &[u8], d: &Doc, n: &Node, id: u32) {
         let l = d.lines[n.l0 as usize];
-        let label = &src[l.s as usize..l.e as usize];
+        let label = line_text(src, &l);
         let key = refs::normalize(label);
         let saved = std::mem::take(&mut self.out);
         self.render_children(src, d, id);
@@ -148,7 +148,7 @@ impl Converter {
                 self.tcol += 1;
                 if n.l0 < n.l1 {
                     let l = d.lines[n.l0 as usize];
-                    let cell = &src[l.s as usize..l.e as usize];
+                    let cell = line_text(src, &l);
                     if cell.contains(&b'|') {
                         let mut text = std::mem::take(&mut self.normbuf);
                         text.clear();
@@ -212,7 +212,7 @@ impl Converter {
                         self.out.push(' ');
                     }
                     // SAFETY: the input is a &str and a line ends at a newline
-                    self.out.push_str(unsafe { std::str::from_utf8_unchecked(&src[l.s as usize..l.e as usize]) });
+                    self.out.push_str(unsafe { std::str::from_utf8_unchecked(line_text(src, &l)) });
                     self.out.push('\n');
                 }
             }
@@ -255,7 +255,7 @@ impl Converter {
         let ls = &d.lines[n.l0 as usize..n.l1 as usize];
         if ls.len() == 1 && n.ext != 1 {
             let l = ls[0];
-            let t = src[l.s as usize..l.e as usize].trim_ascii_end();
+            let t = line_text(src, &l).trim_ascii_end();
             self.inline(t);
             return;
         }
@@ -265,7 +265,7 @@ impl Converter {
             if k > 0 {
                 buf.push(b'\n');
             }
-            buf.extend_from_slice(&src[l.s as usize..l.e as usize]);
+            buf.extend_from_slice(line_text(src, &l));
         }
         let t = buf.trim_ascii_end();
         if n.kind == K::Para && n.ext == 1 {
@@ -293,7 +293,7 @@ impl Converter {
         if n.fenced {
             if n.l0 < n.l1 {
                 let l = d.lines[first];
-                let info = src[l.s as usize..l.e as usize].trim_ascii();
+                let info = line_text(src, &l).trim_ascii();
                 let lang = info.iter().position(|&b| b == b' ' || b == b'\t').map(|i| &info[..i]).unwrap_or(info);
                 if !lang.is_empty() {
                     self.normbuf.clear();
@@ -310,9 +310,20 @@ impl Converter {
             for _ in 0..l.pad {
                 self.out.push(' ');
             }
-            escape_html_to(&src[l.s as usize..l.e as usize], &mut self.out, Esc::Raw);
+            escape_html_to(line_text(src, &l), &mut self.out, Esc::Raw);
             self.out.push('\n');
         }
         self.out.push_str("</code></pre>\n");
     }
+}
+
+/// the text of one block line. every consumer of these bytes treats them as UTF-8 (the inline pass
+/// and the html writers skip the check), so a range that starts or ends inside a character is a
+/// bug in the block parser: a debug build says so here instead of emitting invalid output
+#[inline]
+fn line_text<'a>(src: &'a [u8], l: &Line) -> &'a [u8] {
+    let (s, e) = (l.s as usize, l.e as usize);
+    debug_assert!(s >= src.len() || src[s] & 0xC0 != 0x80, "line starts inside a character");
+    debug_assert!(e >= src.len() || src[e] & 0xC0 != 0x80, "line ends inside a character");
+    &src[s..e]
 }
