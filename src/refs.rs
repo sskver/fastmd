@@ -163,9 +163,6 @@ pub(crate) fn parse_def_at(src: &[u8], start: usize) -> Option<(Vec<u8>, Def, us
         return None; // blank label
     }
     i = lend + 1;
-    while i < n && (src[i] == b' ' || src[i] == b'\t') {
-        i += 1;
-    }
     if src.get(i) != Some(&b':') {
         return None;
     }
@@ -333,13 +330,8 @@ pub(crate) fn parse_dest(s: &[u8]) -> Option<&[u8]> {
 /// strip backslash escapes (a backslash before ASCII punctuation is
 /// removed), writing into `out`
 pub(crate) fn unescape_into(s: &[u8], out: &mut Vec<u8>) {
-    // a lazy-continuation marker on a definition line is not content
     let mut i = 0;
     while i < s.len() {
-        if s[i] == super::LAZY {
-            i += 1;
-            continue;
-        }
         if s[i] == b'\\' && i + 1 < s.len() && super::inline::is_ascii_punct(s[i + 1]) {
             i += 1;
         }

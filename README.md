@@ -8,19 +8,19 @@ i compared it with pulldown-cmark, since that's the rust one everyone uses (`car
 
 | in-process      | fastmd | pulldown-cmark | speedup |
 |-----------------|--------|----------------|---------|
-| posts (44 KB)   | ~23us  | ~57us          | 2.4x    |
-| readme (3 KB)   | ~4.0us | ~7.5us         | 1.9x    |
-| spec (205 KB)   | ~440us | ~570us         | 1.3x    |
+| posts (44 KB)   | ~24us  | ~56us          | 2.3x    |
+| readme (3 KB)   | ~4.2us | ~7.4us         | 1.7x    |
+| spec (205 KB)   | ~380us | ~560us         | 1.5x    |
 
-the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the 2.4x.
+the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the 2.3x.
 
 on the command line it's ahead of the other converters people reach for. same machine, each corpus repeated 60 times through each tool's CLI, process start and I/O included, best of 5 (`scripts/bench.sh scripts/cbench.sh`):
 
 | on the command line | fastmd | md4c   | cmark  | comrak |
 |---------------------|--------|--------|--------|--------|
-| spec (12 MB)        | 40ms   | 54ms   | 112ms  | 132ms  |
-| posts (2.6 MB)      | 6.0ms  | 8.2ms  | 15ms   | 16ms   |
-| readme (187 KB)     | 2.8ms  | 3.0ms  | 3.8ms  | 4.6ms  |
+| spec (12 MB)        | 38ms   | 54ms   | 112ms  | 130ms  |
+| posts (2.6 MB)      | 5.9ms  | 7.4ms  | 15ms   | 15ms   |
+| readme (187 KB)     | 2.3ms  | 2.4ms  | 3.4ms  | 4.0ms  |
 
 comrak runs with `--unsafe --syntax-highlighting none`, so it does the same job as the others (its cli highlights code blocks by default, which costs it a lot more).
 
@@ -48,7 +48,7 @@ by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task list
 
 ## how i tested it
 
-mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists, autolinks and one tilde strikethrough are checked the same way against cmark-gfm (99.9% or better on tens of thousands of generated documents, and 100% on the structured ones), and footnotes at 97 to 98% on deliberately nasty label soup (empty labels, labels with newlines and so on). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
+mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists, autolinks and one tilde strikethrough are checked the same way against cmark-gfm (99.9% or better on tens of thousands of generated documents, and 100% on the structured ones), and footnotes at 99.5% or better on deliberately nasty label soup (empty labels, labels with newlines and so on). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
 
 ## more
 

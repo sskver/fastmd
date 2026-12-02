@@ -4,11 +4,21 @@ the short version is in the [README](../README.md). this is the long one.
 
 ## design
 
-two stages, no AST:
+three stages:
 
-- a line based block scanner dispatches each line to a handler (code,
-  heading, quote, list, html block, reference definition, paragraph) and
-  writes block markup straight into one output String
+- a block parser that follows cmark's algorithm line by line (`src/doc/`).
+  every line is matched against the stack of open containers (quote prefix,
+  item indent), may open new blocks, and then its text is added to the
+  innermost leaf. the result is a flat arena of nodes (`Vec<Node>`, linked by
+  index) plus a `Vec<Line>` of byte ranges into the source: a leaf block keeps
+  ranges, not copies, so nesting depth costs nothing per level. link
+  reference definitions are consumed when their paragraph closes, so every
+  definition in the document is known before the first inline is rendered
+- a walk over the tree (`src/render.rs`) that writes the block markup into one
+  output String, following cmark's html renderer. the walk is iterative (a
+  node has parent, first child and next links), so container depth needs no
+  stack (a footnote definition renders into a buffer of its own through one
+  recursive call, bounded by `MAX_DEPTH`)
 - an inline pass per text span: SSE2 scans jump between interesting bytes,
   a delimiter stack resolves emphasis, a bracket stack resolves links,
   then nodes emit directly into the output. the node array is append-only:
@@ -24,21 +34,23 @@ the next `<` (neither autolink form may contain one), and a resolved link
 deactivates earlier link openers from a watermark instead of from the
 bottom of the stack.
 
-containers recurse through reused scratch buffers. per document the
-steady-state allocations are the output String, the input copy when it
-contains `\r` or NUL, the reference map when the
-document has link definitions, and growth of the reused buffers; link
+per document the steady-state allocations are the output String, the input
+copy when it contains `\r` or NUL, the reference map when the document has
+link definitions, and growth of the reused buffers (the node and line arrays
+are kept in a thread local pool between documents); link
 payloads (dest/title) come from a pool that recycles its boxes, and text
 runs, delimiter runs and emphasis matches allocate nothing.
 
-reference definitions can come after their use, so the first reference the
-block stage cannot resolve triggers a dry run of the block parser over the
-rest of the document with the inline work switched off (and the output of
-code and html blocks skipped). it uses the same code as the real pass, so
-the definitions it finds are exactly the ones the real pass would consume;
-an earlier version re-read the block structure with a separate heuristic
-scan, which was where most review bugs lived. documents whose references
-all come after their definitions never pay for the dry run.
+a few lines at the top level skip the container walk: an empty line, a line
+of plain prose that cannot start anything, a line inside an unindented
+top-level fence, and a one line ATX heading. they are the same result as the
+general path, only without looking at containers that are not there.
+
+the gfm extensions are hooks into the same algorithm, the way cmark-gfm has
+them (`src/doc/gfm.rs`): one hook can open a block from a line the core did
+not claim (a table header under a paragraph, a table row, a task box, a
+footnote definition), and one says whether an open extension block continues
+on a line. a new block syntax is one more arm there.
 
 ## output policy
 
@@ -118,7 +130,7 @@ extensions below, rendered like cmark-gfm 0.29:
 
 `review/fuzzgfm.sh` compares all three with cmark-gfm on generated inputs
 (`GFM_EXT=table,tasklist,footnotes,autolink,strikethrough` turns everything on both sides): 99.97%
-agreement on 24000 for the table and task list generators, and 97.8% / 97.3%
+agreement on 24000 for the table and task list generators, and 99.6% / 99.5%
 on 4000+4000 inputs from the two footnote generators, which are deliberately
 adversarial (empty labels, labels with backslashes, brackets or newlines,
 definitions adjacent to table delimiter rows). the structured sets stay at
@@ -151,6 +163,9 @@ instead of a crash:
   delimiters *inside* a chain deeper than 1000 stay literal, where cmark
   resolves them.
 - link labels are capped at 1000 bytes, the same limit cmark enforces.
+- the block parser keeps its offsets as `u32`, so the input must be under 4 GiB
+  (after CRLF and NUL normalization, which can make it larger): `to_html_opt`
+  panics beyond that, it does not wrap.
 - byte offsets inside the inline pass are `u32`, so a single inline span
   (paragraph text, list item content) must stay under 4 GiB.
 
@@ -172,7 +187,7 @@ instead of a crash:
   generators are compared with cmark's default safe output.
 - against cmark-gfm 0.29: `review/fuzzgfm.sh` (tables, task lists and
   footnotes) agrees on 99.97% of 24000 generated inputs for tables and task
-  lists, and 97.8% / 97.3% on 8000 inputs from the two adversarial footnote
+  lists, and 99.6% / 99.5% on 8000 inputs from the two adversarial footnote
   generators. inputs where plain fastmd already differs from plain cmark-gfm
   are skipped, because cmark-gfm follows the older 0.29 spec. known
   differences: see the GFM extensions section above.
@@ -189,12 +204,12 @@ three runs within 0.5% of each other; expect more drift on a busy machine):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~440us | ~570us         | 1.3x    |
-| readme (3 KB) | ~4.0us | ~7.5us         | 1.9x    |
-| posts (44 KB) | ~23us  | ~57us          | 2.4x    |
+| spec (205 KB) | ~380us | ~560us         | 1.5x    |
+| readme (3 KB) | ~4.2us | ~7.4us         | 1.7x    |
+| posts (44 KB) | ~24us  | ~56us          | 2.3x    |
 
 the spec corpus is the worst case: entity dense, reference dense, html
-block dense. ordinary prose runs closer to 2.4x. the command line numbers
+block dense. ordinary prose runs closer to 2.3x. the command line numbers
 in the table at the top come from `scripts/cbench.sh`: the corpus repeated
 60 times through each tool's CLI (process start and I/O included, best of
 5, tools from nixpkgs, cmark in `--unsafe` mode to match fastmd's default).
@@ -240,21 +255,17 @@ x86-64 it uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise.
 
 | shape                   | growth for 2x input | note                          |
 |-------------------------|---------------------|-------------------------------|
-| indented list depth     | 4.7x                | cost grows with size x depth  |
-| marker list width       | 7.0x                | 625 KB takes 22 ms            |
+| indented list depth     | 4.0x                | cost grows with size x depth  |
+| marker list width       | 3.7x                | 625 KB takes 0.1 ms           |
 
-the two that are left are nesting. a list item or a quote is gathered into a
-buffer and parsed from there, so a line that sits d levels deep is looked at d
-times, and nothing nests deeper than 1000 levels. what used to make that
-expensive was copying: every level kept its own copy of the content for as long
-as it rendered, so 2.5 MB of nested `  - ` markers on one line took 2 GB and a
-second. an item or a quote that is a single line of the source is now parsed
-from the source itself, with no copy (13 MB and 170 ms for that input, 4 MB for
-a chain of 100000 quote markers). content that spans several lines is still
-copied per level: a megabyte of lines nested a thousand levels deep takes about
-330 MB and 200 ms, which is what a size cap on untrusted input is for. a long
-run of closing emphasis delimiters over many openers used to be quadratic too,
-and is linear now.
+the two that are left are nesting: every line is matched against each open
+container, so a line that sits d levels deep costs d steps, and nothing nests
+deeper than 1000 levels. that bound is what keeps "a deep list, then many empty
+lines" linear instead of quadratic in the line count (80000 nested items and 80000
+newlines take about half a second, the one shape that is still tens of times
+slower than pulldown-cmark). no level copies its content: leaf blocks are ranges
+into the source. a long run of closing emphasis delimiters over many openers
+used to be quadratic too, and is linear now.
 
 nothing aborts the process, and every shape above is pinned by
 `shapes_scale_linearly`, which caps each shape's growth and puts an
@@ -263,13 +274,16 @@ code. a size cap and a timeout are still sensible for untrusted input.
 
 ## unsafe code
 
-the crate is not `forbid(unsafe)`; there are fifteen sites, each local:
+the crate is not `forbid(unsafe)`; the sites are few and each is local:
 
-- `from_utf8_unchecked` in `inline/` (x5), `html.rs`, `entities.rs` and
-  `lib.rs`: every slice is split at an ASCII boundary byte, so the UTF-8
-  invariant holds by construction. the one in `lib.rs` runs on the finished
-  output only if the internal lazy marker byte (0xFF, never valid UTF-8) got
-  into it, after that byte is removed.
+- `from_utf8_unchecked` in `inline/`, `entities.rs` and `render.rs`: every
+  slice is split at an ASCII boundary byte, and every block line is a range
+  that starts and ends on a character boundary, so the UTF-8 invariant holds
+  by construction. the block ranges are the part that can break (a partly
+  consumed tab once made a line start inside a character), so debug builds
+  assert both ends of every line in `line_text` (`render.rs`), and
+  `review/utf8fuzz.sh` checks that the output is valid UTF-8 on tab-heavy and
+  non-ASCII input
 - SSE2 intrinsics in the byte-scan helpers of `inline/simd.rs` (`simd_find`,
   `simd_find_not` and `simd_find_stop`). all three have an exhaustive
   boundary test against the obvious byte loop, at every length, hit
@@ -295,6 +309,7 @@ review/run_cases.sh            # golden cases against cmark
 FUZZ_N=4000 review/fuzz.sh <base-commit>   # differential fuzz, lists inputs newly wrong
 GFM_EXT=table,tasklist,footnotes FUZZ_N=4000 review/fuzzgfm.sh  # extensions vs cmark-gfm
 review/patho.sh                # slow and crashing shapes
+review/utf8fuzz.sh            # tab and non-ASCII fuzz, valid UTF-8 output (DEBUG=1 for the assertions)
 cargo bench --bench convert    # vs pulldown-cmark
 scripts/bench.sh cargo bench --bench convert   # same, on quiet cores (see below)
 scripts/bench.sh nix shell nixpkgs#md4c nixpkgs#cmark nixpkgs#comrak nixpkgs#python3 -c scripts/cbench.sh   # the cli table

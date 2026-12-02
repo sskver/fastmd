@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # adversarial footnote battery: generate inputs that probe the seams of the
-# footnote code (gather loop, backref splice, depth cap, dry-run-from-inside-
-# a-body, label caps, per-candidate scan bounds), then run every one through
+# footnote code (definition containers, backref splice, depth cap, forward refs,
+# label caps, per-candidate scan bounds), then run every one through
 # the DEBUG binary - overflow checks and debug_assert! catch what release
 # wraps silently. this battery is what found the quadratic label scan and the
 # cap asymmetry (refs cap at 1000, definitions do not) during the 0.2.0 work.

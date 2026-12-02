@@ -1,0 +1,349 @@
+//! html output from the block tree
+
+use super::doc::*;
+use super::*;
+
+impl Converter {
+    pub(crate) fn render_doc(&mut self, src: &[u8], d: &Doc) {
+        if d.has_fn {
+            self.register_footnotes(src, d);
+        }
+        self.render_children(src, d, ROOT);
+    }
+
+    /// every footnote definition is known before the first reference is rendered: a note may be
+    /// cited above its definition. the first definition of a label owns it
+    fn register_footnotes(&mut self, src: &[u8], d: &Doc) {
+        let fns = self.fns.get_or_insert_with(|| Box::new(footnotes::Fns::new()));
+        for n in &d.nodes {
+            if n.kind != K::FnDef {
+                continue;
+            }
+            let l = d.lines[n.l0 as usize];
+            let label = line_text(src, &l);
+            let key = refs::normalize(label);
+            if !fns.defs.contains_key(&key) {
+                let mut clean = String::new();
+                inline::encode_dest(&mut clean, label);
+                fns.defs.insert(key, fns.list.len());
+                fns.list.push(footnotes::FnDef { clean, body: String::new(), splice: 0, rendered: false, number: 0, occ: 0 });
+            }
+        }
+    }
+
+    /// the children of `top`, and what is below them
+    fn render_children(&mut self, src: &[u8], d: &Doc, top: u32) {
+        let mut i = d.nodes[top as usize].first_child;
+        if i == NIL {
+            return;
+        }
+        'outer: loop {
+            self.enter(src, d, i);
+            let n = &d.nodes[i as usize];
+            if matches!(n.kind, K::Quote | K::List | K::Item | K::Table | K::Row) && n.first_child != NIL {
+                i = n.first_child;
+                continue;
+            }
+            loop {
+                if matches!(d.nodes[i as usize].kind, K::Quote | K::List | K::Item | K::Table | K::Row) {
+                    self.exit(d, i);
+                }
+                let n = &d.nodes[i as usize];
+                if n.next != NIL {
+                    i = n.next;
+                    continue 'outer;
+                }
+                i = n.parent;
+                if i == top {
+                    break 'outer;
+                }
+            }
+        }
+    }
+
+    /// a footnote definition renders into a buffer of its own, in document order, so that the
+    /// references inside it are numbered where cmark-gfm numbers them
+    fn render_footnote_def(&mut self, src: &[u8], d: &Doc, n: &Node, id: u32) {
+        let l = d.lines[n.l0 as usize];
+        let label = line_text(src, &l);
+        let key = refs::normalize(label);
+        let saved = std::mem::take(&mut self.out);
+        self.render_children(src, d, id);
+        let body = std::mem::replace(&mut self.out, saved);
+        let splice = match body.strip_suffix("</p>\n") {
+            Some(_) => body.rfind("</p>").unwrap(),
+            None => body.len(),
+        };
+        let fns = self.fns.get_or_insert_with(|| Box::new(footnotes::Fns::new()));
+        if let Some(idx) = fns.defs.get(&key).copied() {
+            let f = &mut fns.list[idx];
+            if !f.rendered {
+                f.body = body;
+                f.splice = splice;
+                f.rendered = true;
+            }
+        }
+    }
+
+    fn enter(&mut self, src: &[u8], d: &Doc, i: u32) {
+        let n = &d.nodes[i as usize];
+        match n.kind {
+            K::Quote => {
+                self.cr();
+                self.out.push_str("<blockquote>\n");
+            }
+            K::List => {
+                self.cr();
+                if n.ordered {
+                    if n.n0 == 1 {
+                        self.out.push_str("<ol>\n");
+                    } else {
+                        self.out.push_str("<ol start=\"");
+                        self.out.push_str(&n.n0.to_string());
+                        self.out.push_str("\">\n");
+                    }
+                } else {
+                    self.out.push_str("<ul>\n");
+                }
+            }
+            K::Item => {
+                self.cr();
+                self.out.push_str("<li>");
+                if n.ext > 0 {
+                    self.out.push_str(if n.ext == 2 {
+                        "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> "
+                    } else {
+                        "<input type=\"checkbox\" disabled=\"\" /> "
+                    });
+                }
+            }
+            K::Table => {
+                self.cr();
+                self.out.push_str("<table>");
+            }
+            K::Row => {
+                self.cr();
+                self.tcol = 0;
+                if n.ext == 1 {
+                    self.out.push_str("<thead>");
+                    self.cr();
+                } else if n.prev != NIL && d.nodes[n.prev as usize].kind == K::Row && d.nodes[n.prev as usize].ext == 1 {
+                    self.out.push_str("<tbody>");
+                    self.cr();
+                }
+                self.out.push_str("<tr>");
+            }
+            K::Cell => {
+                self.cr();
+                let row = &d.nodes[n.parent as usize];
+                let table = &d.nodes[row.parent as usize];
+                self.out.push_str(if row.ext == 1 { "<th" } else { "<td" });
+                match d.aligns[table.n1 as usize + self.tcol as usize] {
+                    b'l' => self.out.push_str(" align=\"left\""),
+                    b'c' => self.out.push_str(" align=\"center\""),
+                    b'r' => self.out.push_str(" align=\"right\""),
+                    _ => {}
+                }
+                self.out.push('>');
+                self.tcol += 1;
+                if n.l0 < n.l1 {
+                    let l = d.lines[n.l0 as usize];
+                    let cell = line_text(src, &l);
+                    if cell.contains(&b'|') {
+                        let mut text = std::mem::take(&mut self.normbuf);
+                        text.clear();
+                        let mut k = 0;
+                        while k < cell.len() {
+                            if cell[k] == b'\\' && cell.get(k + 1) == Some(&b'|') {
+                                k += 1;
+                            }
+                            text.push(cell[k]);
+                            k += 1;
+                        }
+                        self.inline(&text);
+                        self.normbuf = text;
+                    } else {
+                        self.inline(cell);
+                    }
+                }
+                self.out.push_str(if row.ext == 1 { "</th>" } else { "</td>" });
+            }
+            K::FnDef => self.render_footnote_def(src, d, n, i),
+            K::Para => {
+                let tight = {
+                    let p = &d.nodes[n.parent as usize];
+                    p.parent != NIL && {
+                        let g = &d.nodes[p.parent as usize];
+                        g.kind == K::List && g.tight
+                    }
+                };
+                if !tight {
+                    self.cr();
+                    self.out.push_str("<p>");
+                }
+                self.leaf_inline(src, d, n);
+                if !tight {
+                    self.out.push_str("</p>\n");
+                }
+            }
+            K::Heading => {
+                self.cr();
+                self.out.push_str("<h");
+                self.out.push((b'0' + n.n0 as u8) as char);
+                self.out.push('>');
+                self.leaf_inline(src, d, n);
+                self.out.push_str("</h");
+                self.out.push((b'0' + n.n0 as u8) as char);
+                self.out.push_str(">\n");
+            }
+            K::Thematic => {
+                self.cr();
+                self.out.push_str("<hr />\n");
+            }
+            K::Code => self.code_block(src, d, n),
+            K::Html => {
+                self.cr();
+                if self.opt.safe {
+                    self.out.push_str("<!-- raw HTML omitted -->\n");
+                    return;
+                }
+                for l in &d.lines[n.l0 as usize..n.l1 as usize] {
+                    for _ in 0..l.pad {
+                        self.out.push(' ');
+                    }
+                    // SAFETY: the input is a &str and a line ends at a newline
+                    self.out.push_str(unsafe { std::str::from_utf8_unchecked(line_text(src, l)) });
+                    self.out.push('\n');
+                }
+            }
+            K::Root => {}
+        }
+    }
+
+    fn exit(&mut self, d: &Doc, i: u32) {
+        match d.nodes[i as usize].kind {
+            K::Quote => {
+                self.cr();
+                self.out.push_str("</blockquote>\n");
+            }
+            K::List => self.out.push_str(if d.nodes[i as usize].ordered { "</ol>\n" } else { "</ul>\n" }),
+            K::Item => self.out.push_str("</li>\n"),
+            K::Row => {
+                self.cr();
+                self.out.push_str("</tr>");
+                if d.nodes[i as usize].ext == 1 {
+                    self.cr();
+                    self.out.push_str("</thead>");
+                }
+            }
+            K::Table => {
+                let last = &d.nodes[d.nodes[i as usize].last_child as usize];
+                if last.ext != 1 {
+                    self.cr();
+                    self.out.push_str("</tbody>");
+                    self.cr();
+                }
+                self.cr();
+                self.out.push_str("</table>");
+                self.cr();
+            }
+            _ => {}
+        }
+    }
+
+    fn leaf_inline(&mut self, src: &[u8], d: &Doc, n: &Node) {
+        let ls = &d.lines[n.l0 as usize..n.l1 as usize];
+        if ls.len() == 1 && n.ext != 1 {
+            let l = ls[0];
+            let t = line_text(src, &l).trim_ascii_end();
+            self.inline(t);
+            return;
+        }
+        let mut buf = std::mem::take(&mut self.scratch);
+        buf.clear();
+        for (k, l) in ls.iter().enumerate() {
+            if k > 0 {
+                buf.push(b'\n');
+            }
+            buf.extend_from_slice(line_text(src, l));
+        }
+        let t = buf.trim_ascii_end();
+        if n.kind == K::Para && n.ext == 1 {
+            // the lines cut off above a table header lose their escaped pipes
+            let mut un = Vec::with_capacity(t.len());
+            let mut k = 0;
+            while k < t.len() {
+                if t[k] == b'\\' && t.get(k + 1) == Some(&b'|') {
+                    k += 1;
+                }
+                un.push(t[k]);
+                k += 1;
+            }
+            self.inline(&un);
+        } else {
+            self.inline(t);
+        }
+        self.scratch = buf;
+    }
+
+    fn code_block(&mut self, src: &[u8], d: &Doc, n: &Node) {
+        self.cr();
+        self.out.push_str("<pre><code");
+        let mut first = n.l0 as usize;
+        if n.fenced {
+            if n.l0 < n.l1 {
+                let l = d.lines[first];
+                // cmark's order: decode character references, trim, strip backslash escapes, and only
+                // then take the first word, so `a&#32;b` is the word `a`
+                let mut dec = std::mem::take(&mut self.scratch);
+                dec.clear();
+                let raw = line_text(src, &l);
+                let mut k = 0;
+                while k < raw.len() {
+                    if raw[k] == b'&' {
+                        if let Some((used, d)) = entities::try_entity(&raw[k..]) {
+                            dec.extend_from_slice(d.bytes());
+                            k += used;
+                            continue;
+                        }
+                    }
+                    dec.push(raw[k]);
+                    k += 1;
+                }
+                self.normbuf.clear();
+                let is_ws = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
+                let a = dec.iter().position(|b| !is_ws(b)).unwrap_or(dec.len());
+                let z = dec.iter().rposition(|b| !is_ws(b)).map_or(a, |p| p + 1);
+                refs::unescape_into(&dec[a..z], &mut self.normbuf);
+                let end = self.normbuf.iter().position(is_ws).unwrap_or(self.normbuf.len());
+                self.scratch = dec;
+                if end > 0 {
+                    self.out.push_str(" class=\"language-");
+                    escape_html_to(&self.normbuf[..end], &mut self.out, Esc::Raw);
+                    self.out.push('"');
+                }
+            }
+            first += 1;
+        }
+        self.out.push('>');
+        for l in &d.lines[first.min(n.l1 as usize)..n.l1 as usize] {
+            for _ in 0..l.pad {
+                self.out.push(' ');
+            }
+            escape_html_to(line_text(src, l), &mut self.out, Esc::Raw);
+            self.out.push('\n');
+        }
+        self.out.push_str("</code></pre>\n");
+    }
+}
+
+/// the text of one block line. every consumer of these bytes treats them as UTF-8 (the inline pass
+/// and the html writers skip the check), so a range that starts or ends inside a character is a
+/// bug in the block parser: a debug build says so here instead of emitting invalid output
+#[inline]
+fn line_text<'a>(src: &'a [u8], l: &Line) -> &'a [u8] {
+    let (s, e) = (l.s as usize, l.e as usize);
+    debug_assert!(s >= src.len() || src[s] & 0xC0 != 0x80, "line starts inside a character");
+    debug_assert!(e >= src.len() || src[e] & 0xC0 != 0x80, "line ends inside a character");
+    &src[s..e]
+}

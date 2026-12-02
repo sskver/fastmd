@@ -1050,12 +1050,12 @@ fn shapes_scale_linearly() {
         // buffer through the scratch, and that allocator-bound work measures
         // 2.1-3.0x. the cap stays under the quadratic 4.0, since a cap sitting at
         // 4.0 is exactly the number it is meant to catch
-        ("deep list chain", |n| "- ".repeat(n) + "a", 2000, 3.5, 40000),
-        ("deep blockquote chain", |n| "> ".repeat(n) + "a", 4000, 3.8, 85000),
+        ("deep list chain", |n| "- ".repeat(n) + "a", 6000, 3.5, 40000),
+        ("deep blockquote chain", |n| "> ".repeat(n) + "a", 200000, 3.8, 85000),
         // this one measures 2.8-3.8x in a full-suite run (2.0x on its own): it is
         // the allocator-bound row at its noisiest, so its cap sits just under 4.0
-        ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 2500, 3.9, 150000),
-        ("ordered chain (one line)", |n| "1. ".repeat(n), 2000, 3.8, 75000),
+        ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 200000, 3.9, 150000),
+        ("ordered chain (one line)", |n| "1. ".repeat(n), 1000000, 3.8, 75000),
         // a chain of nested emphasis pairs, and the `_`/`*\(` shape whose cost
         // switches on at particular n: both are O(n) per level if the captured
         // range is re-walked for every matched pair
@@ -1086,9 +1086,9 @@ fn shapes_scale_linearly() {
         // indented shape measures 4.5-4.6x and the marker shape 8.0-8.2x for twice the depth
         ("indented nested list", |n| {
             (0..n).map(|i| " ".repeat(2 * i) + "- a\n").collect()
-        }, 200, 6.0, 30000),
+        }, 400, 6.0, 30000),
         // same, with a marker per column instead of per level
-        ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 200, 9.5, 90000),
+        ("marker nested list", |n| format!("{}a", "  - ".repeat(n)).repeat(n), 900, 9.5, 90000),
         // the shapes the destination depth bound and the deactivation watermark
         // made linear: they stay under the linear cap so the fix cannot walk back
         ("def-line bracket flood", |n| {
@@ -1492,4 +1492,26 @@ fn a_closer_resumes_its_search_at_its_last_opener_without_crossing_a_pair() {
     for (src, want) in cases {
         assert_eq!(&to_html(src), want, "input {src:?}");
     }
+}
+
+#[test]
+fn lazy_line_after_half_consumed_tab_keeps_utf8() {
+    // the prefix walk stops inside a tab; the lazy line must not start inside the next character
+    let out = to_html("+ 1. a\n \t\u{e9}\n");
+    assert_eq!(out, "<ul>\n<li>\n<ol>\n<li>a\n\u{e9}</li>\n</ol>\n</li>\n</ul>\n");
+}
+
+#[test]
+fn no_space_between_definition_label_and_colon() {
+    check("[x] :/u\n\n[x]\n", "<p>[x] :/u</p>\n<p>[x]</p>\n");
+    check("- [x] foo\nbar\n", "<ul>\n<li>[x] foo\nbar</li>\n</ul>\n");
+}
+
+#[test]
+fn fence_info_word_is_taken_after_decoding() {
+    // cmark decodes character references and escapes first, then cuts at the first whitespace
+    check("```a&#32;b\nx\n```\n", "<pre><code class=\"language-a\">x\n</code></pre>\n");
+    check("``` &#32;a b\nx\n```\n", "<pre><code class=\"language-a\">x\n</code></pre>\n");
+    check("```a&amp;b c\nx\n```\n", "<pre><code class=\"language-a&amp;b\">x\n</code></pre>\n");
+    check("```\u{b}js\nx\n```\n", "<pre><code class=\"language-js\">x\n</code></pre>\n");
 }
