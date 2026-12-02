@@ -192,6 +192,9 @@ struct Converter {
     hooks: Option<*mut (dyn hooks::Hooks + 'static)>,
     #[cfg(feature = "hooks")]
     hook_mask: u8,
+    /// scratch for the event walker
+    #[cfg(feature = "events")]
+    evbuf: Vec<u8>,
 }
 
 /// hard limit on the nesting of block containers and of inline link/emphasis. past the cap
@@ -222,6 +225,8 @@ impl Converter {
             hooks: None,
             #[cfg(feature = "hooks")]
             hook_mask: 0,
+            #[cfg(feature = "events")]
+            evbuf: Vec::new(),
         }
     }
 

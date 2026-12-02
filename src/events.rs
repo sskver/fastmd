@@ -11,10 +11,109 @@
 //! not covered yet: the footnote section (definitions arrive in place, as events, and the numbering
 //! is left to the consumer) and extended autolinks.
 
-use std::borrow::Cow;
 
 use crate::doc::{self, Doc, K, NIL, ROOT};
 use crate::{Converter, Options};
+
+/// text that is borrowed from the source, owned on the heap, or short enough to live inside the
+/// event itself, like pulldown-cmark's `CowStr`
+#[derive(Clone)]
+pub enum CowStr<'a> {
+    Borrowed(&'a str),
+    Boxed(Box<str>),
+    Inlined(InlineStr),
+}
+
+/// up to 22 bytes of UTF-8, stored in place
+#[derive(Clone, Copy)]
+pub struct InlineStr {
+    bytes: [u8; INLINE_MAX],
+    len: u8,
+}
+
+const INLINE_MAX: usize = 22;
+
+impl CowStr<'_> {
+    /// an owned copy of `b`, inline when it fits, with invalid UTF-8 replaced
+    pub(crate) fn owned(b: &[u8]) -> CowStr<'static> {
+        match std::str::from_utf8(b) {
+            Ok(s) => CowStr::from_str_owned(s),
+            Err(_) => CowStr::from(String::from_utf8_lossy(b).into_owned()),
+        }
+    }
+
+    fn from_str_owned(s: &str) -> CowStr<'static> {
+        if s.len() <= INLINE_MAX {
+            let mut bytes = [0u8; INLINE_MAX];
+            bytes[..s.len()].copy_from_slice(s.as_bytes());
+            CowStr::Inlined(InlineStr { bytes, len: s.len() as u8 })
+        } else {
+            CowStr::Boxed(s.into())
+        }
+    }
+
+    pub fn into_string(self) -> String {
+        match self {
+            CowStr::Borrowed(s) => s.to_owned(),
+            CowStr::Boxed(s) => s.into_string(),
+            CowStr::Inlined(_) => (*self).to_owned(),
+        }
+    }
+}
+
+impl std::ops::Deref for CowStr<'_> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            CowStr::Borrowed(s) => s,
+            CowStr::Boxed(s) => s,
+            // SAFETY: the bytes were copied from a `&str`
+            CowStr::Inlined(i) => unsafe { std::str::from_utf8_unchecked(&i.bytes[..i.len as usize]) },
+        }
+    }
+}
+
+impl<'a> From<&'a str> for CowStr<'a> {
+    fn from(s: &'a str) -> Self {
+        CowStr::Borrowed(s)
+    }
+}
+
+impl From<String> for CowStr<'_> {
+    fn from(s: String) -> Self {
+        if s.len() <= INLINE_MAX {
+            CowStr::from_str_owned(&s)
+        } else {
+            CowStr::Boxed(s.into_boxed_str())
+        }
+    }
+}
+
+impl PartialEq for CowStr<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for CowStr<'_> {}
+
+impl PartialEq<str> for CowStr<'_> {
+    fn eq(&self, other: &str) -> bool {
+        **self == *other
+    }
+}
+
+impl std::fmt::Debug for CowStr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl std::fmt::Display for CowStr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&**self, f)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
@@ -28,7 +127,7 @@ pub enum Alignment {
 pub enum CodeBlockKind<'a> {
     Indented,
     /// the info string, decoded and trimmed
-    Fenced(Cow<'a, str>),
+    Fenced(CowStr<'a>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +147,7 @@ pub enum Tag<'a> {
     /// `Some(start)` for an ordered list
     List(Option<u64>),
     Item,
-    FootnoteDefinition(Cow<'a, str>),
+    FootnoteDefinition(CowStr<'a>),
     Table(Vec<Alignment>),
     TableHead,
     TableRow,
@@ -56,8 +155,8 @@ pub enum Tag<'a> {
     Emphasis,
     Strong,
     Strikethrough,
-    Link { kind: LinkKind, dest: Cow<'a, str>, title: Cow<'a, str> },
-    Image { dest: Cow<'a, str>, title: Cow<'a, str> },
+    Link { kind: LinkKind, dest: CowStr<'a>, title: CowStr<'a> },
+    Image { dest: CowStr<'a>, title: CowStr<'a> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,17 +185,17 @@ pub enum TagEnd {
 pub enum Event<'a> {
     Start(Tag<'a>),
     End(TagEnd),
-    Text(Cow<'a, str>),
+    Text(CowStr<'a>),
     /// a code span's content
-    Code(Cow<'a, str>),
+    Code(CowStr<'a>),
     /// one line of an html block, with its newline
-    Html(Cow<'a, str>),
-    InlineHtml(Cow<'a, str>),
+    Html(CowStr<'a>),
+    InlineHtml(CowStr<'a>),
     SoftBreak,
     HardBreak,
     Rule,
     TaskListMarker(bool),
-    FootnoteReference(Cow<'a, str>),
+    FootnoteReference(CowStr<'a>),
 }
 
 enum Body<'a> {
@@ -112,6 +211,7 @@ pub struct Parser<'a> {
     exiting: bool,
     done: bool,
     queue: Vec<Event<'a>>,
+    scratch: Vec<u8>,
 }
 
 /// the same line ending and NUL rules `to_html_opt` applies
@@ -169,7 +269,7 @@ impl<'a> Parser<'a> {
         let mut doc = doc::Parser::new(bytes, opt).parse();
         let conv = Converter::new(0, std::mem::take(&mut doc.refs), opt);
         let first = doc.nodes[ROOT as usize].first_child;
-        Parser { body, doc, conv, node: first, exiting: false, done: first == NIL, queue: Vec::new() }
+        Parser { body, doc, conv, node: first, exiting: false, done: first == NIL, queue: Vec::new(), scratch: Vec::new() }
     }
 
     fn bytes(&self) -> &[u8] {
@@ -188,47 +288,52 @@ impl<'a> Parser<'a> {
 
     /// the text of a leaf block: a slice of the source when its lines are one run of it, else a
     /// joined copy
-    fn leaf_text(&self, l0: u32, l1: u32, unescape_pipes: bool) -> (Option<&'a [u8]>, Vec<u8>) {
+    /// the text of a leaf block: a slice of the source when its lines are one run of it, else a
+    /// joined copy built in `buf`
+    fn leaf_text(&self, l0: u32, l1: u32, unescape_pipes: bool, buf: &mut Vec<u8>) -> Option<&'a [u8]> {
         let lines = &self.doc.lines[l0 as usize..l1 as usize];
         if lines.is_empty() {
-            return (None, Vec::new());
+            return None;
         }
         if !unescape_pipes {
             if let Some(src) = self.borrowed() {
                 if lines.windows(2).all(|w| w[0].e + 1 == w[1].s) {
                     let s = &src[lines[0].s as usize..lines[lines.len() - 1].e as usize];
-                    return (Some(s.trim_ascii_end()), Vec::new());
+                    return Some(s.trim_ascii_end());
                 }
             }
         }
         let bytes = self.bytes();
-        let mut buf = Vec::new();
         for (k, l) in lines.iter().enumerate() {
             if k > 0 {
                 buf.push(b'\n');
             }
             buf.extend_from_slice(&bytes[l.s as usize..l.e as usize]);
         }
-        let t = buf.trim_ascii_end();
-        let mut out = Vec::with_capacity(t.len());
-        let mut k = 0;
-        while k < t.len() {
-            if unescape_pipes && t[k] == b'\\' && t.get(k + 1) == Some(&b'|') {
-                k += 1;
-            }
-            out.push(t[k]);
-            k += 1;
+        while buf.last().is_some_and(|b| b.is_ascii_whitespace()) {
+            buf.pop();
         }
-        (None, out)
-    }
-
-    fn inline(&mut self, own: Option<&'a [u8]>, tmp: &[u8]) {
-        self.conv.inline_events(own, tmp, &mut self.queue);
+        if unescape_pipes {
+            let (mut r, mut w) = (0, 0);
+            while r < buf.len() {
+                if buf[r] == b'\\' && buf.get(r + 1) == Some(&b'|') {
+                    r += 1;
+                }
+                buf[w] = buf[r];
+                w += 1;
+                r += 1;
+            }
+            buf.truncate(w);
+        }
+        None
     }
 
     fn leaf_inline(&mut self, l0: u32, l1: u32, unescape_pipes: bool) {
-        let (own, tmp) = self.leaf_text(l0, l1, unescape_pipes);
-        self.inline(own, &tmp);
+        let mut buf = std::mem::take(&mut self.scratch);
+        buf.clear();
+        let own = self.leaf_text(l0, l1, unescape_pipes, &mut buf);
+        self.conv.inline_events(own, &buf, &mut self.queue);
+        self.scratch = buf;
     }
 
     fn step(&mut self) {
@@ -283,8 +388,9 @@ impl<'a> Parser<'a> {
                 self.queue.push(Event::Start(Tag::TableCell));
                 if n.l0 < n.l1 {
                     let l = self.doc.lines[n.l0 as usize];
+                    let mut text = std::mem::take(&mut self.scratch);
+                    text.clear();
                     let cell = &self.bytes()[l.s as usize..l.e as usize];
-                    let mut text = Vec::with_capacity(cell.len());
                     let mut k = 0;
                     while k < cell.len() {
                         if cell[k] == b'\\' && cell.get(k + 1) == Some(&b'|') {
@@ -293,14 +399,15 @@ impl<'a> Parser<'a> {
                         text.push(cell[k]);
                         k += 1;
                     }
-                    self.inline(None, &text);
+                    self.conv.inline_events(None, &text, &mut self.queue);
+                    self.scratch = text;
                 }
                 self.queue.push(Event::End(TagEnd::TableCell));
             }
             K::FnDef => {
                 let l = self.doc.lines[n.l0 as usize];
-                let label = String::from_utf8_lossy(&self.bytes()[l.s as usize..l.e as usize]).into_owned();
-                self.queue.push(Event::Start(Tag::FootnoteDefinition(Cow::Owned(label))));
+                let label = CowStr::owned(&self.bytes()[l.s as usize..l.e as usize]);
+                self.queue.push(Event::Start(Tag::FootnoteDefinition(label)));
             }
             K::Para => {
                 let tight = {
@@ -334,7 +441,7 @@ impl<'a> Parser<'a> {
                             let end = l.e as usize;
                             if src.get(end) == Some(&b'\n') {
                                 if let Ok(s) = std::str::from_utf8(&src[l.s as usize..end + 1]) {
-                                    self.queue.push(Event::Html(Cow::Borrowed(s)));
+                                    self.queue.push(Event::Html(CowStr::Borrowed(s)));
                                     continue;
                                 }
                             }
@@ -343,7 +450,7 @@ impl<'a> Parser<'a> {
                     let mut s = " ".repeat(l.pad as usize);
                     s.push_str(&String::from_utf8_lossy(&self.bytes()[l.s as usize..l.e as usize]));
                     s.push('\n');
-                    self.queue.push(Event::Html(Cow::Owned(s)));
+                    self.queue.push(Event::Html(CowStr::from(s)));
                 }
                 self.queue.push(Event::End(TagEnd::HtmlBlock));
             }
@@ -374,10 +481,25 @@ impl<'a> Parser<'a> {
     fn code_block(&mut self, n: &doc::Node) {
         let mut first = n.l0 as usize;
         let kind = if n.fenced {
-            let mut info = Cow::Borrowed("");
+            let mut info = CowStr::Borrowed("");
             if n.l0 < n.l1 {
                 let l = self.doc.lines[first];
-                info = Cow::Owned(info_string(&self.bytes()[l.s as usize..l.e as usize]));
+                let raw = &self.bytes()[l.s as usize..l.e as usize];
+                info = if raw.contains(&b'&') || raw.contains(&b'\\') {
+                    CowStr::from(info_string(raw))
+                } else {
+                    // nothing to decode or unescape: the info is the trimmed line itself
+                    let is_ws = |c: &u8| c.is_ascii_whitespace() || *c == 0x0b;
+                    let a = raw.iter().position(|c| !is_ws(c)).unwrap_or(raw.len());
+                    let z = raw.iter().rposition(|c| !is_ws(c)).map_or(a, |p| p + 1);
+                    match self.borrowed() {
+                        Some(src) => match std::str::from_utf8(&src[l.s as usize + a..l.s as usize + z]) {
+                            Ok(s) => CowStr::Borrowed(s),
+                            Err(_) => CowStr::owned(&raw[a..z]),
+                        },
+                        None => CowStr::owned(&raw[a..z]),
+                    }
+                };
             }
             first += 1;
             CodeBlockKind::Fenced(info)
@@ -394,7 +516,7 @@ impl<'a> Parser<'a> {
                     let end = l.e as usize;
                     if src.get(end) == Some(&b'\n') {
                         if let Ok(s) = std::str::from_utf8(&src[l.s as usize..end + 1]) {
-                            self.queue.push(Event::Text(Cow::Borrowed(s)));
+                            self.queue.push(Event::Text(CowStr::Borrowed(s)));
                             continue;
                         }
                     }
@@ -403,7 +525,7 @@ impl<'a> Parser<'a> {
             let mut s = " ".repeat(l.pad as usize);
             s.push_str(&String::from_utf8_lossy(line));
             s.push('\n');
-            self.queue.push(Event::Text(Cow::Owned(s)));
+            self.queue.push(Event::Text(CowStr::from(s)));
         }
         self.queue.push(Event::End(TagEnd::CodeBlock));
     }
@@ -431,6 +553,33 @@ impl<'a> Iterator for Parser<'a> {
             self.queue.reverse();
         }
     }
+}
+
+/// character references decoded into `out`; false, with `out` untouched, if the text has none
+pub(crate) fn decode_entities_into(b: &[u8], out: &mut Vec<u8>) -> bool {
+    let mut k = 0;
+    let mut from = 0;
+    let mut any = false;
+    while k < b.len() {
+        if b[k] == b'&' {
+            if let Some((used, d)) = crate::entities::try_entity(&b[k..]) {
+                if !any {
+                    out.clear();
+                    any = true;
+                }
+                out.extend_from_slice(&b[from..k]);
+                out.extend_from_slice(d.bytes());
+                k += used;
+                from = k;
+                continue;
+            }
+        }
+        k += 1;
+    }
+    if any {
+        out.extend_from_slice(&b[from..]);
+    }
+    any
 }
 
 /// character references decoded, or None if the text has none
@@ -549,7 +698,7 @@ impl HtmlWriter<'_> {
         match ev {
             Event::Start(Tag::Image { title, .. }) => {
                 self.image += 1;
-                self.image_titles.push(title.into_owned());
+                self.image_titles.push(title.into_string());
             }
             Event::End(TagEnd::Image) => {
                 self.image -= 1;
@@ -671,7 +820,7 @@ impl HtmlWriter<'_> {
                 self.url(&dest);
                 self.out.push_str("\" alt=\"");
                 self.image = 1;
-                self.image_titles.push(title.into_owned());
+                self.image_titles.push(title.into_string());
             }
         }
     }

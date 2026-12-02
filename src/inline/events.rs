@@ -2,33 +2,32 @@
 //! over the resolved node list that produces events instead of markup. a port of `emit`, so the
 //! order of the wrapper tags and the depth cap are the same
 
-use std::borrow::Cow;
 
 use super::*;
-use crate::events::{Event, LinkKind, Tag, TagEnd};
+use crate::events::{CowStr, Event, LinkKind, Tag, TagEnd};
 
 /// `t[s..e]` as text: a slice of the source when `own` is the source, else a copy
-fn slice<'a>(own: Option<&'a [u8]>, t: &[u8], s: usize, e: usize) -> Cow<'a, str> {
+fn slice<'a>(own: Option<&'a [u8]>, t: &[u8], s: usize, e: usize) -> CowStr<'a> {
     if let Some(o) = own {
         // SAFETY: the inline scanner splits only at ASCII bytes of a UTF-8 source
-        return Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(&o[s..e]) });
+        return CowStr::Borrowed(unsafe { std::str::from_utf8_unchecked(&o[s..e]) });
     }
-    Cow::Owned(String::from_utf8_lossy(&t[s..e]).into_owned())
+    CowStr::owned(&t[s..e])
 }
 
 /// like `slice`, with character references decoded
-fn decoded<'a>(own: Option<&'a [u8]>, t: &[u8], s: usize, e: usize) -> Cow<'a, str> {
-    match crate::events::decode_entities(&t[s..e]) {
-        Some(v) => Cow::Owned(String::from_utf8_lossy(&v).into_owned()),
-        None => slice(own, t, s, e),
+fn decoded<'a>(own: Option<&'a [u8]>, t: &[u8], s: usize, e: usize, scratch: &mut Vec<u8>) -> CowStr<'a> {
+    if t[s..e].contains(&b'&') && crate::events::decode_entities_into(&t[s..e], scratch) {
+        return CowStr::owned(scratch);
     }
+    slice(own, t, s, e)
 }
 
-fn owned_decoded<'a>(b: &[u8]) -> Cow<'a, str> {
-    match crate::events::decode_entities(b) {
-        Some(v) => Cow::Owned(String::from_utf8_lossy(&v).into_owned()),
-        None => Cow::Owned(String::from_utf8_lossy(b).into_owned()),
+fn owned_decoded<'a>(b: &[u8], scratch: &mut Vec<u8>) -> CowStr<'a> {
+    if b.contains(&b'&') && crate::events::decode_entities_into(b, scratch) {
+        return CowStr::owned(scratch);
     }
+    CowStr::owned(b)
 }
 
 fn tag_of(tag: u8) -> Tag<'static> {
@@ -57,7 +56,7 @@ impl Converter {
         }
         let plain = simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
         if plain {
-            out.push(Event::Text(decoded(own, t, 0, t.len())));
+            out.push(Event::Text(decoded(own, t, 0, t.len(), &mut self.evbuf)));
             return;
         }
         let mut nodes = std::mem::take(&mut self.nodebuf);
@@ -103,20 +102,20 @@ impl Converter {
             }
             let nd = &mut nodes[i];
             match nd.k {
-                Kind::Text => out.push(Event::Text(decoded(own, t, nd.s as usize, nd.e as usize))),
+                Kind::Text => out.push(Event::Text(decoded(own, t, nd.s as usize, nd.e as usize, &mut self.evbuf))),
                 Kind::Esc => out.push(Event::Text(slice(own, t, nd.s as usize, nd.e as usize))),
                 Kind::Open => {
-                    out.push(Event::Text(Cow::Borrowed(if nd.n == 1 { "![" } else { "[" })));
+                    out.push(Event::Text(CowStr::Borrowed(if nd.n == 1 { "![" } else { "[" })));
                 }
                 Kind::Delim => {
                     let rep = if nd.c != b'~' || nd.flags & F_ONE != 0 { nd.n } else { nd.n * 2 };
                     if rep > 0 {
                         const RUN: &str = "****************";
                         let run = match nd.c {
-                            b'*' if rep as usize <= RUN.len() => Cow::Borrowed(&RUN[..rep as usize]),
-                            b'_' if rep as usize <= RUN.len() => Cow::Borrowed(&"________________"[..rep as usize]),
-                            b'~' if rep as usize <= RUN.len() => Cow::Borrowed(&"~~~~~~~~~~~~~~~~"[..rep as usize]),
-                            c => Cow::Owned((c as char).to_string().repeat(rep as usize)),
+                            b'*' if rep as usize <= RUN.len() => CowStr::Borrowed(&RUN[..rep as usize]),
+                            b'_' if rep as usize <= RUN.len() => CowStr::Borrowed(&"________________"[..rep as usize]),
+                            b'~' if rep as usize <= RUN.len() => CowStr::Borrowed(&"~~~~~~~~~~~~~~~~"[..rep as usize]),
+                            c => CowStr::from((c as char).to_string().repeat(rep as usize)),
                         };
                         out.push(Event::Text(run));
                     }
@@ -125,8 +124,9 @@ impl Converter {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     let c = &t[s..e];
                     if c.contains(&b'\n') {
-                        let v: Vec<u8> = c.iter().map(|&b| if b == b'\n' { b' ' } else { b }).collect();
-                        out.push(Event::Code(Cow::Owned(String::from_utf8_lossy(&v).into_owned())));
+                        self.evbuf.clear();
+                        self.evbuf.extend(c.iter().map(|&b| if b == b'\n' { b' ' } else { b }));
+                        out.push(Event::Code(CowStr::owned(&self.evbuf)));
                     } else {
                         out.push(Event::Code(slice(own, t, s, e)));
                     }
@@ -136,11 +136,11 @@ impl Converter {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     let inner = &t[s..e];
                     let email = !has_uri_scheme(inner);
-                    let dest = owned_decoded(inner);
+                    let dest = owned_decoded(inner, &mut self.evbuf);
                     out.push(Event::Start(Tag::Link {
                         kind: if email { LinkKind::Email } else { LinkKind::Autolink },
                         dest,
-                        title: Cow::Borrowed(""),
+                        title: CowStr::Borrowed(""),
                     }));
                     out.push(Event::Text(slice(own, t, s, e)));
                     out.push(Event::End(TagEnd::Link));
@@ -153,10 +153,10 @@ impl Converter {
                     }
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
-                    let dest = owned_decoded(&p.dest);
-                    let title: Cow<'a, str> = match &p.title {
-                        Some(ti) => owned_decoded(ti),
-                        None => Cow::Borrowed(""),
+                    let dest = owned_decoded(&p.dest, &mut self.evbuf);
+                    let title: CowStr<'a> = match &p.title {
+                        Some(ti) => owned_decoded(ti, &mut self.evbuf),
+                        None => CowStr::Borrowed(""),
                     };
                     if is_link {
                         out.push(Event::Start(Tag::Link { kind: LinkKind::Inline, dest, title }));
@@ -175,7 +175,7 @@ impl Converter {
                 Kind::FnRef => {
                     let p = nd.pay.take().unwrap();
                     let label = &t[nd.s as usize + 2..nd.e as usize - 1];
-                    out.push(Event::FootnoteReference(Cow::Owned(String::from_utf8_lossy(label).into_owned())));
+                    out.push(Event::FootnoteReference(CowStr::owned(label)));
                     self.reclaim(p);
                 }
             }
