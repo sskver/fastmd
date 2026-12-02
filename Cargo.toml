@@ -39,3 +39,7 @@ codegen-units = 1
 [[example]]
 name = "shapes_time"
 required-features = ["events", "hooks"]
+
+[[example]]
+name = "hooks_blog"
+required-features = ["hooks"]

@@ -46,6 +46,35 @@ there's also a cli: `fastmd [--gfm] [--safe] [file.md]`, it reads stdin if you d
 
 by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task lists, footnotes, autolinks and one tilde strikethrough are off unless you ask for them (`--gfm` turns on all of them, or set the options one by one). raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
 
+## changing the output
+
+two cargo features let you change what comes out. both are off by default, and a build without them is exactly as fast as before (i measured: same time to the noise).
+
+`hooks` calls you at the places most sites want to change: heading ids and anchors, link attributes and rewriting, images (lazy loading, figures, or your own component), a wrapper around tables, code blocks (a highlighter, or a wrapper around the default output) and raw html (a filter). you implement the ones you care about and everything else is written as usual:
+
+```rust
+use fastmd::hooks::{to_html_with, Heading, Hooks, Link};
+
+struct Site;
+impl Hooks for Site {
+    fn heading(&mut self, h: &mut Heading<'_>) {
+        let id = h.text().to_lowercase().replace(' ', "-");
+        h.set_id(id);
+    }
+    fn link(&mut self, l: &mut Link<'_>) {
+        if l.dest().starts_with("http") {
+            l.attr("rel", "noopener");
+        }
+    }
+}
+
+let html = to_html_with(src, &fastmd::Options::default(), &mut Site);
+```
+
+`events` is a stream of events like pulldown-cmark's (`Start(Tag)`, `Text`, `End` and so on), for when you want to read or rewrite the document instead of rendering it. it runs about as fast as pulldown-cmark's iterator.
+
+on the same job (give every heading an id and prefix the relative links) `hooks` is about 1.5 to 1.7 times faster than rewriting pulldown-cmark's events. `examples/hooks_blog.rs` does six jobs like that on real posts. the details are in [docs/details.md](docs/details.md).
+
 ## how i tested it
 
 mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists, autolinks and one tilde strikethrough are checked the same way against cmark-gfm (99.9% or better on tens of thousands of generated documents, and 100% on the structured ones), and footnotes at 99.5% or better on deliberately nasty label soup (empty labels, labels with newlines and so on). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
