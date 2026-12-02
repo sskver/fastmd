@@ -46,7 +46,7 @@ fn tag_end(tag: u8) -> TagEnd {
     }
 }
 
-impl Converter {
+impl Converter<'_> {
     /// the events of one inline span. `own` is the span as a slice of the source when it is one,
     /// so text can borrow from it; `tmp` is the span otherwise
     pub(crate) fn inline_events<'a>(&mut self, own: Option<&'a [u8]>, tmp: &[u8], out: &mut Vec<Event<'a>>) {

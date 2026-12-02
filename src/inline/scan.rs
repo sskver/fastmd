@@ -21,7 +21,7 @@ pub(super) fn has_trailing_space_nl(t: &[u8]) -> bool {
     false
 }
 
-impl Converter {
+impl Converter<'_> {
     pub(crate) fn inline(&mut self, t: &[u8]) {
         if self.opt.autolinks {
             self.inline_al(t);

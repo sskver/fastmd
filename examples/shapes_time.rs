@@ -3,7 +3,7 @@
 //! heading an id made from its text, and prefix relative link destinations with /blog
 
 use fastmd::events::{push_html, Event, Parser, Tag, TagEnd};
-use fastmd::hooks::{to_html_with, Hooks, HEADING, LINK};
+use fastmd::hooks::{to_html_with, Heading, Hooks, Link, Wants};
 use fastmd::Options;
 use std::time::Instant;
 
@@ -19,32 +19,32 @@ fn slug(text: &str) -> String {
     s.trim_matches('-').to_string()
 }
 
-fn strip_tags(html: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out
-}
-
 struct Job;
 impl Hooks for Job {
-    fn wants(&self) -> u8 {
-        HEADING | LINK
+    fn wants(&self) -> Wants {
+        Wants::HEADING | Wants::LINK
     }
-    fn heading_attrs(&mut self, _level: u8, inner: &str) -> Option<String> {
-        Some(format!(" id=\"{}\"", slug(&strip_tags(inner))))
+    fn heading(&mut self, h: &mut Heading<'_>) {
+        let id = slug(h.text());
+        h.set_id(id);
     }
-    fn link_dest(&mut self, dest: &mut String) {
-        if dest.starts_with('/') {
-            dest.insert_str(0, "/blog");
+    fn link(&mut self, l: &mut Link<'_>) {
+        if l.dest().starts_with('/') {
+            let d = format!("/blog{}", l.dest());
+            l.set_dest(d);
         }
+    }
+}
+
+/// every point asked for, nothing changed: the cost of the machinery itself
+struct Quiet;
+impl Hooks for Quiet {}
+
+/// no point asked for
+struct Nothing;
+impl Hooks for Nothing {
+    fn wants(&self) -> Wants {
+        Wants::NONE
     }
 }
 
@@ -149,6 +149,10 @@ fn main() {
         let pd = best(|| lazy_pulldown(std::hint::black_box(src)).len());
         let ev = best(|| lazy_events(std::hint::black_box(src), opt).len());
         let hk = best(|| to_html_with(std::hint::black_box(src), &opt, &mut Job).len());
+        let plain = best(|| fastmd::to_html(std::hint::black_box(src)).len());
+        let none = best(|| to_html_with(std::hint::black_box(src), &opt, &mut Nothing).len());
+        let quiet = best(|| to_html_with(std::hint::black_box(src), &opt, &mut Quiet).len());
+        println!("{name:7} to_html {plain:8.1}   hooks: no points {none:8.1}  all points, no edits {quiet:8.1} ({:+.1}%)", (quiet / plain - 1.0) * 100.0);
         assert!(lazy_events(src, opt).contains("<h1 id=\"") || lazy_events(src, opt).contains("<h2 id=\""), "the job wrote no heading ids");
         println!("{name:7} pulldown {pd:8.1}   fastmd events {ev:8.1}   fastmd hooks {hk:8.1}   (events {:.2}x, hooks {:.2}x of pulldown)", pd / ev, pd / hk);
     }

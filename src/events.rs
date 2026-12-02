@@ -206,7 +206,7 @@ enum Body<'a> {
 pub struct Parser<'a> {
     body: Body<'a>,
     doc: Doc,
-    conv: Converter,
+    conv: Converter<'static>,
     node: u32,
     exiting: bool,
     done: bool,

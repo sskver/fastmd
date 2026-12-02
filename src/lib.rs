@@ -20,6 +20,8 @@ pub mod events;
 
 #[cfg(feature = "hooks")]
 pub mod hooks;
+#[cfg(not(feature = "hooks"))]
+mod hooks;
 
 use classify::*;
 use inline::escape_html_to;
@@ -72,13 +74,8 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     convert(src, opt, None)
 }
 
-#[cfg(feature = "hooks")]
-type HookPtr = Option<(*mut (dyn hooks::Hooks + 'static), u8)>;
-#[cfg(not(feature = "hooks"))]
-type HookPtr = Option<std::convert::Infallible>;
-
 #[inline]
-fn convert(src: &str, opt: &Options, hooks: HookPtr) -> String {
+fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> String {
     // CommonMark counts both \r\n and a lone \r as line endings, so normalize
     // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
     // pass finds out whether either is present, the rewrite only runs if so
@@ -116,13 +113,10 @@ fn convert(src: &str, opt: &Options, hooks: HookPtr) -> String {
     // the blocks first: every definition and footnote is known before the first inline is rendered
     let mut d = doc::Parser::new(body, *opt).parse();
     let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), *opt);
-    #[cfg(feature = "hooks")]
-    {
-        c.hooks = hooks.map(|h| h.0);
-        c.hook_mask = hooks.map_or(0, |h| h.1);
+    if let Some(h) = hooks {
+        c.hook_wants = h.wants();
+        c.hooks = Some(h);
     }
-    #[cfg(not(feature = "hooks"))]
-    let _ = hooks;
     c.render_doc(body, &d);
     c.render_footnotes();
     d.recycle();
@@ -150,7 +144,7 @@ fn skip_front_matter(src: &[u8]) -> Option<&[u8]> {
     None // unterminated: not front matter
 }
 
-struct Converter {
+struct Converter<'h> {
     out: String,
     /// scratch buffer reused for paragraph text gathered from several lines
     scratch: Vec<u8>,
@@ -188,10 +182,15 @@ struct Converter {
     tcol: u32,
     /// link reference definitions, collected by the block parser
     refs: refs::Map,
-    #[cfg(feature = "hooks")]
-    hooks: Option<*mut (dyn hooks::Hooks + 'static)>,
-    #[cfg(feature = "hooks")]
-    hook_mask: u8,
+    /// the hooks of a `to_html_with` call, and the points they asked for
+    hooks: Option<&'h mut dyn hooks::Hooks>,
+    hook_wants: hooks::Wants,
+    /// the buffer a heading hook renders its content into, kept between headings
+    #[cfg_attr(not(feature = "hooks"), allow(dead_code))]
+    hook_buf: String,
+    /// html to write after each open table, innermost last
+    #[cfg_attr(not(feature = "hooks"), allow(dead_code))]
+    table_after: Vec<String>,
     /// scratch for the event walker
     #[cfg(feature = "events")]
     evbuf: Vec<u8>,
@@ -203,7 +202,7 @@ struct Converter {
 /// bounded by the cap
 const MAX_DEPTH: u32 = 1000;
 
-impl Converter {
+impl<'h> Converter<'h> {
     fn new(cap: usize, refs: refs::Map, opt: Options) -> Self {
         Converter {
             out: String::with_capacity(cap),
@@ -221,10 +220,10 @@ impl Converter {
             fns: None,
             tcol: 0,
             refs,
-            #[cfg(feature = "hooks")]
             hooks: None,
-            #[cfg(feature = "hooks")]
-            hook_mask: 0,
+            hook_wants: hooks::Wants::NONE,
+            table_after: Vec::new(),
+            hook_buf: String::new(),
             #[cfg(feature = "events")]
             evbuf: Vec::new(),
         }

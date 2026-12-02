@@ -1,46 +1,43 @@
-//! the hooks prototype: no hooks wanted is the plain converter, and a hook changes only its point
+//! the hooks: a hook that changes nothing is the plain converter, and each edit changes only its
+//! own spot
 
 #![cfg(feature = "hooks")]
 
-use fastmd::hooks::{to_html_with, Hooks, CODE, HEADING, LINK};
+use fastmd::hooks::{to_html_with, Heading, Hooks, Image, Link, Wants, Wrap};
 use fastmd::{to_html_opt, Options};
+
+/// asks for every point (the default) and changes nothing
+struct Quiet;
+impl Hooks for Quiet {}
+
+/// asks for every point, reads everything a hook can read, and changes nothing
+struct Nosy;
+impl Hooks for Nosy {
+    fn heading(&mut self, h: &mut Heading<'_>) {
+        let _ = (h.level(), h.html().len(), h.text().len());
+    }
+    fn link(&mut self, l: &mut Link<'_>) {
+        let _ = (l.dest().len(), l.title().map(str::len), l.text().len(), l.is_autolink());
+    }
+    fn image(&mut self, i: &mut Image<'_>) {
+        let _ = (i.src().len(), i.alt().len(), i.title().map(str::len));
+    }
+}
 
 struct Nothing;
 impl Hooks for Nothing {
-    fn wants(&self) -> u8 {
-        0
+    fn wants(&self) -> Wants {
+        Wants::NONE
     }
 }
 
-/// asks for every point and changes nothing: the arguments must still reproduce the default
-struct Everything;
-impl Hooks for Everything {
-    fn heading_attrs(&mut self, _: u8, _: &str) -> Option<String> {
-        None
-    }
-}
-
-struct Job;
-impl Hooks for Job {
-    fn wants(&self) -> u8 {
-        HEADING | LINK | CODE
-    }
-    fn heading_attrs(&mut self, level: u8, inner: &str) -> Option<String> {
-        Some(format!(" id=\"h{level}-{}\"", inner.len()))
-    }
-    fn link_dest(&mut self, dest: &mut String) {
-        if dest.starts_with('/') {
-            dest.insert_str(0, "/blog");
-        }
-    }
-    fn code_block(&mut self, info: &str, code: &str, out: &mut String) -> bool {
-        if info == "raw" {
-            out.push_str(&format!("<pre class=\"raw\">{}</pre>\n", code.trim_end()));
-            true
-        } else {
-            false
-        }
-    }
+fn all_options() -> Vec<Options> {
+    vec![
+        Options::default(),
+        Options { tables: true, tasklists: true, ..Default::default() },
+        Options { tables: true, tasklists: true, footnotes: true, autolinks: true, single_tilde: true, ..Default::default() },
+        Options { safe: true, ..Default::default() },
+    ]
 }
 
 fn corpora() -> Vec<String> {
@@ -48,29 +45,229 @@ fn corpora() -> Vec<String> {
 }
 
 #[test]
-fn unused_hooks_change_nothing() {
-    let opt = Options::default();
-    for src in corpora() {
-        assert_eq!(to_html_with(&src, &opt, &mut Nothing), to_html_opt(&src, &opt));
+fn hooks_that_change_nothing_reproduce_the_default() {
+    for opt in all_options() {
+        for src in corpora() {
+            let want = to_html_opt(&src, &opt);
+            assert_eq!(to_html_with(&src, &opt, &mut Nothing), want, "no points wanted");
+            assert_eq!(to_html_with(&src, &opt, &mut Quiet), want, "every point, no edits");
+            assert_eq!(to_html_with(&src, &opt, &mut Nosy), want, "every point, everything read");
+        }
     }
 }
 
 #[test]
-fn hooks_that_decline_reproduce_the_default() {
-    let opt = Options::default();
-    for src in corpora() {
-        // `Everything` wants all three points and declines at each: heading_attrs None still
-        // writes the tag through the hook path, code_block false falls through
-        assert_eq!(to_html_with(&src, &opt, &mut Everything), to_html_opt(&src, &opt));
+fn generated_documents_match_with_nosy_hooks() {
+    const V: &[&str] = &[
+        "", "", "a", "b c", "> ", "- ", "* ", "1. ", "  ", "    ", "\t", "```", "<div>", "---", "# ", "## h", "===", "\\", "[a]: /u", "[a]", "[a](/u \"t\")", "![i](u)",
+        "![a [b](c) d](e)", "|", "a|b", "|a|b|", "---|---", "- [ ] ", "<http://x.y>", "<a@b.c>", "www.x.com", "`c`", "*e*", "**s**", "~~d~~", "&amp;", "&copy;",
+        "\u{e9}", "[^1]", "[^1]: n", "x[^1]", "_u_", "<b>", "&#35;", "  \n", "# [l](/p)", "# a [^1]",
+    ];
+    let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    for _ in 0..15000 {
+        let mut doc = String::new();
+        for _ in 0..(next() % 8 + 1) {
+            for _ in 0..(next() % 4 + 1) {
+                doc.push_str(V[(next() % V.len() as u64) as usize]);
+            }
+            doc.push('\n');
+        }
+        for opt in all_options() {
+            let want = to_html_opt(&doc, &opt);
+            let got = to_html_with(&doc, &opt, &mut Nosy);
+            assert_eq!(got, want, "input {doc:?}");
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// the jobs the api is for
+// ----------------------------------------------------------------------
+
+fn slug(text: &str) -> String {
+    let mut s = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            s.extend(c.to_lowercase());
+        } else if !s.ends_with('-') {
+            s.push('-');
+        }
+    }
+    s.trim_matches('-').to_string()
+}
+
+/// heading ids, anchors and a table of contents
+#[derive(Default)]
+struct Toc {
+    entries: Vec<(u8, String, String)>,
+}
+impl Hooks for Toc {
+    fn wants(&self) -> Wants {
+        Wants::HEADING
+    }
+    fn heading(&mut self, h: &mut Heading<'_>) {
+        let id = slug(h.text());
+        self.entries.push((h.level(), id.clone(), h.text().to_string()));
+        h.set_id(id.clone());
+        h.after(format!(" <a class=\"anchor\" href=\"#{id}\">#</a>"));
     }
 }
 
 #[test]
-fn each_hook_changes_its_point() {
-    let md = "# Title *x*\n\nsee [a](/p) and ![i](/q.png)\n\n```raw\n<b>\n```\n\n```rust\nfn main() {}\n```\n";
-    let html = to_html_with(md, &Options::default(), &mut Job);
+fn heading_ids_anchors_and_a_toc() {
+    let mut toc = Toc::default();
+    let html = to_html_with("# Hello *big* &amp; \"quoted\" world\n\n## Second\n", &Options::default(), &mut toc);
     assert_eq!(
         html,
-        "<h1 id=\"h1-16\">Title <em>x</em></h1>\n<p>see <a href=\"/blog/p\">a</a> and <img src=\"/blog/q.png\" alt=\"i\" /></p>\n<pre class=\"raw\"><b></pre>\n<pre><code class=\"language-rust\">fn main() {}\n</code></pre>\n"
+        "<h1 id=\"hello-big-quoted-world\">Hello <em>big</em> &amp; &quot;quoted&quot; world <a class=\"anchor\" href=\"#hello-big-quoted-world\">#</a></h1>\n\
+         <h2 id=\"second\">Second <a class=\"anchor\" href=\"#second\">#</a></h2>\n"
+    );
+    assert_eq!(toc.entries[0], (1, "hello-big-quoted-world".to_string(), "Hello big & \"quoted\" world".to_string()));
+    assert_eq!(toc.entries.len(), 2);
+}
+
+#[test]
+fn heading_text_does_not_disturb_footnote_numbering() {
+    let md = "# title[^a]\n\ntext[^b] and[^a]\n\n[^a]: first\n[^b]: second\n";
+    let opt = Options { footnotes: true, ..Default::default() };
+    assert_eq!(to_html_with(md, &opt, &mut Nosy), to_html_opt(md, &opt));
+}
+
+struct Links;
+impl Hooks for Links {
+    fn wants(&self) -> Wants {
+        Wants::LINK
+    }
+    fn link(&mut self, l: &mut Link<'_>) {
+        let dest = l.dest().to_string();
+        if dest.starts_with("http") {
+            l.attr("rel", "noopener");
+            l.attr("target", "_blank");
+        } else if dest.starts_with('/') {
+            l.set_dest(format!("/blog{dest}"));
+        }
+        if l.is_autolink() {
+            l.attr("data-auto", "1");
+        }
+    }
+}
+
+#[test]
+fn external_links_get_attributes_and_relative_ones_a_prefix() {
+    let md = "[ext](https://x.org/a?b=1&amp;c=2 \"t\") [rel](/p) [loc](q) <https://y.org> https://z.org\n";
+    let opt = Options { autolinks: true, ..Default::default() };
+    assert_eq!(
+        to_html_with(md, &opt, &mut Links),
+        "<p><a href=\"https://x.org/a?b=1&amp;c=2\" title=\"t\" rel=\"noopener\" target=\"_blank\">ext</a> \
+         <a href=\"/blog/p\">rel</a> <a href=\"q\">loc</a> \
+         <a href=\"https://y.org\" rel=\"noopener\" target=\"_blank\" data-auto=\"1\">https://y.org</a> \
+         <a href=\"https://z.org\" rel=\"noopener\" target=\"_blank\" data-auto=\"1\">https://z.org</a></p>\n"
+    );
+}
+
+struct Images;
+impl Hooks for Images {
+    fn wants(&self) -> Wants {
+        Wants::IMAGE
+    }
+    fn image(&mut self, i: &mut Image<'_>) {
+        i.attr("loading", "lazy");
+        if let Some(t) = i.title().map(str::to_string) {
+            i.wrap("<figure>", format!("<figcaption>{t}</figcaption></figure>"));
+            i.remove_title();
+        }
+    }
+}
+
+#[test]
+fn images_get_lazy_loading_and_a_figure() {
+    let html = to_html_with("![a *b*](/i.png \"Caption\") ![c](d.png)\n", &Options::default(), &mut Images);
+    assert_eq!(
+        html,
+        "<p><figure><img src=\"/i.png\" alt=\"a b\" loading=\"lazy\" /><figcaption>Caption</figcaption></figure> <img src=\"d.png\" alt=\"c\" loading=\"lazy\" /></p>\n"
+    );
+}
+
+struct Tables;
+impl Hooks for Tables {
+    fn wants(&self) -> Wants {
+        Wants::TABLE
+    }
+    fn table(&mut self, t: &mut Wrap) {
+        t.before("<div class=\"scroll\">");
+        t.after("</div>\n");
+    }
+}
+
+#[test]
+fn tables_are_wrapped() {
+    let opt = Options { tables: true, ..Default::default() };
+    let md = "| a |\n|---|\n| 1 |\n\ntext\n\n| b |\n|---|\n";
+    let html = to_html_with(md, &opt, &mut Tables);
+    assert_eq!(html.matches("<div class=\"scroll\"><table>").count(), 2);
+    assert_eq!(html.matches("</table>\n</div>\n").count(), 2);
+    // with the wrapper taken off again the output is the default
+    assert_eq!(html.replace("<div class=\"scroll\">", "").replace("</div>\n", ""), to_html_opt(md, &opt));
+}
+
+#[test]
+fn safe_mode_has_the_last_word_on_urls() {
+    struct Evil;
+    impl Hooks for Evil {
+        fn link(&mut self, l: &mut Link<'_>) {
+            l.set_dest("javascript:alert(1)");
+        }
+        fn image(&mut self, i: &mut Image<'_>) {
+            i.set_src("data:text/html,x");
+        }
+    }
+    let safe = Options { safe: true, ..Default::default() };
+    assert_eq!(to_html_with("[a](/x) ![b](/y)\n", &safe, &mut Evil), "<p><a href=\"\">a</a> <img src=\"\" alt=\"b\" /></p>\n");
+    // without safe mode the caller gets what it asked for
+    assert!(to_html_with("[a](/x)\n", &Options::default(), &mut Evil).contains("href=\"javascript:alert(1)\""));
+}
+
+#[test]
+fn attribute_names_cannot_break_out_of_the_tag() {
+    struct Sneaky;
+    impl Hooks for Sneaky {
+        fn link(&mut self, l: &mut Link<'_>) {
+            l.attr("x\" onmouseover=\"alert(1)", "v");
+            l.attr("data-ok", "a\"b<c");
+        }
+    }
+    assert_eq!(to_html_with("[a](/x)\n", &Options::default(), &mut Sneaky), "<p><a href=\"/x\" data-ok=\"a&quot;b&lt;c\">a</a></p>\n");
+}
+
+#[test]
+fn a_link_can_be_unwrapped_and_a_heading_content_replaced() {
+    struct Both;
+    impl Hooks for Both {
+        fn link(&mut self, l: &mut Link<'_>) {
+            if l.dest().starts_with('#') {
+                l.unwrap();
+            }
+        }
+        fn heading(&mut self, h: &mut Heading<'_>) {
+            h.add_class("a");
+            h.add_class("b");
+            h.attr("data-x", "1");
+            h.before("<span>");
+            h.after("</span>");
+            if h.level() == 2 {
+                h.set_inner_html("replaced");
+            }
+        }
+    }
+    let html = to_html_with("# [x](#top) y\n\n## gone\n\ntext [k](#top)\n", &Options::default(), &mut Both);
+    assert_eq!(
+        html,
+        "<h1 class=\"a b\" data-x=\"1\"><span>x y</span></h1>\n<h2 class=\"a b\" data-x=\"1\"><span>replaced</span></h2>\n<p>text k</p>\n"
     );
 }

@@ -3,7 +3,7 @@
 use super::doc::*;
 use super::*;
 
-impl Converter {
+impl Converter<'_> {
     pub(crate) fn render_doc(&mut self, src: &[u8], d: &Doc) {
         if d.has_fn {
             self.register_footnotes(src, d);
@@ -119,6 +119,7 @@ impl Converter {
             }
             K::Table => {
                 self.cr();
+                self.table_hook_enter();
                 self.out.push_str("<table>");
             }
             K::Row => {
@@ -188,14 +189,7 @@ impl Converter {
             }
             K::Heading => {
                 self.cr();
-                #[cfg(feature = "hooks")]
-                if let (Some(h), true) = (self.hooks, self.hook_mask & hooks::HEADING != 0) {
-                    let saved = std::mem::take(&mut self.out);
-                    self.leaf_inline(src, d, n);
-                    let inner = std::mem::replace(&mut self.out, saved);
-                    // SAFETY: set by `to_html_with` for the length of the call
-                    let attrs = unsafe { (*h).heading_attrs(n.n0 as u8, &inner) }.unwrap_or_default();
-                    self.out.push_str(&format!("<h{}{attrs}>{inner}</h{}>\n", n.n0, n.n0));
+                if self.heading_hook(src, d, n) {
                     return;
                 }
                 self.out.push_str("<h");
@@ -256,10 +250,125 @@ impl Converter {
                 self.cr();
                 self.out.push_str("</table>");
                 self.cr();
+                self.table_hook_exit();
             }
             _ => {}
         }
     }
+
+    /// a heading through the hooks: the content is rendered first, the hook edits the tag, and the
+    /// tag is written around it
+    #[cfg(feature = "hooks")]
+    #[inline(always)]
+    fn heading_hook(&mut self, src: &[u8], d: &Doc, n: &Node) -> bool {
+        if !self.hook_wants.has(crate::hooks::Wants::HEADING) {
+            return false;
+        }
+        self.heading_hook_run(src, d, n)
+    }
+
+    #[cfg(feature = "hooks")]
+    #[inline(never)]
+    fn heading_hook_run(&mut self, src: &[u8], d: &Doc, n: &Node) -> bool {
+        use crate::hooks::{Heading, HeadingEdit};
+        if self.hooks.is_none() {
+            return false;
+        }
+        // the content first, with the hooks still in place: a link or an image inside the heading
+        // meets its own hook while it is rendered
+        let mut buf = std::mem::take(&mut self.hook_buf);
+        buf.clear();
+        let saved = std::mem::replace(&mut self.out, buf);
+        self.leaf_inline(src, d, n);
+        let inner = std::mem::replace(&mut self.out, saved);
+        let Some(hk) = self.hooks.take() else { return false };
+        let mut edit = HeadingEdit::default();
+        {
+            let mut tf = || self.heading_text(src, d, n);
+            let mut h = Heading { level: n.n0 as u8, inner: &inner, edit: &mut edit, text_fn: &mut tf, text: None };
+            hk.heading(&mut h);
+        }
+        self.hooks = Some(hk);
+        let lvl = (b'0' + n.n0 as u8) as char;
+        self.out.push_str("<h");
+        self.out.push(lvl);
+        if let Some(id) = &edit.id {
+            self.out.push_str(" id=\"");
+            escape_html_to(id.as_bytes(), &mut self.out, Esc::Raw);
+            self.out.push('"');
+        }
+        if !edit.classes.is_empty() {
+            self.out.push_str(" class=\"");
+            escape_html_to(edit.classes.join(" ").as_bytes(), &mut self.out, Esc::Raw);
+            self.out.push('"');
+        }
+        crate::hooks::push_attrs(&mut self.out, &edit.attrs);
+        self.out.push('>');
+        self.out.push_str(&edit.before);
+        self.out.push_str(edit.inner.as_deref().unwrap_or(&inner));
+        self.out.push_str(&edit.after);
+        self.out.push_str("</h");
+        self.out.push(lvl);
+        self.out.push_str(">\n");
+        self.hook_buf = inner;
+        true
+    }
+
+    #[cfg(not(feature = "hooks"))]
+    #[inline(always)]
+    fn heading_hook(&mut self, _src: &[u8], _d: &Doc, _n: &Node) -> bool {
+        false
+    }
+
+    /// the plain text of a heading, for the hook that asks for it
+    #[cfg(feature = "hooks")]
+    fn heading_text(&mut self, src: &[u8], d: &Doc, n: &Node) -> String {
+        let mut buf = Vec::new();
+        for (k, l) in d.lines[n.l0 as usize..n.l1 as usize].iter().enumerate() {
+            if k > 0 {
+                buf.push(b'\n');
+            }
+            buf.extend_from_slice(line_text(src, l));
+        }
+        self.plain_text(buf.trim_ascii_end())
+    }
+
+    /// markup around a table, from the hook
+    #[cfg(feature = "hooks")]
+    #[inline(always)]
+    fn table_hook_enter(&mut self) {
+        if self.hook_wants.has(crate::hooks::Wants::TABLE) {
+            self.table_hook_enter_run();
+        }
+    }
+
+    #[cfg(feature = "hooks")]
+    #[inline(never)]
+    fn table_hook_enter_run(&mut self) {
+        let Some(hk) = self.hooks.as_deref_mut() else { return };
+        let mut w = crate::hooks::Wrap::default();
+        hk.table(&mut w);
+        self.out.push_str(&w.before);
+        self.table_after.push(w.after);
+    }
+
+    #[cfg(feature = "hooks")]
+    #[inline(always)]
+    fn table_hook_exit(&mut self) {
+        if self.hook_wants.has(crate::hooks::Wants::TABLE) {
+            if let Some(after) = self.table_after.pop() {
+                self.out.push_str(&after);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "hooks"))]
+    #[inline(always)]
+    fn table_hook_enter(&mut self) {}
+
+    #[cfg(not(feature = "hooks"))]
+    #[inline(always)]
+    fn table_hook_exit(&mut self) {}
 
     fn leaf_inline(&mut self, src: &[u8], d: &Doc, n: &Node) {
         let ls = &d.lines[n.l0 as usize..n.l1 as usize];
@@ -298,23 +407,6 @@ impl Converter {
 
     fn code_block(&mut self, src: &[u8], d: &Doc, n: &Node) {
         self.cr();
-        #[cfg(feature = "hooks")]
-        if let (Some(h), true) = (self.hooks, self.hook_mask & hooks::CODE != 0) {
-            let first = if n.fenced { n.l0 as usize + 1 } else { n.l0 as usize };
-            let info = if n.fenced && n.l0 < n.l1 { String::from_utf8_lossy(line_text(src, &d.lines[n.l0 as usize])).trim().to_string() } else { String::new() };
-            let mut code = String::new();
-            for l in &d.lines[first.min(n.l1 as usize)..n.l1 as usize] {
-                for _ in 0..l.pad {
-                    code.push(' ');
-                }
-                code.push_str(&String::from_utf8_lossy(line_text(src, l)));
-                code.push('\n');
-            }
-            // SAFETY: set by `to_html_with` for the length of the call
-            if unsafe { (*h).code_block(&info, &code, &mut self.out) } {
-                return;
-            }
-        }
         self.out.push_str("<pre><code");
         let mut first = n.l0 as usize;
         if n.fenced {
