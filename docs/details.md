@@ -204,12 +204,12 @@ three runs within 0.5% of each other; expect more drift on a busy machine):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~440us | ~570us         | 1.3x    |
-| readme (3 KB) | ~4.0us | ~7.5us         | 1.9x    |
-| posts (44 KB) | ~23us  | ~57us          | 2.4x    |
+| spec (205 KB) | ~380us | ~560us         | 1.5x    |
+| readme (3 KB) | ~4.2us | ~7.4us         | 1.7x    |
+| posts (44 KB) | ~24us  | ~56us          | 2.3x    |
 
 the spec corpus is the worst case: entity dense, reference dense, html
-block dense. ordinary prose runs closer to 2.4x. the command line numbers
+block dense. ordinary prose runs closer to 2.3x. the command line numbers
 in the table at the top come from `scripts/cbench.sh`: the corpus repeated
 60 times through each tool's CLI (process start and I/O included, best of
 5, tools from nixpkgs, cmark in `--unsafe` mode to match fastmd's default).

@@ -8,11 +8,11 @@ i compared it with pulldown-cmark, since that's the rust one everyone uses (`car
 
 | in-process      | fastmd | pulldown-cmark | speedup |
 |-----------------|--------|----------------|---------|
-| posts (44 KB)   | ~23us  | ~57us          | 2.4x    |
-| readme (3 KB)   | ~4.0us | ~7.5us         | 1.9x    |
-| spec (205 KB)   | ~440us | ~570us         | 1.3x    |
+| posts (44 KB)   | ~24us  | ~56us          | 2.3x    |
+| readme (3 KB)   | ~4.2us | ~7.4us         | 1.7x    |
+| spec (205 KB)   | ~380us | ~560us         | 1.5x    |
 
-the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the 2.4x.
+the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the 2.3x.
 
 on the command line it's ahead of the other converters people reach for. same machine, each corpus repeated 60 times through each tool's CLI, process start and I/O included, best of 5 (`scripts/bench.sh scripts/cbench.sh`):
 
