@@ -109,6 +109,8 @@ pub(crate) struct LinkEdit {
 #[derive(Default)]
 pub(crate) struct ImageEdit {
     pub src: Option<String>,
+    /// the whole element, instead of an `<img>`
+    pub replace: Option<String>,
     pub alt: Option<String>,
     pub title: Option<Option<String>>,
     pub attrs: Vec<(String, String)>,
@@ -155,6 +157,7 @@ impl ImageEdit {
     pub(crate) fn is_noop(&self) -> bool {
         self.src.is_none()
             && self.alt.is_none()
+            && self.replace.is_none()
             && self.title.is_none()
             && self.attrs.is_empty()
             && self.before.is_empty()
@@ -410,6 +413,12 @@ impl Image<'_> {
 
     pub fn attr(&mut self, name: &str, value: impl Into<String>) {
         add_attr(&mut self.edit.attrs, name, value.into());
+    }
+
+    /// write this html instead of the `<img>`, for a site that has its own image component. the
+    /// caller escapes whatever it puts in it. `wrap` still applies around it
+    pub fn replace(&mut self, html: impl Into<String>) {
+        self.edit.replace = Some(html.into());
     }
 
     /// html written around the `<img>`, outside it

@@ -416,3 +416,41 @@ fn html_hooks_are_not_called_in_safe_mode() {
     assert!(!html.contains("<script>"), "{html}");
     assert_eq!(html, to_html_opt("a <b>x</b>\n\n<div>\nq\n</div>\n", &safe));
 }
+
+#[test]
+fn an_image_can_be_replaced_by_the_sites_own_component() {
+    struct Component;
+    impl Hooks for Component {
+        fn wants(&self) -> Wants {
+            Wants::IMAGE
+        }
+        fn image(&mut self, i: &mut Image<'_>) {
+            let (src, alt) = (fastmd::escape_html(i.src()), fastmd::escape_html(i.alt()));
+            i.replace(format!("<Image src=\"{src}\" alt=\"{alt}\" />"));
+        }
+    }
+    assert_eq!(
+        to_html_with("![a *b* \"c\"](/p/x.png \"title\") text\n", &Options::default(), &mut Component),
+        "<p><Image src=\"/p/x.png\" alt=\"a b &quot;c&quot;\" /> text</p>\n"
+    );
+}
+
+/// the example in the readme, so it keeps compiling
+#[test]
+fn the_readme_example_works() {
+    struct Site;
+    impl Hooks for Site {
+        fn heading(&mut self, h: &mut Heading<'_>) {
+            let id = h.text().to_lowercase().replace(' ', "-");
+            h.set_id(id);
+        }
+        fn link(&mut self, l: &mut Link<'_>) {
+            if l.dest().starts_with("http") {
+                l.attr("rel", "noopener");
+            }
+        }
+    }
+    let src = "# Hello World\n\n[x](https://a.org)\n";
+    let html = to_html_with(src, &fastmd::Options::default(), &mut Site);
+    assert_eq!(html, "<h1 id=\"hello-world\">Hello World</h1>\n<p><a href=\"https://a.org\" rel=\"noopener\">x</a></p>\n");
+}

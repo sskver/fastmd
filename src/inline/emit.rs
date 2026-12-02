@@ -146,19 +146,24 @@ impl Converter<'_> {
                     if let Some(e) = &edit {
                         self.out.push_str(&e.before);
                     }
-                    self.out.push_str("<img src=\"");
-                    self.write_dest(&p.dest, edit.as_ref().and_then(|e| e.src.as_deref()));
-                    self.out.push_str("\" alt=\"");
-                    match edit.as_ref().and_then(|e| e.alt.as_deref()) {
-                        Some(a) => escape_html_to(a.as_bytes(), &mut self.out, Esc::Raw),
-                        None => self.emit_alt(t, nodes, i + 1, ce, depth + 1),
+                    if let Some(r) = edit.as_ref().and_then(|e| e.replace.as_deref()) {
+                        // a hook wrote the whole element
+                        self.out.push_str(r);
+                    } else {
+                        self.out.push_str("<img src=\"");
+                        self.write_dest(&p.dest, edit.as_ref().and_then(|e| e.src.as_deref()));
+                        self.out.push_str("\" alt=\"");
+                        match edit.as_ref().and_then(|e| e.alt.as_deref()) {
+                            Some(a) => escape_html_to(a.as_bytes(), &mut self.out, Esc::Raw),
+                            None => self.emit_alt(t, nodes, i + 1, ce, depth + 1),
+                        }
+                        self.out.push('"');
+                        self.write_title(p.title.as_deref(), edit.as_ref().and_then(|e| e.title.as_ref()));
+                        if let Some(e) = &edit {
+                            crate::hooks::push_attrs(&mut self.out, &e.attrs);
+                        }
+                        self.out.push_str(" />");
                     }
-                    self.out.push('"');
-                    self.write_title(p.title.as_deref(), edit.as_ref().and_then(|e| e.title.as_ref()));
-                    if let Some(e) = &edit {
-                        crate::hooks::push_attrs(&mut self.out, &e.attrs);
-                    }
-                    self.out.push_str(" />");
                     if let Some(e) = &edit {
                         self.out.push_str(&e.after);
                     }
