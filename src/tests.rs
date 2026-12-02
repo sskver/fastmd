@@ -1493,3 +1493,11 @@ fn a_closer_resumes_its_search_at_its_last_opener_without_crossing_a_pair() {
         assert_eq!(&to_html(src), want, "input {src:?}");
     }
 }
+
+#[test]
+fn lazy_line_after_half_consumed_tab_keeps_utf8() {
+    // the prefix walk stops inside a tab; the lazy line must not start inside the next character
+    let out = to_html("+ 1. a\n \t\u{e9}\n");
+    assert_eq!(out, "<ul>\n<li>\n<ol>\n<li>a\n\u{e9}</li>\n</ol>\n</li>\n</ul>\n");
+}
+

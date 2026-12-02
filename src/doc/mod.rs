@@ -792,6 +792,8 @@ impl<'a> Parser<'a> {
         {
             // lazy continuation
             let cur = self.cur;
+            // the first non-space is past any tab the prefix walk left half consumed
+            self.pct = false;
             self.add_line(cur, self.fns);
         } else {
             while self.cur != last_matched {
