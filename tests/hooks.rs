@@ -271,3 +271,148 @@ fn a_link_can_be_unwrapped_and_a_heading_content_replaced() {
         "<h1 class=\"a b\" data-x=\"1\"><span>x y</span></h1>\n<h2 class=\"a b\" data-x=\"1\"><span>replaced</span></h2>\n<p>text k</p>\n"
     );
 }
+
+// ----------------------------------------------------------------------
+// replace hooks: code blocks and raw html
+// ----------------------------------------------------------------------
+
+use fastmd::hooks::{CodeBlock, Handled, Out};
+
+/// reads everything a code or html hook can read and declines
+struct NosyReplace;
+impl Hooks for NosyReplace {
+    fn code_block(&mut self, c: &mut CodeBlock<'_>, out: &mut Out<'_>) -> Handled {
+        let _ = (c.is_fenced(), c.info().len(), c.lang().len(), c.code().len(), c.default_html().len());
+        out.push_html("this is dropped when the hook declines");
+        Handled::No
+    }
+    fn html_block(&mut self, raw: &str, out: &mut Out<'_>) -> Handled {
+        out.push_html(raw);
+        Handled::No
+    }
+    fn html_inline(&mut self, raw: &str, out: &mut Out<'_>) -> Handled {
+        out.push_html(raw);
+        Handled::No
+    }
+}
+
+#[test]
+fn replace_hooks_that_decline_reproduce_the_default() {
+    for opt in all_options() {
+        for src in corpora() {
+            assert_eq!(to_html_with(&src, &opt, &mut NosyReplace), to_html_opt(&src, &opt));
+        }
+    }
+}
+
+struct Highlight;
+impl Hooks for Highlight {
+    fn wants(&self) -> Wants {
+        Wants::CODE
+    }
+    fn code_block(&mut self, c: &mut CodeBlock<'_>, out: &mut Out<'_>) -> Handled {
+        match c.lang() {
+            "rust" => {
+                let code = c.code().to_string();
+                out.push_html("<pre class=\"hl\"><code>");
+                for w in code.split_inclusive(' ') {
+                    if w.trim() == "fn" {
+                        out.push_html("<b>fn</b>");
+                        out.push_text(&w[2..]);
+                    } else {
+                        out.push_text(w);
+                    }
+                }
+                out.push_html("</code></pre>\n");
+                Handled::Yes
+            }
+            "wrap" => {
+                let inner = c.default_html().to_string();
+                out.push_html("<div class=\"code\">");
+                out.push_html(&inner);
+                out.push_html("</div>\n");
+                Handled::Yes
+            }
+            _ => Handled::No,
+        }
+    }
+}
+
+#[test]
+fn code_blocks_are_replaced_wrapped_or_left_alone() {
+    let md = "```rust\nfn a<T>() {}\n```\n\ntext\n\n```wrap\nx & y\n```\n\n    indented\n\n```py\nz\n```\n";
+    let html = to_html_with(md, &Options::default(), &mut Highlight);
+    assert_eq!(
+        html,
+        "<pre class=\"hl\"><code><b>fn</b> a&lt;T&gt;() {}\n</code></pre>\n<p>text</p>\n\
+         <div class=\"code\"><pre><code class=\"language-wrap\">x &amp; y\n</code></pre>\n</div>\n\
+         <pre><code>indented\n</code></pre>\n<pre><code class=\"language-py\">z\n</code></pre>\n"
+    );
+}
+
+#[test]
+fn code_block_info_is_read_the_way_cmark_reads_it() {
+    struct Info(Vec<(String, String, bool)>);
+    impl Hooks for Info {
+        fn wants(&self) -> Wants {
+            Wants::CODE
+        }
+        fn code_block(&mut self, c: &mut CodeBlock<'_>, _: &mut Out<'_>) -> Handled {
+            self.0.push((c.info().to_string(), c.lang().to_string(), c.is_fenced()));
+            Handled::No
+        }
+    }
+    let mut h = Info(Vec::new());
+    to_html_with("```a&#32;b c\nx\n```\n\n``` js  x\ny\n```\n\n    z\n", &Options::default(), &mut h);
+    assert_eq!(
+        h.0,
+        vec![
+            ("a b c".to_string(), "a".to_string(), true),
+            ("js  x".to_string(), "js".to_string(), true),
+            (String::new(), String::new(), false),
+        ]
+    );
+}
+
+/// keep `<kbd>`, drop every other piece of raw html
+struct Allow;
+impl Hooks for Allow {
+    fn wants(&self) -> Wants {
+        Wants::HTML
+    }
+    fn html_inline(&mut self, raw: &str, out: &mut Out<'_>) -> Handled {
+        if raw == "<kbd>" || raw == "</kbd>" {
+            out.push_html(raw);
+        }
+        Handled::Yes
+    }
+    fn html_block(&mut self, raw: &str, out: &mut Out<'_>) -> Handled {
+        out.push_html(&format!("<!-- dropped {} bytes -->\n", raw.len()));
+        Handled::Yes
+    }
+}
+
+#[test]
+fn raw_html_can_be_filtered() {
+    let html = to_html_with("press <kbd>x</kbd> <b>now</b> <!-- c -->\n\n<div>\nblock\n</div>\n", &Options::default(), &mut Allow);
+    assert_eq!(html, "<p>press <kbd>x</kbd> now </p>\n<!-- dropped 19 bytes -->\n");
+}
+
+#[test]
+fn html_hooks_are_not_called_in_safe_mode() {
+    struct Loud;
+    impl Hooks for Loud {
+        fn html_inline(&mut self, _: &str, out: &mut Out<'_>) -> Handled {
+            out.push_html("<script>");
+            Handled::Yes
+        }
+        fn html_block(&mut self, _: &str, out: &mut Out<'_>) -> Handled {
+            out.push_html("<script>");
+            Handled::Yes
+        }
+    }
+    let safe = Options { safe: true, ..Default::default() };
+    let html = to_html_with("a <b>x</b>\n\n<div>\nq\n</div>\n", &safe, &mut Loud);
+    assert!(!html.contains("<script>"), "{html}");
+    assert_eq!(html, to_html_opt("a <b>x</b>\n\n<div>\nq\n</div>\n", &safe));
+}

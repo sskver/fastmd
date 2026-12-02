@@ -95,3 +95,28 @@ pub(crate) fn try_entity(s: &[u8]) -> Option<(usize, Dec)> {
         None
     }
 }
+
+#[cfg_attr(not(feature = "hooks"), allow(dead_code))]
+/// a code fence's info string the way cmark reads it: character references resolved, trimmed,
+/// backslash escapes removed. the first word of this is the language
+pub(crate) fn info_string(raw: &[u8]) -> String {
+    let mut dec = Vec::with_capacity(raw.len());
+    let mut k = 0;
+    while k < raw.len() {
+        if raw[k] == b'&' {
+            if let Some((used, d)) = try_entity(&raw[k..]) {
+                dec.extend_from_slice(d.bytes());
+                k += used;
+                continue;
+            }
+        }
+        dec.push(raw[k]);
+        k += 1;
+    }
+    let is_ws = |c: &u8| c.is_ascii_whitespace() || *c == 0x0b;
+    let a = dec.iter().position(|c| !is_ws(c)).unwrap_or(dec.len());
+    let z = dec.iter().rposition(|c| !is_ws(c)).map_or(a, |p| p + 1);
+    let mut out = Vec::new();
+    crate::refs::unescape_into(&dec[a..z], &mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}

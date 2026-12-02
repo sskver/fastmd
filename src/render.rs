@@ -204,11 +204,18 @@ impl Converter<'_> {
                 self.cr();
                 self.out.push_str("<hr />\n");
             }
-            K::Code => self.code_block(src, d, n),
+            K::Code => {
+                if !self.code_hook(src, d, n) {
+                    self.code_block(src, d, n);
+                }
+            }
             K::Html => {
                 self.cr();
                 if self.opt.safe {
                     self.out.push_str("<!-- raw HTML omitted -->\n");
+                    return;
+                }
+                if self.html_block_hook(src, d, n) {
                     return;
                 }
                 for l in &d.lines[n.l0 as usize..n.l1 as usize] {
@@ -331,6 +338,130 @@ impl Converter<'_> {
             buf.extend_from_slice(line_text(src, l));
         }
         self.plain_text(buf.trim_ascii_end())
+    }
+
+    /// a code block through the hook: true if the hook wrote it
+    #[cfg(feature = "hooks")]
+    #[inline(always)]
+    fn code_hook(&mut self, src: &[u8], d: &Doc, n: &Node) -> bool {
+        if !self.hook_wants.has(crate::hooks::Wants::CODE) {
+            return false;
+        }
+        self.code_hook_run(src, d, n)
+    }
+
+    #[cfg(feature = "hooks")]
+    #[inline(never)]
+    fn code_hook_run(&mut self, src: &[u8], d: &Doc, n: &Node) -> bool {
+        use crate::hooks::{CodeBlock, Handled, Out};
+        let Some(hk) = self.hooks.take() else { return false };
+        let first = if n.fenced { n.l0 as usize + 1 } else { n.l0 as usize };
+        let mut info_fn = || {
+            if n.fenced && n.l0 < n.l1 {
+                crate::entities::info_string(line_text(src, &d.lines[n.l0 as usize]))
+            } else {
+                String::new()
+            }
+        };
+        let mut code_fn = || {
+            let mut s = String::new();
+            for l in &d.lines[first.min(n.l1 as usize)..n.l1 as usize] {
+                for _ in 0..l.pad {
+                    s.push(' ');
+                }
+                s.push_str(&String::from_utf8_lossy(line_text(src, l)));
+                s.push('\n');
+            }
+            s
+        };
+        let mut buf = String::new();
+        let handled = {
+            let mut default_fn = || {
+                let saved = std::mem::take(&mut self.out);
+                self.code_block(src, d, n);
+                std::mem::replace(&mut self.out, saved)
+            };
+            let mut c = CodeBlock {
+                fenced: n.fenced,
+                info_fn: &mut info_fn,
+                code_fn: &mut code_fn,
+                default_fn: &mut default_fn,
+                info: None,
+                code: None,
+                default: None,
+            };
+            hk.code_block(&mut c, &mut Out(&mut buf))
+        };
+        self.hooks = Some(hk);
+        if handled == Handled::Yes {
+            self.cr();
+            self.out.push_str(&buf);
+            return true;
+        }
+        false
+    }
+
+    #[cfg(not(feature = "hooks"))]
+    #[inline(always)]
+    fn code_hook(&mut self, _src: &[u8], _d: &Doc, _n: &Node) -> bool {
+        false
+    }
+
+    /// a block of raw html through the hook: true if the hook wrote it
+    #[cfg(feature = "hooks")]
+    #[inline(always)]
+    fn html_block_hook(&mut self, src: &[u8], d: &Doc, n: &Node) -> bool {
+        if !self.hook_wants.has(crate::hooks::Wants::HTML) {
+            return false;
+        }
+        self.html_block_hook_run(src, d, n)
+    }
+
+    #[cfg(feature = "hooks")]
+    #[inline(never)]
+    fn html_block_hook_run(&mut self, src: &[u8], d: &Doc, n: &Node) -> bool {
+        use crate::hooks::{Handled, Out};
+        let Some(hk) = self.hooks.as_deref_mut() else { return false };
+        let lines = &d.lines[n.l0 as usize..n.l1 as usize];
+        // the lines of a block are usually one run of the source, newline included: no copy then
+        let run = match (lines.first(), lines.last()) {
+            (Some(f), Some(l))
+                if lines.iter().all(|x| x.pad == 0)
+                    && lines.windows(2).all(|w| w[0].e + 1 == w[1].s)
+                    && src.get(l.e as usize) == Some(&b'\n') =>
+            {
+                std::str::from_utf8(&src[f.s as usize..l.e as usize + 1]).ok()
+            }
+            _ => None,
+        };
+        let joined;
+        let raw: &str = match run {
+            Some(s) => s,
+            None => {
+                let mut s = String::new();
+                for l in lines {
+                    for _ in 0..l.pad {
+                        s.push(' ');
+                    }
+                    s.push_str(&String::from_utf8_lossy(line_text(src, l)));
+                    s.push('\n');
+                }
+                joined = s;
+                &joined
+            }
+        };
+        let mut buf = String::new();
+        if hk.html_block(raw, &mut Out(&mut buf)) == Handled::Yes {
+            self.out.push_str(&buf);
+            return true;
+        }
+        false
+    }
+
+    #[cfg(not(feature = "hooks"))]
+    #[inline(always)]
+    fn html_block_hook(&mut self, _src: &[u8], _d: &Doc, _n: &Node) -> bool {
+        false
     }
 
     /// markup around a table, from the hook

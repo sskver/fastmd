@@ -24,7 +24,10 @@ impl Wants {
     pub const LINK: Wants = Wants(2);
     pub const IMAGE: Wants = Wants(4);
     pub const TABLE: Wants = Wants(8);
-    pub const ALL: Wants = Wants(15);
+    pub const CODE: Wants = Wants(16);
+    /// raw html, block and inline
+    pub const HTML: Wants = Wants(32);
+    pub const ALL: Wants = Wants(63);
 
     pub(crate) fn has(self, other: Wants) -> bool {
         self.0 & other.0 != 0
@@ -56,6 +59,23 @@ pub trait Hooks {
 
     /// a table: markup to write around it
     fn table(&mut self, _t: &mut Wrap) {}
+
+    /// a code block. write its html to `out` and return `Handled::Yes`, or return `Handled::No` for
+    /// the default (what was written is then dropped)
+    fn code_block(&mut self, _c: &mut CodeBlock<'_>, _out: &mut Out<'_>) -> Handled {
+        Handled::No
+    }
+
+    /// a block of raw html, as the default would write it (lines with their newlines). not called
+    /// in safe mode, which replaces raw html before any hook sees it
+    fn html_block(&mut self, _raw: &str, _out: &mut Out<'_>) -> Handled {
+        Handled::No
+    }
+
+    /// a piece of inline raw html: a tag, a comment. not called in safe mode
+    fn html_inline(&mut self, _raw: &str, _out: &mut Out<'_>) -> Handled {
+        Handled::No
+    }
 }
 
 /// convert markdown to html, calling the hooks where they apply
@@ -94,6 +114,28 @@ pub(crate) struct ImageEdit {
     pub attrs: Vec<(String, String)>,
     pub before: String,
     pub after: String,
+}
+
+/// whether a replace hook wrote the output
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Handled {
+    Yes,
+    No,
+}
+
+/// where a replace hook writes its html
+pub struct Out<'a>(pub(crate) &'a mut String);
+
+impl Out<'_> {
+    /// raw html, written as it is
+    pub fn push_html(&mut self, html: &str) {
+        self.0.push_str(html);
+    }
+
+    /// text, with `&`, `<`, `>` and `"` escaped
+    pub fn push_text(&mut self, text: &str) {
+        crate::escape_html_to(text.as_bytes(), self.0, crate::Esc::Raw);
+    }
 }
 
 /// markup to write before and after a table
@@ -374,5 +416,52 @@ impl Image<'_> {
     pub fn wrap(&mut self, before: impl AsRef<str>, after: impl AsRef<str>) {
         self.edit.before.push_str(before.as_ref());
         self.edit.after.push_str(after.as_ref());
+    }
+}
+
+pub struct CodeBlock<'a> {
+    pub(crate) fenced: bool,
+    pub(crate) info_fn: &'a mut dyn FnMut() -> String,
+    pub(crate) code_fn: &'a mut dyn FnMut() -> String,
+    pub(crate) default_fn: &'a mut dyn FnMut() -> String,
+    pub(crate) info: Option<String>,
+    pub(crate) code: Option<String>,
+    pub(crate) default: Option<String>,
+}
+
+impl CodeBlock<'_> {
+    pub fn is_fenced(&self) -> bool {
+        self.fenced
+    }
+
+    /// the info string of a fenced block, as cmark reads it: character references resolved,
+    /// backslash escapes removed, trimmed. empty for an indented block
+    pub fn info(&mut self) -> &str {
+        if self.info.is_none() {
+            self.info = Some((self.info_fn)());
+        }
+        self.info.as_deref().unwrap_or("")
+    }
+
+    /// the first word of the info string: the language, as a class name has it
+    pub fn lang(&mut self) -> &str {
+        let info = self.info();
+        info.split(|c: char| c.is_ascii_whitespace() || c == '\u{b}').next().unwrap_or("")
+    }
+
+    /// the code, one line at a time with its newline
+    pub fn code(&mut self) -> &str {
+        if self.code.is_none() {
+            self.code = Some((self.code_fn)());
+        }
+        self.code.as_deref().unwrap_or("")
+    }
+
+    /// the html the converter would write for this block, to wrap or to build on
+    pub fn default_html(&mut self) -> &str {
+        if self.default.is_none() {
+            self.default = Some((self.default_fn)());
+        }
+        self.default.as_deref().unwrap_or("")
     }
 }

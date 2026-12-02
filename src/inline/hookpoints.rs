@@ -160,6 +160,27 @@ impl Converter<'_> {
         self.image_hook_run(p, t, nodes, lo, hi)
     }
 
+    /// inline raw html through the hook: true if the hook wrote it
+    #[inline(always)]
+    pub(super) fn html_inline_hook(&mut self, raw: &[u8]) -> bool {
+        if !self.hook_wants.has(crate::hooks::Wants::HTML) {
+            return false;
+        }
+        self.html_inline_hook_run(raw)
+    }
+
+    #[inline(never)]
+    fn html_inline_hook_run(&mut self, raw: &[u8]) -> bool {
+        let Some(hk) = self.hooks.as_deref_mut() else { return false };
+        let mut buf = String::new();
+        let raw = String::from_utf8_lossy(raw);
+        if hk.html_inline(&raw, &mut crate::hooks::Out(&mut buf)) == crate::hooks::Handled::Yes {
+            self.out.push_str(&buf);
+            return true;
+        }
+        false
+    }
+
     #[inline(never)]
     fn image_hook_run(&mut self, p: &Pay, t: &[u8], nodes: &[N], lo: usize, hi: usize) -> Option<ImageEdit> {
         let hk = self.hooks.as_deref_mut()?;
@@ -196,6 +217,11 @@ impl Converter<'_> {
     #[inline(always)]
     pub(super) fn autolink_hook(&mut self, _prefix: &str, _inner: &[u8], _decode: bool) -> Option<LinkEdit> {
         None
+    }
+
+    #[inline(always)]
+    pub(super) fn html_inline_hook(&mut self, _raw: &[u8]) -> bool {
+        false
     }
 
     #[inline(always)]

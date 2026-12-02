@@ -71,7 +71,7 @@ impl Converter<'_> {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     if self.opt.safe {
                         self.out.push_str("<!-- raw HTML omitted -->");
-                    } else {
+                    } else if !self.html_inline_hook(&t[s..e]) {
                         self.out
                             .push_str(unsafe { std::str::from_utf8_unchecked(&t[s..e]) });
                     }

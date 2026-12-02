@@ -143,6 +143,7 @@ fn lazy_pulldown(src: &str) -> String {
 }
 
 fn main() {
+    per_point();
     let opt = Options::default();
     println!("--- the job streamed (only a heading is buffered), best of 7, us");
     for (name, src) in [("posts", include_str!("../corpus/posts.md")), ("readme", include_str!("../corpus/readme.md")), ("spec", include_str!("../corpus/spec-0.31.2.txt"))] {
@@ -155,5 +156,36 @@ fn main() {
         println!("{name:7} to_html {plain:8.1}   hooks: no points {none:8.1}  all points, no edits {quiet:8.1} ({:+.1}%)", (quiet / plain - 1.0) * 100.0);
         assert!(lazy_events(src, opt).contains("<h1 id=\"") || lazy_events(src, opt).contains("<h2 id=\""), "the job wrote no heading ids");
         println!("{name:7} pulldown {pd:8.1}   fastmd events {ev:8.1}   fastmd hooks {hk:8.1}   (events {:.2}x, hooks {:.2}x of pulldown)", pd / ev, pd / hk);
+    }
+}
+
+struct Points(Wants);
+impl Hooks for Points {
+    fn wants(&self) -> Wants {
+        self.0
+    }
+}
+
+#[allow(dead_code)]
+pub fn per_point() {
+    let opt = Options::default();
+    println!("--- cost of each hook point asked for, nothing changed (% over to_html)");
+    let sets: [(&str, Wants); 7] = [
+        ("heading", Wants::HEADING),
+        ("link", Wants::LINK),
+        ("image", Wants::IMAGE),
+        ("table", Wants::TABLE),
+        ("code", Wants::CODE),
+        ("html", Wants::HTML),
+        ("all", Wants::ALL),
+    ];
+    for (name, src) in [("posts", include_str!("../corpus/posts.md")), ("readme", include_str!("../corpus/readme.md")), ("spec", include_str!("../corpus/spec-0.31.2.txt"))] {
+        let plain = best(|| fastmd::to_html(std::hint::black_box(src)).len());
+        let mut row = format!("{name:7} to_html {plain:7.1} |");
+        for (n, w) in sets {
+            let t = best(|| to_html_with(std::hint::black_box(src), &opt, &mut Points(w)).len());
+            row.push_str(&format!(" {n} {:+.1}%", (t / plain - 1.0) * 100.0));
+        }
+        println!("{row}");
     }
 }
