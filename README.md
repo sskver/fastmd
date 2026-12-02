@@ -48,7 +48,7 @@ by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task list
 
 ## how i tested it
 
-mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists, autolinks and one tilde strikethrough are checked the same way against cmark-gfm (99.9% or better on tens of thousands of generated documents, and 100% on the structured ones), and footnotes at 97 to 98% on deliberately nasty label soup (empty labels, labels with newlines and so on). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
+mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists, autolinks and one tilde strikethrough are checked the same way against cmark-gfm (99.9% or better on tens of thousands of generated documents, and 100% on the structured ones), and footnotes at 99.5% or better on deliberately nasty label soup (empty labels, labels with newlines and so on). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
 
 ## more
 
