@@ -18,9 +18,9 @@ on the command line it's ahead of the other converters people reach for. same ma
 
 | on the command line | fastmd | md4c   | cmark  | comrak |
 |---------------------|--------|--------|--------|--------|
-| spec (12 MB)        | 40ms   | 54ms   | 112ms  | 132ms  |
-| posts (2.6 MB)      | 6.0ms  | 8.2ms  | 15ms   | 16ms   |
-| readme (187 KB)     | 2.8ms  | 3.0ms  | 3.8ms  | 4.6ms  |
+| spec (12 MB)        | 38ms   | 54ms   | 112ms  | 130ms  |
+| posts (2.6 MB)      | 5.9ms  | 7.4ms  | 15ms   | 15ms   |
+| readme (187 KB)     | 2.3ms  | 2.4ms  | 3.4ms  | 4.0ms  |
 
 comrak runs with `--unsafe --syntax-highlighting none`, so it does the same job as the others (its cli highlights code blocks by default, which costs it a lot more).
 
