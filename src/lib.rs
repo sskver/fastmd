@@ -63,7 +63,6 @@ pub struct Options {
 ///
 /// If `src` is 4 GiB or longer: the block tree keeps its text as 32 bit offsets into the source.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
-    assert!(src.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
     // CommonMark counts both \r\n and a lone \r as line endings, so normalize
     // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
     // pass finds out whether either is present, the rewrite only runs if so
@@ -96,6 +95,7 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     } else {
         b0
     };
+    assert!(bytes.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
     let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
     // the blocks first: every definition and footnote is known before the first inline is rendered
     let mut d = doc::Parser::new(body, *opt).parse();
