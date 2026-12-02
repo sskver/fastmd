@@ -212,7 +212,7 @@ impl Converter {
                         self.out.push(' ');
                     }
                     // SAFETY: the input is a &str and a line ends at a newline
-                    self.out.push_str(unsafe { std::str::from_utf8_unchecked(line_text(src, &l)) });
+                    self.out.push_str(unsafe { std::str::from_utf8_unchecked(line_text(src, l)) });
                     self.out.push('\n');
                 }
             }
@@ -265,7 +265,7 @@ impl Converter {
             if k > 0 {
                 buf.push(b'\n');
             }
-            buf.extend_from_slice(line_text(src, &l));
+            buf.extend_from_slice(line_text(src, l));
         }
         let t = buf.trim_ascii_end();
         if n.kind == K::Para && n.ext == 1 {
@@ -330,7 +330,7 @@ impl Converter {
             for _ in 0..l.pad {
                 self.out.push(' ');
             }
-            escape_html_to(line_text(src, &l), &mut self.out, Esc::Raw);
+            escape_html_to(line_text(src, l), &mut self.out, Esc::Raw);
             self.out.push('\n');
         }
         self.out.push_str("</code></pre>\n");
