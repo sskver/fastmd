@@ -188,6 +188,16 @@ impl Converter {
             }
             K::Heading => {
                 self.cr();
+                #[cfg(feature = "hooks")]
+                if let (Some(h), true) = (self.hooks, self.hook_mask & hooks::HEADING != 0) {
+                    let saved = std::mem::take(&mut self.out);
+                    self.leaf_inline(src, d, n);
+                    let inner = std::mem::replace(&mut self.out, saved);
+                    // SAFETY: set by `to_html_with` for the length of the call
+                    let attrs = unsafe { (*h).heading_attrs(n.n0 as u8, &inner) }.unwrap_or_default();
+                    self.out.push_str(&format!("<h{}{attrs}>{inner}</h{}>\n", n.n0, n.n0));
+                    return;
+                }
                 self.out.push_str("<h");
                 self.out.push((b'0' + n.n0 as u8) as char);
                 self.out.push('>');
@@ -288,6 +298,23 @@ impl Converter {
 
     fn code_block(&mut self, src: &[u8], d: &Doc, n: &Node) {
         self.cr();
+        #[cfg(feature = "hooks")]
+        if let (Some(h), true) = (self.hooks, self.hook_mask & hooks::CODE != 0) {
+            let first = if n.fenced { n.l0 as usize + 1 } else { n.l0 as usize };
+            let info = if n.fenced && n.l0 < n.l1 { String::from_utf8_lossy(line_text(src, &d.lines[n.l0 as usize])).trim().to_string() } else { String::new() };
+            let mut code = String::new();
+            for l in &d.lines[first.min(n.l1 as usize)..n.l1 as usize] {
+                for _ in 0..l.pad {
+                    code.push(' ');
+                }
+                code.push_str(&String::from_utf8_lossy(line_text(src, l)));
+                code.push('\n');
+            }
+            // SAFETY: set by `to_html_with` for the length of the call
+            if unsafe { (*h).code_block(&info, &code, &mut self.out) } {
+                return;
+            }
+        }
         self.out.push_str("<pre><code");
         let mut first = n.l0 as usize;
         if n.fenced {

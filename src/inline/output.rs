@@ -158,7 +158,7 @@ pub(crate) fn encode_dest(out: &mut String, s: &[u8]) {
 
 /// like encode_dest, but the bytes are taken as they are: an extended autolink
 /// keeps `&amp;` as written, so its `&` is escaped like any other
-pub(super) fn encode_dest_raw(out: &mut String, s: &[u8]) {
+pub(crate) fn encode_dest_raw(out: &mut String, s: &[u8]) {
     let mut i = 0;
     while i < s.len() {
         let st = i;

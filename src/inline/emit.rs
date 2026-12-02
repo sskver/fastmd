@@ -99,6 +99,8 @@ impl Converter {
                     }
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
+                    #[cfg(feature = "hooks")]
+                    let p = self.rewrite_dest(p);
                     self.out.push_str("<a href=\"");
                     if !(self.opt.safe && is_dangerous_url(&p.dest)) {
                         encode_dest(&mut self.out, &p.dest);
@@ -123,6 +125,8 @@ impl Converter {
                 Kind::Image => {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
+                    #[cfg(feature = "hooks")]
+                    let p = self.rewrite_dest(p);
                     self.out.push_str("<img src=\"");
                     if !(self.opt.safe && is_dangerous_url(&p.dest)) {
                         encode_dest(&mut self.out, &p.dest);
@@ -313,4 +317,18 @@ impl Converter {
         }
     }
 
+}
+
+#[cfg(feature = "hooks")]
+impl Converter {
+    /// let the hooks rewrite a link or image destination
+    pub(super) fn rewrite_dest(&mut self, mut p: Box<Pay>) -> Box<Pay> {
+        if let (Some(h), true) = (self.hooks, self.hook_mask & crate::hooks::LINK != 0) {
+            let mut s = String::from_utf8_lossy(&p.dest).into_owned();
+            // SAFETY: set by `to_html_with` for the length of the call
+            unsafe { (*h).link_dest(&mut s) };
+            p.dest = s.into_bytes();
+        }
+        p
+    }
 }

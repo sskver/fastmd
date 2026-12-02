@@ -15,6 +15,12 @@ mod lines;
 mod refs;
 mod render;
 
+#[cfg(feature = "events")]
+pub mod events;
+
+#[cfg(feature = "hooks")]
+pub mod hooks;
+
 use classify::*;
 use inline::escape_html_to;
 use lines::*;
@@ -63,6 +69,16 @@ pub struct Options {
 ///
 /// If `src` is 4 GiB or longer: the block tree keeps its text as 32 bit offsets into the source.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
+    convert(src, opt, None)
+}
+
+#[cfg(feature = "hooks")]
+type HookPtr = Option<(*mut (dyn hooks::Hooks + 'static), u8)>;
+#[cfg(not(feature = "hooks"))]
+type HookPtr = Option<std::convert::Infallible>;
+
+#[inline]
+fn convert(src: &str, opt: &Options, hooks: HookPtr) -> String {
     // CommonMark counts both \r\n and a lone \r as line endings, so normalize
     // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
     // pass finds out whether either is present, the rewrite only runs if so
@@ -100,6 +116,13 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // the blocks first: every definition and footnote is known before the first inline is rendered
     let mut d = doc::Parser::new(body, *opt).parse();
     let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), *opt);
+    #[cfg(feature = "hooks")]
+    {
+        c.hooks = hooks.map(|h| h.0);
+        c.hook_mask = hooks.map_or(0, |h| h.1);
+    }
+    #[cfg(not(feature = "hooks"))]
+    let _ = hooks;
     c.render_doc(body, &d);
     c.render_footnotes();
     d.recycle();
@@ -165,6 +188,10 @@ struct Converter {
     tcol: u32,
     /// link reference definitions, collected by the block parser
     refs: refs::Map,
+    #[cfg(feature = "hooks")]
+    hooks: Option<*mut (dyn hooks::Hooks + 'static)>,
+    #[cfg(feature = "hooks")]
+    hook_mask: u8,
 }
 
 /// hard limit on the nesting of block containers and of inline link/emphasis. past the cap
@@ -191,6 +218,10 @@ impl Converter {
             fns: None,
             tcol: 0,
             refs,
+            #[cfg(feature = "hooks")]
+            hooks: None,
+            #[cfg(feature = "hooks")]
+            hook_mask: 0,
         }
     }
 

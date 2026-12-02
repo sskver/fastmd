@@ -9,6 +9,8 @@ mod delim;
 mod scan;
 mod links;
 mod emit;
+#[cfg(feature = "events")]
+mod events;
 
 use super::entities::try_entity;
 use super::{autolink, html, refs, Converter, Esc};
