@@ -163,9 +163,6 @@ pub(crate) fn parse_def_at(src: &[u8], start: usize) -> Option<(Vec<u8>, Def, us
         return None; // blank label
     }
     i = lend + 1;
-    while i < n && (src[i] == b' ' || src[i] == b'\t') {
-        i += 1;
-    }
     if src.get(i) != Some(&b':') {
         return None;
     }

@@ -1501,3 +1501,8 @@ fn lazy_line_after_half_consumed_tab_keeps_utf8() {
     assert_eq!(out, "<ul>\n<li>\n<ol>\n<li>a\n\u{e9}</li>\n</ol>\n</li>\n</ul>\n");
 }
 
+#[test]
+fn no_space_between_definition_label_and_colon() {
+    check("[x] :/u\n\n[x]\n", "<p>[x] :/u</p>\n<p>[x]</p>\n");
+    check("- [x] foo\nbar\n", "<ul>\n<li>[x] foo\nbar</li>\n</ul>\n");
+}
