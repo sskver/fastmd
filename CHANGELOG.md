@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5](https://github.com/sskver/fastmd/compare/v0.2.4...v0.2.5) - 2026-12-04
+
+### Fixed
+
+- clippy sliced_string_as_bytes in the email hook
+- check the 4 GiB limit after normalization in events, drop the unreachable email arm
+- cap definition labels at 1000 bytes like cmark, drop the stale safe-mode note in safety tests
+- the link hook sees extended email autolinks
+- events honor Options::safe like the html path
+
 ## [0.2.4](https://github.com/sskver/fastmd/compare/v0.2.3...v0.2.4) - 2026-12-04
 
 ### Performance
