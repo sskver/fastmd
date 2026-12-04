@@ -268,13 +268,15 @@ guided optimization: `scripts/pgo.sh` (needs an `llvm-profdata` matching
 `rustc --version --verbose`'s LLVM; `nix shell nixpkgs#llvmPackages_23.llvm`
 for rustc 1.99).
 
-### why not AVX2/AVX-512?
+### wider vectors: AVX2 and AVX-512
 
-measured earlier on the same machine (Zen 4, full AVX-512):
+what shipped: on x86-64 the inline pass uses one AVX2 scan (`find_text`), chosen at run time, with SSE2 as the fallback. AVX-512 is not used. the history, because the first attempt at wider vectors did not pay off:
+
+a drop-in wider `simd_find`, measured on the same machine (Zen 4, full AVX-512):
 
 | simd_find variant              | spec   | posts  |
 |--------------------------------|--------|--------|
-| SSE2, hand written (shipped)   | 512us  | 27.5us |
+| SSE2, hand written (then)      | 512us  | 27.5us |
 | AVX2 (`-Ctarget-cpu=x86-64-v3`)| 533us  | 28.3us |
 | AVX-512 (`-Ctarget-cpu=znver4`)| 519us  | 25.7us |
 | AVX-512 runtime dispatch       | 566us  | 31.8us |
@@ -283,7 +285,7 @@ most slices are under 64 bytes (paragraph text, individual lines), so a
 wide block loop rarely runs more than once while the per-call cost goes
 up. `-Ctarget-cpu=native` is equal or slightly slower here. SSE2 is the
 x86-64 baseline, so `simd_find` itself needs no runtime detection. that table is
-a wider drop-in for one needle scan; what did pay off later was a different
+a wider drop-in for one needle scan, and it did not help. what did pay off later was a different
 shape: `find_text`, one AVX2 scan that looks up each byte's two nibbles with
 `pshufb` and finds every stop of the inline pass (the syntax characters, `&`
 `"` `>`, and a space before a newline) at once, so text that needs no work is
