@@ -985,6 +985,16 @@ thread_local! {
 }
 
 impl Doc {
+    /// the same as `recycle`, for a document that is only borrowed (an event parser being dropped)
+    #[cfg(feature = "events")]
+    pub(crate) fn recycle_in_place(&mut self) {
+        let nodes = std::mem::take(&mut self.nodes);
+        let lines = std::mem::take(&mut self.lines);
+        if nodes.capacity() <= 1 << 16 && lines.capacity() <= 1 << 16 {
+            POOL.with(|p| p.set(Some((nodes, lines))));
+        }
+    }
+
     /// hand the arrays back for the next document; a very large one is not worth keeping
     pub(crate) fn recycle(self) {
         if self.nodes.capacity() <= 1 << 16 && self.lines.capacity() <= 1 << 16 {

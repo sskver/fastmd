@@ -21,6 +21,25 @@ pulldown-cmark = "0.13"
 name = "convert"
 harness = false
 
+[[bench]]
+name = "events"
+harness = false
+required-features = ["events"]
+
+[features]
+# an event stream over the same parser, like pulldown-cmark's. off by default while the api settles
+events = []
+# fixed-point hooks in the html writer, the other way to let a caller change the output
+hooks = []
+
 [profile.release]
 lto = true
 codegen-units = 1
+
+[[example]]
+name = "shapes_time"
+required-features = ["events", "hooks"]
+
+[[example]]
+name = "hooks_blog"
+required-features = ["hooks"]

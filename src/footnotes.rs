@@ -100,7 +100,7 @@ pub(crate) fn fn_def_label(line: &[u8]) -> Option<(Vec<u8>, usize)> {
     Some((line[lstart..i].to_vec(), i + 2))
 }
 
-impl Converter {
+impl Converter<'_> {
     /// scan and resolve the footnote reference `[^label]` at `t[i]`
     pub(crate) fn footnote_ref(&mut self, t: &[u8], i: usize) -> FnScan {
         let n = t.len();

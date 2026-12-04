@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Converter {
+impl Converter<'_> {
     // ----------------------------------------------------------------
     // emit
     // ----------------------------------------------------------------
@@ -71,7 +71,7 @@ impl Converter {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     if self.opt.safe {
                         self.out.push_str("<!-- raw HTML omitted -->");
-                    } else {
+                    } else if !self.html_inline_hook(&t[s..e]) {
                         self.out
                             .push_str(unsafe { std::str::from_utf8_unchecked(&t[s..e]) });
                     }
@@ -79,16 +79,30 @@ impl Converter {
                 Kind::Autolink => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     let inner = &t[s..e];
-                    self.out.push_str("<a href=\"");
-                    if !has_uri_scheme(inner) {
-                        self.out.push_str("mailto:");
+                    let mailto = !has_uri_scheme(inner);
+                    let edit = self.autolink_hook(if mailto { "mailto:" } else { "" }, inner, true);
+                    let unwrap = edit.as_ref().is_some_and(|e| e.unwrap);
+                    if !unwrap {
+                        self.out.push_str("<a href=\"");
+                        match edit.as_ref().and_then(|e| e.dest.as_deref()) {
+                            Some(d) => self.write_dest(&[], Some(d)),
+                            None => {
+                                if mailto {
+                                    self.out.push_str("mailto:");
+                                }
+                                self.write_dest(inner, None);
+                            }
+                        }
+                        self.out.push('"');
+                        if let Some(e) = &edit {
+                            crate::hooks::push_attrs(&mut self.out, &e.attrs);
+                        }
+                        self.out.push('>');
                     }
-                    if !(self.opt.safe && is_dangerous_url(inner)) {
-                        encode_dest(&mut self.out, inner);
-                    }
-                    self.out.push_str("\">");
                     escape_html_to(inner, &mut self.out, Esc::Raw);
-                    self.out.push_str("</a>");
+                    if !unwrap {
+                        self.out.push_str("</a>");
+                    }
                 }
                 Kind::Link => {
                     if depth >= crate::MAX_DEPTH {
@@ -99,15 +113,18 @@ impl Converter {
                     }
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
-                    self.out.push_str("<a href=\"");
-                    if !(self.opt.safe && is_dangerous_url(&p.dest)) {
-                        encode_dest(&mut self.out, &p.dest);
+                    let edit = self.link_hook(&p, t, &*nodes, i + 1, ce);
+                    let unwrap = edit.as_ref().is_some_and(|e| e.unwrap);
+                    if !unwrap {
+                        self.out.push_str("<a href=\"");
+                        self.write_dest(&p.dest, edit.as_ref().and_then(|e| e.dest.as_deref()));
+                        self.out.push('"');
+                        self.write_title(p.title.as_deref(), edit.as_ref().and_then(|e| e.title.as_ref()));
+                        if let Some(e) = &edit {
+                            crate::hooks::push_attrs(&mut self.out, &e.attrs);
+                        }
+                        self.out.push('>');
                     }
-                    self.out.push('"');
-                    if let Some(ti) = &p.title {
-                        self.emit_title(ti);
-                    }
-                    self.out.push('>');
                     if AL {
                         self.al.in_link += 1;
                     }
@@ -115,7 +132,9 @@ impl Converter {
                     if AL {
                         self.al.in_link -= 1;
                     }
-                    self.out.push_str("</a>");
+                    if !unwrap {
+                        self.out.push_str("</a>");
+                    }
                     self.reclaim(p);
                     i = ce;
                     continue;
@@ -123,17 +142,31 @@ impl Converter {
                 Kind::Image => {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
-                    self.out.push_str("<img src=\"");
-                    if !(self.opt.safe && is_dangerous_url(&p.dest)) {
-                        encode_dest(&mut self.out, &p.dest);
+                    let edit = self.image_hook(&p, t, &*nodes, i + 1, ce);
+                    if let Some(e) = &edit {
+                        self.out.push_str(&e.before);
                     }
-                    self.out.push_str("\" alt=\"");
-                    self.emit_alt(t, nodes, i + 1, ce, depth + 1);
-                    self.out.push('"');
-                    if let Some(ti) = &p.title {
-                        self.emit_title(ti);
+                    if let Some(r) = edit.as_ref().and_then(|e| e.replace.as_deref()) {
+                        // a hook wrote the whole element
+                        self.out.push_str(r);
+                    } else {
+                        self.out.push_str("<img src=\"");
+                        self.write_dest(&p.dest, edit.as_ref().and_then(|e| e.src.as_deref()));
+                        self.out.push_str("\" alt=\"");
+                        match edit.as_ref().and_then(|e| e.alt.as_deref()) {
+                            Some(a) => escape_html_to(a.as_bytes(), &mut self.out, Esc::Raw),
+                            None => self.emit_alt(t, nodes, i + 1, ce, depth + 1),
+                        }
+                        self.out.push('"');
+                        self.write_title(p.title.as_deref(), edit.as_ref().and_then(|e| e.title.as_ref()));
+                        if let Some(e) = &edit {
+                            crate::hooks::push_attrs(&mut self.out, &e.attrs);
+                        }
+                        self.out.push_str(" />");
                     }
-                    self.out.push_str(" />");
+                    if let Some(e) = &edit {
+                        self.out.push_str(&e.after);
+                    }
                     recycle(nodes, i + 1, ce, &mut self.paypool, &mut self.spanstack);
                     self.reclaim(p);
                     i = ce;
@@ -142,16 +175,32 @@ impl Converter {
                 Kind::Bare => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     let inner = &t[s..e];
-                    self.out.push_str("<a href=\"");
-                    self.out.push_str(match nd.c {
+                    let prefix = match nd.c {
                         1 => "http://",
                         2 => "mailto:",
                         _ => "",
-                    });
-                    encode_dest_raw(&mut self.out, inner);
-                    self.out.push_str("\">");
+                    };
+                    let edit = self.autolink_hook(prefix, inner, false);
+                    let unwrap = edit.as_ref().is_some_and(|e| e.unwrap);
+                    if !unwrap {
+                        self.out.push_str("<a href=\"");
+                        match edit.as_ref().and_then(|e| e.dest.as_deref()) {
+                            Some(d) => self.write_dest(&[], Some(d)),
+                            None => {
+                                self.out.push_str(prefix);
+                                encode_dest_raw(&mut self.out, inner);
+                            }
+                        }
+                        self.out.push('"');
+                        if let Some(e) = &edit {
+                            crate::hooks::push_attrs(&mut self.out, &e.attrs);
+                        }
+                        self.out.push('>');
+                    }
                     escape_html_to(inner, &mut self.out, Esc::Raw);
-                    self.out.push_str("</a>");
+                    if !unwrap {
+                        self.out.push_str("</a>");
+                    }
                 }
                 Kind::Soft => self.out.push('\n'),
                 Kind::Br => self.out.push_str("<br />\n"),
@@ -244,6 +293,40 @@ impl Converter {
         p.dest.clear();
         p.title = None;
         self.paypool.push(p);
+    }
+
+    /// a destination: the one a hook chose (already resolved, percent-encoded here) or the parsed
+    /// one. the url policy of safe mode looks at what is written, so a hook cannot get past it
+    pub(super) fn write_dest(&mut self, raw: &[u8], over: Option<&str>) {
+        match over {
+            Some(s) => {
+                if !(self.opt.safe && is_dangerous_url(s.as_bytes())) {
+                    encode_dest_raw(&mut self.out, s.as_bytes());
+                }
+            }
+            None => {
+                if !(self.opt.safe && is_dangerous_url(raw)) {
+                    encode_dest(&mut self.out, raw);
+                }
+            }
+        }
+    }
+
+    /// a title attribute: the one a hook chose, or the parsed one
+    pub(super) fn write_title(&mut self, raw: Option<&[u8]>, over: Option<&Option<String>>) {
+        match over {
+            Some(Some(t)) => {
+                self.out.push_str(" title=\"");
+                escape_html_to(t.as_bytes(), &mut self.out, Esc::Raw);
+                self.out.push('"');
+            }
+            Some(None) => {}
+            None => {
+                if let Some(ti) = raw {
+                    self.emit_title(ti);
+                }
+            }
+        }
     }
 
     pub(super) fn emit_title(&mut self, ti: &[u8]) {

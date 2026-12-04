@@ -15,6 +15,14 @@ mod lines;
 mod refs;
 mod render;
 
+#[cfg(feature = "events")]
+pub mod events;
+
+#[cfg(feature = "hooks")]
+pub mod hooks;
+#[cfg(not(feature = "hooks"))]
+mod hooks;
+
 use classify::*;
 use inline::escape_html_to;
 use lines::*;
@@ -63,6 +71,11 @@ pub struct Options {
 ///
 /// If `src` is 4 GiB or longer: the block tree keeps its text as 32 bit offsets into the source.
 pub fn to_html_opt(src: &str, opt: &Options) -> String {
+    convert(src, opt, None)
+}
+
+#[inline]
+fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> String {
     // CommonMark counts both \r\n and a lone \r as line endings, so normalize
     // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
     // pass finds out whether either is present, the rewrite only runs if so
@@ -100,6 +113,10 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
     // the blocks first: every definition and footnote is known before the first inline is rendered
     let mut d = doc::Parser::new(body, *opt).parse();
     let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), *opt);
+    if let Some(h) = hooks {
+        c.hook_wants = h.wants();
+        c.hooks = Some(h);
+    }
     c.render_doc(body, &d);
     c.render_footnotes();
     d.recycle();
@@ -127,7 +144,7 @@ fn skip_front_matter(src: &[u8]) -> Option<&[u8]> {
     None // unterminated: not front matter
 }
 
-struct Converter {
+struct Converter<'h> {
     out: String,
     /// scratch buffer reused for paragraph text gathered from several lines
     scratch: Vec<u8>,
@@ -165,6 +182,18 @@ struct Converter {
     tcol: u32,
     /// link reference definitions, collected by the block parser
     refs: refs::Map,
+    /// the hooks of a `to_html_with` call, and the points they asked for
+    hooks: Option<&'h mut dyn hooks::Hooks>,
+    hook_wants: hooks::Wants,
+    /// the buffer a heading hook renders its content into, kept between headings
+    #[cfg_attr(not(feature = "hooks"), allow(dead_code))]
+    hook_buf: String,
+    /// html to write after each open table, innermost last
+    #[cfg_attr(not(feature = "hooks"), allow(dead_code))]
+    table_after: Vec<String>,
+    /// scratch for the event walker
+    #[cfg(feature = "events")]
+    evbuf: Vec<u8>,
 }
 
 /// hard limit on the nesting of block containers and of inline link/emphasis. past the cap
@@ -173,7 +202,7 @@ struct Converter {
 /// bounded by the cap
 const MAX_DEPTH: u32 = 1000;
 
-impl Converter {
+impl<'h> Converter<'h> {
     fn new(cap: usize, refs: refs::Map, opt: Options) -> Self {
         Converter {
             out: String::with_capacity(cap),
@@ -191,6 +220,12 @@ impl Converter {
             fns: None,
             tcol: 0,
             refs,
+            hooks: None,
+            hook_wants: hooks::Wants::NONE,
+            table_after: Vec::new(),
+            hook_buf: String::new(),
+            #[cfg(feature = "events")]
+            evbuf: Vec::new(),
         }
     }
 

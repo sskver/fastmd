@@ -143,6 +143,48 @@ next-line destination), a reference whose label spans a newline, note bodies
 continued at the definition's own content column, and a few exotic
 blank-checkbox combinations. strikethrough was always on.
 
+## hooks
+
+`--features hooks`, off by default. `to_html_with(src, &opt, &mut hooks)` renders like `to_html_opt` and calls your `Hooks` implementation at the points below. every method has a default that does nothing, so you implement the ones you need.
+
+most hooks *decorate*: you get a small struct, edit it, and the writer renders its normal tag with your edits, so adding an id does not mean re-writing headings. three hooks *replace* (code blocks and raw html), and they can decline.
+
+| hook | you get | you can |
+|---|---|---|
+| `heading` | `level()`, `html()` (the rendered content), `text()` (plain text, references decoded, markup removed) | `set_id`, `add_class`, `attr`, `before`, `after` (both inside the tag), `set_inner_html` |
+| `link` | `dest()`, `title()`, `text()`, `is_autolink()` | `set_dest`, `set_title`, `remove_title`, `attr`, `unwrap` (keep the label, drop the `<a>`) |
+| `image` | `src()`, `alt()` (plain text), `title()` | `set_src`, `set_alt`, `set_title`, `remove_title`, `attr`, `wrap` (html around the `<img>`), `replace` (your own html instead of the `<img>`) |
+| `table` | | `before`, `after` |
+| `code_block` | `info()`, `lang()`, `code()`, `is_fenced()`, `default_html()` | write to `Out` and return `Handled::Yes`, or `Handled::No` for the default |
+| `html_block`, `html_inline` | the raw html | the same |
+
+what to know:
+
+- text a hook may want (`text()`, `alt()`, `code()`, `default_html()`, and the decoded `dest()`, `src()`, `title()`, `info()`) is worked out the first time you ask and not before, so a hook that does not look at it does not pay for it. the readers take `&self` and hand back a `&str` that lives as long as the context, so you can hold several at once and read them while you call a setter, without copying (`let dest = l.dest(); if dest.starts_with("/") { l.set_dest(format!("/blog{dest}")) }`). a value read after a setter is the edited one.
+- `Out::push_html` writes raw html, `Out::push_text` escapes. attribute values are escaped for you, and an attribute name with anything outside letters, digits and `-_:.` is dropped, so a name cannot close the tag.
+- a heading hook runs after the heading's content is rendered, so a link inside a heading has met its own hook by then. a replace hook that returns `Handled::No` has whatever it wrote thrown away.
+- `Options::safe` comes first. raw html is replaced before an html hook could see it (those two hooks are not called in safe mode), and the `javascript:` check runs on the destination that is finally written, after your rewrite, so a hook cannot get past it. a code block hook still runs in safe mode.
+- `Hooks::wants()` says which points an implementation uses. the default is all of them, which is always correct. an implementation that knows it only uses a few can return them (`Wants::HEADING | Wants::LINK`) and the writer skips the preparation for the rest. forgetting a point there means that hook is never called.
+- state lives in your struct: collect a table of contents in `heading`, read it after `to_html_with` returns.
+
+what it costs, measured on the corpora (nothing else running): a build with the feature compiled in, and plain `to_html`, is the same speed as without it. a hook set that asks for every point and changes nothing costs about 2 to 5 percent, and one that declares what it uses costs nothing for the rest. the job from the readme (an id on every heading, a prefix on relative links, streamed) takes 51 / 5.4 / 425 us on posts / readme / spec, against 89 / 9.3 / 623 us for the same job over pulldown-cmark's events.
+
+`tests/hooks.rs` holds the checks: a hook set that changes nothing (asking for every point, reading everything, declining every replace) reproduces `to_html_opt` byte for byte on the corpora in four option sets and on 15000 generated documents, and each job in `examples/hooks_blog.rs` has a test.
+
+not covered: custom block or inline syntax, source positions, the footnote section, per-cell table hooks, and inline code spans.
+
+## events
+
+`--features events`, off by default. `events::Parser::new(src)` (or `new_ext(src, opt)`) is an iterator of `Event`s in the shape of pulldown-cmark's, and `events::push_html` writes a stream back as html. it is a second consumer of the same parser, so `to_html` is untouched.
+
+- text events carry decoded text (references resolved, backslash escapes gone) as a `CowStr`: borrowed from the source where it can be, stored inline when it is 22 bytes or less (no allocation), boxed otherwise.
+- a tight list has no `Paragraph` events around its items' text, as in pulldown-cmark. a code block's lines are `Text` events with their newlines, a raw html block is `Html` events per line between `Start(HtmlBlock)` and `End(HtmlBlock)`.
+- `push_html` is held to the converter in the tests: the html it writes from a stream equals `to_html_opt` on every spec example, the corpora and 20000 generated documents, with tables and task lists on.
+
+speed against pulldown-cmark's iterator (criterion, in process, us): posts 31.9 vs 43.5, readme 5.8 vs 6.4, spec 477 vs 416. writing the html back with `push_html` is 44 vs 55 on posts, 7.9 vs 7.1 on readme and 712 vs 557 on spec. so about the same speed, a bit faster on prose and slower on entity and html heavy text. if what you need is html, `to_html` and the hooks are the fast way.
+
+not covered yet: the footnote section (definitions arrive in place, numbering is up to the consumer), extended autolinks, safe mode, and source positions.
+
 ## limits
 
 deliberate bounds that turn adversarial inputs into degraded output
@@ -276,7 +318,7 @@ code. a size cap and a timeout are still sensible for untrusted input.
 
 the crate is not `forbid(unsafe)`; the sites are few and each is local:
 
-- `from_utf8_unchecked` in `inline/`, `entities.rs` and `render.rs`: every
+- `from_utf8_unchecked` in `inline/` (the event walker too), `entities.rs` and `render.rs`: every
   slice is split at an ASCII boundary byte, and every block line is a range
   that starts and ends on a character boundary, so the UTF-8 invariant holds
   by construction. the block ranges are the part that can break (a partly
@@ -305,12 +347,16 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
 nix develop                    # cargo, clippy, rustfmt, cmark 0.31.2, python3
 cargo test --release           # unit + safety + spec + real-post difftests
 cargo clippy --release --all-targets
+cargo test --release --all-features             # the events and hooks features too
+cargo clippy --release --all-targets --all-features
 review/run_cases.sh            # golden cases against cmark
 FUZZ_N=4000 review/fuzz.sh <base-commit>   # differential fuzz, lists inputs newly wrong
 GFM_EXT=table,tasklist,footnotes FUZZ_N=4000 review/fuzzgfm.sh  # extensions vs cmark-gfm
 review/patho.sh                # slow and crashing shapes
 review/utf8fuzz.sh            # tab and non-ASCII fuzz, valid UTF-8 output (DEBUG=1 for the assertions)
 cargo bench --bench convert    # vs pulldown-cmark
+cargo bench --features events --bench events   # the event stream vs pulldown-cmark
+cargo run --release --features events,hooks --example shapes_time   # one job through hooks, events and pulldown-cmark
 scripts/bench.sh cargo bench --bench convert   # same, on quiet cores (see below)
 scripts/bench.sh nix shell nixpkgs#md4c nixpkgs#cmark nixpkgs#comrak nixpkgs#python3 -c scripts/cbench.sh   # the cli table
 ```

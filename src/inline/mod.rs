@@ -9,6 +9,9 @@ mod delim;
 mod scan;
 mod links;
 mod emit;
+mod hookpoints;
+#[cfg(feature = "events")]
+mod events;
 
 use super::entities::try_entity;
 use super::{autolink, html, refs, Converter, Esc};
@@ -18,6 +21,7 @@ pub(crate) use output::*;
 pub(crate) use nodes::*;
 pub(crate) use delim::*;
 pub(crate) use links::*;
+pub(crate) use hookpoints::push_decoded;
 use scan::*;
 
 const ESC_INLINE: Esc = Esc::Entities; // paragraph text: content again
