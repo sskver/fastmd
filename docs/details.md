@@ -19,7 +19,7 @@ three stages:
   node has parent, first child and next links), so container depth needs no
   stack (a footnote definition renders into a buffer of its own through one
   recursive call, bounded by `MAX_DEPTH`)
-- an inline pass per text span: SSE2 scans jump between interesting bytes,
+- an inline pass per text span: simd scans (AVX2 or SSE2) jump between interesting bytes,
   a delimiter stack resolves emphasis, a bracket stack resolves links,
   then nodes emit directly into the output. the node array is append-only:
   a resolved link turns its opener node in place into the link (its
@@ -282,11 +282,26 @@ measured earlier on the same machine (Zen 4, full AVX-512):
 most slices are under 64 bytes (paragraph text, individual lines), so a
 wide block loop rarely runs more than once while the per-call cost goes
 up. `-Ctarget-cpu=native` is equal or slightly slower here. SSE2 is the
-x86-64 baseline, so the main path needs no runtime detection and stays
-portable (a scalar fallback exists for other targets). the one exception is
-the opt-in autolink sweep: it reads whole paragraphs (a few hundred bytes in
-prose) for three rare triggers, which is the shape wide blocks do suit, so on
-x86-64 it uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise.
+x86-64 baseline, so `simd_find` itself needs no runtime detection. that table is
+a wider drop-in for one needle scan; what did pay off later was a different
+shape: `find_text`, one AVX2 scan that looks up each byte's two nibbles with
+`pshufb` and finds every stop of the inline pass (the syntax characters, `&`
+`"` `>`, and a space before a newline) at once, so text that needs no work is
+crossed in one pass. it is chosen at run time with `is_x86_feature_detected!`
+and the SSE2 code remains as the fallback. `find_long` does the same for the
+`\r` and NUL check on whole documents. together with a one-pass code span
+writer, a clean-text flag that skips escaping, simd skip-ahead in link
+destinations and unescaping, and rendering contiguous paragraph lines
+straight from the source, it took the posts corpus from ~25us to ~19us, readme
+from ~4.3us to ~3.5us and spec from ~393us to ~338us. the opt-in autolink sweep
+also uses AVX2 at run time and SSE2 otherwise.
+
+other targets have no simd path. their `simd_find` reads a `u64` at a time
+and finds the first matching byte with the exact zero-byte trick, in safe
+code. a byte-at-a-time loop there was the whole reason fastmd lost to
+pulldown-cmark on a raspberry pi (11.5% of branches mispredicted, 60% more
+instructions per run than pulldown-cmark); reading 8 bytes at a time cut the
+posts corpus from 1.36ms to 0.71ms on a pi 3 b+. there is no neon path.
 
 
 ### pathological inputs
@@ -332,6 +347,7 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   position and start offset around the 16-byte block edges, and for
   `simd_find_stop` at every byte value on the edges of its signed-compare
   trick (0x20/0x21, 0x7f/0x80, 0xa0).
+- AVX2 intrinsics in `inline/simd.rs` (`find_text` and `find_long`), both `target_feature` functions called only after `is_x86_feature_detected!`. `find_text` is tested against the obvious byte loop with every byte value, and at every length up to 70, hit position and start offset (both of its modes), with an escape or a space planted before the stop. `find_long` is tested against `simd_find` at every length up to 200 and hit position.
 - SSE2 and AVX2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which
   look for `www.`, `://` and `@` a block at a time; the AVX2 version is a
   `target_feature` function called only after `is_x86_feature_detected!`).
