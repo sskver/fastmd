@@ -2,7 +2,7 @@
 
 #![cfg(feature = "events")]
 
-use fastmd::events::{push_html, Parser};
+use fastmd::events::{push_html, Event, Parser, Tag};
 use fastmd::{to_html_opt, Options};
 
 fn via_events(src: &str, opt: Options) -> String {
@@ -117,4 +117,78 @@ fn generated_documents_match() {
         }
     }
     report("generated", &bad);
+}
+
+fn safe() -> Options {
+    Options { safe: true, ..Default::default() }
+}
+
+fn safe_gfm() -> Options {
+    Options { safe: true, tables: true, tasklists: true, ..Default::default() }
+}
+
+#[test]
+fn safe_mode_spec_examples_match() {
+    for opt in [safe(), safe_gfm()] {
+        let mut bad = Vec::new();
+        for src in spec_inputs() {
+            let want = to_html_opt(&src, &opt);
+            let got = via_events(&src, opt);
+            if want != got {
+                bad.push((src, want, got));
+            }
+        }
+        report("safe spec", &bad);
+    }
+}
+
+#[test]
+fn safe_mode_hand_picked_cases_match() {
+    let cases = [
+        "<b>x</b> a <!-- c --> &lt;",
+        "<div>\nx\n</div>\n\npara <i>t</i>",
+        "- <b>x</b>\n\n> <div>\n> y\n> </div>",
+        "para\n\n<script>\nalert(1)\n</script>\n\nafter\n",
+        "[a](javascript:alert(1)) [b](JaVaScRiPt:x) [c](&#106;avascript:x) [d](vbscript:x) [e](file:///etc/passwd)\n",
+        "[ok](https://x.org) [rel](/p) [mail](mailto:a@b.c) [d](data:text/html;base64,AAAA)\n",
+        "[png](data:image/png;base64,AAAA) [svg](data:image/svg+xml;base64,AAAA) ![j](data:image/jpeg;base64,AAAA)\n",
+        "![x](javascript:alert(1)) ![ok](/a.png \"t\")\n",
+        "<javascript:alert(1)> <https://x.org> <a@b.c> <vbscript:y>\n",
+        "![alt with <b>html</b> inside](/u) ![and <i>more</i>](javascript:x)\n",
+        "[ref][r] and [r2] and [r3]\n\n[r]: javascript:x\n[r2]: /fine\n[r3]: data:text/html,hi\n",
+        "[a <b>x</b> b](/u) and *<i>em</i>* and `<code>` and <br/> end\n",
+        "www.example.com and http://a.b/c and me@example.com\n",
+    ];
+    let mut bad = Vec::new();
+    for src in cases {
+        for opt in [safe(), safe_gfm()] {
+            let want = to_html_opt(src, &opt);
+            let got = via_events(src, opt);
+            if want != got {
+                bad.push((src.to_string(), want, got));
+            }
+        }
+    }
+    report("safe hand-picked", &bad);
+}
+
+/// a consumer that writes its own html from the events must not get raw html or a dangerous url either
+#[test]
+fn safe_mode_stream_carries_no_raw_html_or_dangerous_destination() {
+    let src = "<b>x</b> [a](javascript:alert(1)) ![i](vbscript:y) <javascript:z>\n\n<div>\nq\n</div>\n";
+    for ev in Parser::new_ext(src, safe()) {
+        match ev {
+            Event::Html(s) | Event::InlineHtml(s) => {
+                assert!(s.contains("raw HTML omitted"), "raw html in the safe stream: {s:?}");
+            }
+            Event::Start(Tag::Link { dest, .. }) | Event::Start(Tag::Image { dest, .. }) => {
+                assert_eq!(&*dest, "", "dangerous destination kept: {dest:?}");
+            }
+            _ => {}
+        }
+    }
+    // and it is unchanged when safe mode is off: the raw html and the url arrive as written
+    let plain: Vec<_> = Parser::new_ext(src, Options::default()).collect();
+    assert!(plain.iter().any(|e| matches!(e, Event::InlineHtml(s) if &**s == "<b>")));
+    assert!(plain.iter().any(|e| matches!(e, Event::Start(Tag::Link { dest, .. }) if dest.starts_with("javascript:"))));
 }

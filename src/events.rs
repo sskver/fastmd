@@ -8,6 +8,9 @@
 //! borrow from the source where they can. `push_html` turns a stream back into html, and the tests
 //! hold it to the same bytes `to_html_opt` writes.
 //!
+//! `Options::safe` applies here as in the html path: raw html arrives as the omitted-comment and a
+//! dangerous destination as an empty one.
+//!
 //! not covered yet: the footnote section (definitions arrive in place, as events, and the numbering
 //! is left to the consumer) and extended autolinks.
 
@@ -434,7 +437,14 @@ impl<'a> Parser<'a> {
             K::Code => self.code_block(&n),
             K::Html => {
                 self.queue.push(Event::Start(Tag::HtmlBlock));
-                for k in n.l0..n.l1 {
+                // safe mode, as the html path has it: the whole block is one omitted-comment
+                let range = if self.conv.opt.safe {
+                    self.queue.push(Event::Html(CowStr::Borrowed("<!-- raw HTML omitted -->\n")));
+                    n.l0..n.l0
+                } else {
+                    n.l0..n.l1
+                };
+                for k in range {
                     let l = self.doc.lines[k as usize];
                     if l.pad == 0 {
                         if let Some(src) = self.borrowed() {

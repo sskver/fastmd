@@ -71,7 +71,7 @@ impl Converter<'_> {
         if saw_emph {
             process_emphasis(&mut nodes, 0, nlen, &mut ms, 0);
         }
-        self.ev_walk(own, t, &mut nodes, &ms, 0, nlen, 0, out);
+        self.ev_walk(own, t, &mut nodes, &ms, 0, nlen, 0, false, out);
         self.matchbuf = ms;
         self.nodebuf = nodes;
     }
@@ -86,6 +86,7 @@ impl Converter<'_> {
         lo: usize,
         hi: usize,
         depth: u32,
+        alt: bool,
         out: &mut Vec<Event<'a>>,
     ) {
         let mut i = lo;
@@ -131,12 +132,20 @@ impl Converter<'_> {
                         out.push(Event::Code(slice(own, t, s, e)));
                     }
                 }
-                Kind::Html => out.push(Event::InlineHtml(slice(own, t, nd.s as usize, nd.e as usize))),
+                Kind::Html => {
+                    // safe mode omits raw html, except inside an image: its alt is plain escaped text there, as in cmark
+                    if self.opt.safe && !alt {
+                        out.push(Event::InlineHtml(CowStr::Borrowed("<!-- raw HTML omitted -->")));
+                    } else {
+                        out.push(Event::InlineHtml(slice(own, t, nd.s as usize, nd.e as usize)));
+                    }
+                }
                 Kind::Autolink => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
                     let inner = &t[s..e];
                     let email = !has_uri_scheme(inner);
                     let dest = owned_decoded(inner, &mut self.evbuf);
+                    let dest = if self.opt.safe && is_dangerous_url(dest.as_bytes()) { CowStr::Borrowed("") } else { dest };
                     out.push(Event::Start(Tag::Link {
                         kind: if email { LinkKind::Email } else { LinkKind::Autolink },
                         dest,
@@ -154,6 +163,7 @@ impl Converter<'_> {
                     let ce = nd.e as usize;
                     let p = nd.pay.take().unwrap();
                     let dest = owned_decoded(&p.dest, &mut self.evbuf);
+                    let dest = if self.opt.safe && is_dangerous_url(dest.as_bytes()) { CowStr::Borrowed("") } else { dest };
                     let title: CowStr<'a> = match &p.title {
                         Some(ti) => owned_decoded(ti, &mut self.evbuf),
                         None => CowStr::Borrowed(""),
@@ -163,7 +173,7 @@ impl Converter<'_> {
                     } else {
                         out.push(Event::Start(Tag::Image { dest, title }));
                     }
-                    self.ev_walk(own, t, &mut *nodes, ms, i + 1, ce, depth + 1, out);
+                    self.ev_walk(own, t, &mut *nodes, ms, i + 1, ce, depth + 1, alt || !is_link, out);
                     out.push(Event::End(if is_link { TagEnd::Link } else { TagEnd::Image }));
                     self.reclaim(p);
                     i = ce;
