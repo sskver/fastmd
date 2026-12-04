@@ -39,7 +39,11 @@ impl Converter<'_> {
             match nd.k {
                 Kind::Text => {
                     let (s, e) = (nd.s as usize, nd.e as usize);
-                    escape_html_to(&t[s..e], &mut self.out, ESC_INLINE);
+                    if self.text_clean {
+                        push_run(&mut self.out, &t[s..e]);
+                    } else {
+                        escape_html_to(&t[s..e], &mut self.out, ESC_INLINE);
+                    }
                 }
                 Kind::Esc => {
                     // escaped punctuation is ordinary text: `"` `<` `>` come
@@ -236,6 +240,7 @@ impl Converter<'_> {
         while j < hi && is_run_node(&nodes[j]) {
             let nd = &nodes[j];
             match nd.k {
+                Kind::Text if self.text_clean => push_run(&mut self.out, &t[nd.s as usize..nd.e as usize]),
                 Kind::Text => escape_html_to(&t[nd.s as usize..nd.e as usize], &mut self.out, ESC_INLINE),
                 Kind::Esc => escape_html_to(&[nd.c], &mut self.out, Esc::Raw),
                 Kind::Open => self.out.push_str(if nd.n == 1 { "![" } else { "[" }),

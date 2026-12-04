@@ -96,12 +96,257 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     n
 }
 
+/// simd_find for a long slice (the whole-input scan), 64 bytes per step
+/// with avx2
+#[inline]
+pub(crate) fn find_long<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if s.len() >= from + 64 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: avx2 was detected just above
+        return unsafe { find_eq_avx2(s, from, needles) };
+    }
+    simd_find(s, from, needles)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_eq_avx2<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
+    use std::arch::x86_64::*;
+    let n = s.len();
+    let p = s.as_ptr();
+    let mut i = from;
+    let vs: [__m256i; N] = std::array::from_fn(|k| _mm256_set1_epi8(needles[k] as i8));
+    let hit = |v: __m256i| -> __m256i {
+        let mut m = _mm256_cmpeq_epi8(v, vs[0]);
+        let mut k = 1;
+        while k < N {
+            m = _mm256_or_si256(m, _mm256_cmpeq_epi8(v, vs[k]));
+            k += 1;
+        }
+        m
+    };
+    while i + 64 <= n {
+        let a = hit(_mm256_loadu_si256(p.add(i) as *const __m256i));
+        let b = hit(_mm256_loadu_si256(p.add(i + 32) as *const __m256i));
+        if _mm256_testz_si256(_mm256_or_si256(a, b), _mm256_or_si256(a, b)) == 0 {
+            let lo = _mm256_movemask_epi8(a) as u32 as u64;
+            let hi = _mm256_movemask_epi8(b) as u32 as u64;
+            return i + (lo | hi << 32).trailing_zeros() as usize;
+        }
+        i += 64;
+    }
+    while i + 32 <= n {
+        let bits = _mm256_movemask_epi8(hit(_mm256_loadu_si256(p.add(i) as *const __m256i))) as u32;
+        if bits != 0 {
+            return i + bits.trailing_zeros() as usize;
+        }
+        i += 32;
+    }
+    if i < n {
+        // callers have at least 64 bytes: the last 32 again, scanned part masked off
+        let base = n - 32;
+        let bits = _mm256_movemask_epi8(hit(_mm256_loadu_si256(p.add(base) as *const __m256i))) as u32 & (u32::MAX << (i - base));
+        return if bits != 0 { base + bits.trailing_zeros() as usize } else { n };
+    }
+    n
+}
+
+/// the inline scanner's byte classes as the two tables of a nibble lookup
+/// (byte b is in a class when bit k of `lo[b & 15] & hi[b >> 4]` is set):
+/// bits 0-5 are SCAN_SET, one bit per high nibble (0 newline, 2 `!*`,
+/// 3 `<`, 5 `[\\]_`, 6 `` ` ``, 7 `~`); bit 6 is `&` and `"` and bit 7 is `>`,
+/// the bytes escape_html_to rewrites that are not scanner stops
+#[cfg(target_arch = "x86_64")]
+const TEXT_LUT: (u128, u128) = {
+    let set = super::scan::SCAN_SET;
+    let mut lo = [0u8; 16];
+    let mut hi = [0u8; 16];
+    let mut k = 0;
+    while k < set.len() {
+        let b = set[k];
+        let bit = 1u8 << match b >> 4 {
+            0 => 0,
+            2 => 1,
+            3 => 2,
+            5 => 3,
+            6 => 4,
+            7 => 5,
+            _ => panic!("SCAN_SET byte outside the table"),
+        };
+        hi[(b >> 4) as usize] |= bit;
+        lo[(b & 15) as usize] |= bit;
+        k += 1;
+    }
+    let esc = *b"&\">";
+    let mut k = 0;
+    while k < esc.len() {
+        let b = esc[k];
+        let bit = if b >> 4 == 2 { 0x40 } else { 0x80 };
+        hi[(b >> 4) as usize] |= bit;
+        lo[(b & 15) as usize] |= bit;
+        k += 1;
+    }
+    (u128::from_le_bytes(lo), u128::from_le_bytes(hi))
+};
+
+/// the scanner's text search: the first SCAN_SET byte at or after `from`
+/// (PLAIN: the first INLINE_SET byte, or a newline right after a space or a
+/// tab), and whether a byte escape_html_to would rewrite (`&` `"` `>`) comes
+/// before it. one table lookup per byte answers both. `None` without avx2.
+/// a PLAIN scan starts at 0 (the newline rule looks back one byte)
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(crate) fn find_text<const PLAIN: bool>(s: &[u8], from: usize) -> Option<(usize, bool)> {
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: avx2 was detected just above
+        Some(unsafe { find_text_avx2::<PLAIN>(s, from) })
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(crate) fn find_text<const PLAIN: bool>(_s: &[u8], _from: usize) -> Option<(usize, bool)> {
+    None
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_text_avx2<const PLAIN: bool>(s: &[u8], from: usize) -> (usize, bool) {
+    use std::arch::x86_64::*;
+    debug_assert!(!PLAIN || from == 0);
+    let n = s.len();
+    let p = s.as_ptr();
+    let mut i = from;
+    let (lo, hi) = TEXT_LUT;
+    // newline is a stop of its own only outside PLAIN
+    let stop_bits: i8 = if PLAIN { 0x3e } else { 0x3f };
+    let lo16 = _mm_set_epi64x((lo >> 64) as i64, lo as i64);
+    let hi16 = _mm_set_epi64x((hi >> 64) as i64, hi as i64);
+    let nib16 = _mm_set1_epi8(0x0f);
+    let stop16 = _mm_set1_epi8(stop_bits);
+    // (stop, escape, newline, space-or-tab) bits of 16 bytes
+    let blk16 = |v: __m128i| -> (u32, u32, u32, u32) {
+        let l = _mm_shuffle_epi8(lo16, _mm_and_si128(v, nib16));
+        let h = _mm_shuffle_epi8(hi16, _mm_and_si128(_mm_srli_epi16(v, 4), nib16));
+        let r = _mm_and_si128(l, h);
+        let z = _mm_setzero_si128();
+        let st = !(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(r, stop16), z)) as u32) & 0xffff;
+        // bit 7 of r directly, bit 6 after doubling
+        let es = (_mm_movemask_epi8(r) | _mm_movemask_epi8(_mm_add_epi8(r, r))) as u32;
+        if !PLAIN {
+            return (st, es, 0, 0);
+        }
+        let nl = _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'\n' as i8))) as u32;
+        let sp = _mm_movemask_epi8(_mm_or_si128(
+            _mm_cmpeq_epi8(v, _mm_set1_epi8(b' ' as i8)),
+            _mm_cmpeq_epi8(v, _mm_set1_epi8(b'\t' as i8)),
+        )) as u32;
+        (st, es, nl, sp)
+    };
+    let mut esc = 0u32;
+    // the space-or-tab bit of the byte before the block
+    let mut carry = 0u32;
+    if i + 32 <= n {
+        let lo32 = _mm256_broadcastsi128_si256(lo16);
+        let hi32 = _mm256_broadcastsi128_si256(hi16);
+        let nib32 = _mm256_set1_epi8(0x0f);
+        let stop32 = _mm256_set1_epi8(stop_bits);
+        while i + 32 <= n {
+            let v = _mm256_loadu_si256(p.add(i) as *const __m256i);
+            let l = _mm256_shuffle_epi8(lo32, _mm256_and_si256(v, nib32));
+            let h = _mm256_shuffle_epi8(hi32, _mm256_and_si256(_mm256_srli_epi16(v, 4), nib32));
+            let r = _mm256_and_si256(l, h);
+            let z = _mm256_setzero_si256();
+            let mut st = !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(r, stop32), z)) as u32);
+            let es = (_mm256_movemask_epi8(r) | _mm256_movemask_epi8(_mm256_add_epi8(r, r))) as u32;
+            if PLAIN {
+                let nl = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v, _mm256_set1_epi8(b'\n' as i8))) as u32;
+                let sp = _mm256_movemask_epi8(_mm256_or_si256(
+                    _mm256_cmpeq_epi8(v, _mm256_set1_epi8(b' ' as i8)),
+                    _mm256_cmpeq_epi8(v, _mm256_set1_epi8(b'\t' as i8)),
+                )) as u32;
+                st |= nl & (sp << 1 | carry);
+                carry = sp >> 31;
+            }
+            if st != 0 {
+                let k = st.trailing_zeros();
+                return (i + k as usize, (esc | es & ((1u32 << k) - 1)) != 0);
+            }
+            esc |= es;
+            i += 32;
+        }
+    }
+    while i + 16 <= n {
+        let (mut st, es, nl, sp) = blk16(_mm_loadu_si128(p.add(i) as *const __m128i));
+        if PLAIN {
+            st |= nl & (sp << 1 | carry);
+            carry = sp >> 15;
+        }
+        if st != 0 {
+            let k = st.trailing_zeros();
+            return (i + k as usize, (esc | es & ((1u32 << k) - 1)) != 0);
+        }
+        esc |= es;
+        i += 16;
+    }
+    if i < n && n >= 16 {
+        // the last 16 bytes again, the part already scanned masked off. the
+        // byte before the first unscanned one is inside the block, so the
+        // newline rule needs no carry here
+        let base = n - 16;
+        let (mut st, es, nl, sp) = blk16(_mm_loadu_si128(p.add(base) as *const __m128i));
+        if PLAIN {
+            st |= nl & (sp << 1);
+        }
+        let valid = (0xffffu32 << (i - base)) & 0xffff;
+        let st = st & valid;
+        let es = es & valid;
+        if st != 0 {
+            let k = st.trailing_zeros();
+            return (base + k as usize, (esc | es & ((1u32 << k) - 1)) != 0);
+        }
+        return (n, (esc | es) != 0);
+    }
+    while i < n {
+        let b = *p.add(i);
+        let r = (lo >> ((b & 15) * 8)) as u8 & (hi >> ((b >> 4) * 8)) as u8;
+        if r & stop_bits as u8 != 0 || PLAIN && b == b'\n' && i > 0 && matches!(*p.add(i - 1), b' ' | b'\t') {
+            return (i, esc != 0);
+        }
+        esc |= (r & 0xc0) as u32;
+        i += 1;
+    }
+    (n, esc != 0)
+}
+
 #[cfg(not(target_arch = "x86_64"))]
 #[inline]
 pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
     let mut i = from;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const M7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    while i + 8 <= s.len() {
+        let v = u64::from_le_bytes(s[i..i + 8].try_into().unwrap());
+        let mut hits = 0u64;
+        for n in needles {
+            let x = v ^ (LO * n as u64);
+            // exact: high bit set in each byte of x that is zero
+            hits |= !(((x & M7) + M7) | x | M7);
+        }
+        if hits != 0 {
+            return i + (hits.trailing_zeros() as usize >> 3);
+        }
+        i += 8;
+    }
     while i < s.len() {
-        if needles.contains(&s[i]) {
+        let b = s[i];
+        let mut hit = false;
+        for n in needles {
+            hit |= b == n;
+        }
+        if hit {
             return i;
         }
         i += 1;
@@ -189,6 +434,9 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
 }
 
 pub(super) const ESC_SET: [u8; 4] = *b"&<>\"";
+
+/// ESC_SET plus newline, the bytes code span content rewrites
+pub(super) const CODE_SET: [u8; 5] = *b"&<>\"\n";
 
 pub(super) const NL: [u8; 1] = *b"\n";
 

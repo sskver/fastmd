@@ -224,15 +224,28 @@ pub(super) fn push_url_byte(out: &mut String, b: u8) {
     }
 }
 
-/// code span content: line endings become spaces, everything else escaped
+/// code span content: line endings become spaces, everything else escaped.
+/// one scan finds both, where a newline search with an escape per line
+/// between them read every byte twice
 pub(super) fn write_code_content(out: &mut String, content: &[u8]) {
     let mut start = 0;
-    let mut k = simd_find(content, 0, NL);
+    let mut k = simd_find(content, 0, CODE_SET);
     while k < content.len() {
-        escape_html_to(&content[start..k], out, Esc::Raw);
-        out.push(' ');
+        if start < k {
+            // split at ASCII bytes: valid UTF-8
+            push_run(out, &content[start..k]);
+        }
+        out.push_str(match content[k] {
+            b'\n' => " ",
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => "&quot;", // only CODE_SET bytes stop the scan
+        });
         start = k + 1;
-        k = simd_find(content, start, NL);
+        k = simd_find(content, start, CODE_SET);
     }
-    escape_html_to(&content[start..], out, Esc::Raw);
+    if start < content.len() {
+        push_run(out, &content[start..]);
+    }
 }

@@ -506,6 +506,14 @@ impl Converter<'_> {
             self.inline(t);
             return;
         }
+        // lines that follow each other in the source with nothing but the
+        // newline between them (no container prefix, no indentation) are
+        // already joined there: the span is the source itself, no copy
+        if n.ext != 1 && !ls.is_empty() && ls.windows(2).all(|w| w[1].s == w[0].e + 1 && src[w[0].e as usize] == b'\n') {
+            let t = src[ls[0].s as usize..ls[ls.len() - 1].e as usize].trim_ascii_end();
+            self.inline(t);
+            return;
+        }
         let mut buf = std::mem::take(&mut self.scratch);
         buf.clear();
         for (k, l) in ls.iter().enumerate() {

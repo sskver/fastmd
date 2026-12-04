@@ -37,7 +37,7 @@ pub fn escape_html(s: &str) -> String {
 
 #[cfg(test)]
 mod simd_tests {
-    use super::{simd_find, simd_find_not, simd_find_stop};
+    use super::{find_long, find_text, simd_find, simd_find_not, simd_find_stop};
 
     // the simd scanners are checked against the obvious byte loop at every
     // length and offset around the 16-byte block edges
@@ -140,6 +140,79 @@ mod simd_tests {
                     .find(|&k| s[k] == NEEDLE || s[k] <= 0x20)
                     .unwrap_or(len);
                 assert_eq!(simd_find_stop(&s, from, NEEDLE), want, "mixed len {len} from {from}");
+            }
+        }
+    }
+
+    #[test]
+    fn find_text_matches_the_byte_loop_at_every_boundary() {
+        // the obvious answer: the first stop at or after `from`, and whether
+        // one of `& " >` comes before it
+        let want = |s: &[u8], from: usize, plain: bool| -> (usize, bool) {
+            let mut esc = false;
+            for k in from..s.len() {
+                let stop = if plain {
+                    super::scan::INLINE_SET.contains(&s[k]) || s[k] == b'\n' && k > 0 && matches!(s[k - 1], b' ' | b'\t')
+                } else {
+                    super::scan::SCAN_SET.contains(&s[k])
+                };
+                if stop {
+                    return (k, esc);
+                }
+                esc |= matches!(s[k], b'&' | b'"' | b'>');
+            }
+            (s.len(), esc)
+        };
+        // every byte value somewhere, then the interesting ones at each spot
+        let all: Vec<u8> = (0..=255u8).collect();
+        for from in 0..all.len() {
+            // plain scans always start at 0
+            for plain in [false, from == 0] {
+                if let Some(got) = if plain { find_text::<true>(&all, from) } else { find_text::<false>(&all, from) } {
+                    assert_eq!(got, want(&all, from, plain), "all bytes from {from} plain {plain}");
+                }
+            }
+        }
+        let specials = [b'&', b'"', b'>', b'<', b'\n', b' ', b'\t', b'*', b'~', b'`', b'!', b'[', 0x80, b'.', b'.'];
+        for len in 0..=70usize {
+            for hit in 0..=len {
+                for &c in &specials {
+                    for &d in b"& a" {
+                        // `d` sits before `c`: an escape before a stop, a space
+                        // before a newline, or nothing special
+                        let mut s = vec![b'a'; len];
+                        if hit < len {
+                            s[hit] = c;
+                            if hit > 0 {
+                                s[hit - 1] = d;
+                            }
+                        }
+                        for from in 0..=len {
+                            // plain scans always start at 0
+                            for plain in [false, from == 0] {
+                                let got = if plain { find_text::<true>(&s, from) } else { find_text::<false>(&s, from) };
+                                if let Some(got) = got {
+                                    assert_eq!(got, want(&s, from, plain), "len {len} hit {hit} c {c} d {d} from {from} plain {plain}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn find_long_matches_simd_find() {
+        for len in 0..=200usize {
+            for hit in 0..=len {
+                let mut s = vec![b'a'; len];
+                if hit < len {
+                    s[hit] = if hit % 2 == 0 { b'\r' } else { 0 };
+                }
+                for from in (0..=len).step_by(7) {
+                    assert_eq!(find_long(&s, from, [b'\r', 0]), simd_find(&s, from, [b'\r', 0]), "len {len} hit {hit} from {from}");
+                }
             }
         }
     }

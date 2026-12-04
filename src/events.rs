@@ -217,7 +217,7 @@ pub struct Parser<'a> {
 /// the same line ending and NUL rules `to_html_opt` applies
 fn normalize(src: &str) -> Option<Vec<u8>> {
     let b = src.as_bytes();
-    if crate::inline::simd_find(b, 0, [b'\r', 0]) >= b.len() {
+    if crate::inline::find_long(b, 0, [b'\r', 0]) >= b.len() {
         return None;
     }
     let mut v = Vec::with_capacity(b.len());
