@@ -81,7 +81,7 @@ fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> St
     // pass finds out whether either is present, the rewrite only runs if so
     let b0 = src.as_bytes();
     let owned;
-    let bytes = if inline::simd_find(b0, 0, [b'\r', 0]) < b0.len() {
+    let bytes = if inline::find_long(b0, 0, [b'\r', 0]) < b0.len() {
         let mut v = Vec::with_capacity(src.len());
         let mut i = 0;
         while i < b0.len() {
@@ -167,6 +167,9 @@ struct Converter<'h> {
     /// (a resolved link kills the whole prefix under its opener, so
     /// re-walking that prefix per link is quadratic); clamped on every pop
     dead_upto: usize,
+    /// the last inline scan found no `&` `"` `>` or literal `<` in its text:
+    /// its text nodes need no escaping
+    text_clean: bool,
     /// emphasis matches for the current inline pass
     matchbuf: Vec<inline::M>,
     /// scratch for normalized reference labels
@@ -213,6 +216,7 @@ impl<'h> Converter<'h> {
             spanstack: Vec::new(),
             bracketbuf: Vec::new(),
             dead_upto: 0,
+            text_clean: false,
             matchbuf: Vec::new(),
             normbuf: Vec::new(),
             opt,

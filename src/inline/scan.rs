@@ -40,15 +40,22 @@ impl Converter<'_> {
 
     #[inline(always)]
     pub(super) fn inline_body<const AL: bool>(&mut self, t: &[u8]) {
-        // fast path: no inline syntax at all -> straight escape+decode
-        let plain =
-            simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
+        // fast path: no inline syntax at all -> straight escape+decode, or a
+        // plain copy when the same pass saw nothing to escape either
+        let (plain, esc) = match find_text::<true>(t, 0) {
+            Some((stop, esc)) => (stop == t.len(), esc),
+            None => (simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t), true),
+        };
         if AL {
             self.al.trig.sweep(t);
             self.al.has_at = self.al.trig.at;
         }
         if plain && !(AL && self.al.trig.any(t.len())) {
-            escape_html_to(t, &mut self.out, ESC_INLINE);
+            if esc {
+                escape_html_to(t, &mut self.out, ESC_INLINE);
+            } else {
+                push_run(&mut self.out, t);
+            }
             return;
         }
         let mut nodes = std::mem::take(&mut self.nodebuf);
@@ -83,7 +90,26 @@ impl Converter<'_> {
         let mut ts = 0; // text run start
         let al = AL;
         let mut trig = self.al.trig;
-        let mut i = simd_find(t, 0, SCAN_SET);
+        // set once any text the scan walked over holds a byte escape_html_to
+        // rewrites; while it stays clear the text nodes are copied as they are
+        let mut esc = false;
+        // the next scanner stop at or after `from`
+        macro_rules! next_stop {
+            ($from:expr) => {{
+                let from = $from;
+                match find_text::<false>(t, from) {
+                    Some((j, e)) => {
+                        esc |= e;
+                        j
+                    }
+                    None => {
+                        esc = true;
+                        simd_find(t, from, SCAN_SET)
+                    }
+                }
+            }};
+        }
+        let mut i = next_stop!(0);
         if al {
             i = trig.stop(t, 0, i);
         }
@@ -150,7 +176,7 @@ impl Converter<'_> {
                     // single tilde cannot form anything
                     if c == b'~' && if self.opt.single_tilde { k > 2 } else { k < 2 } {
                         i += k;
-                        let j = simd_find(t, i, SCAN_SET);
+                        let j = next_stop!(i);
                         i = if al { trig.stop(t, i, j) } else { j };
                         continue;
                     }
@@ -210,6 +236,8 @@ impl Converter<'_> {
                         crate::footnotes::FnScan::Raw(next) => {
                             // unknown label: the whole candidate is literal
                             // source text, the scanner claimed the bracket
+                            // (and never looked at the label's bytes)
+                            esc = true;
                             out.push(N::new(Kind::Text, i, next));
                             i = next;
                             ts = i;
@@ -266,6 +294,7 @@ impl Converter<'_> {
                         i = next;
                         ts = i;
                     } else {
+                        esc = true; // a literal `<` in the text
                         i += 1;
                     }
                 }
@@ -302,7 +331,7 @@ impl Converter<'_> {
                             out.push(nd);
                             i = end;
                             ts = i;
-                            let j = simd_find(t, i, SCAN_SET);
+                            let j = next_stop!(i);
                             i = trig.stop(t, i, j);
                             continue;
                         }
@@ -318,7 +347,7 @@ impl Converter<'_> {
                             out.push(N::new(Kind::Bare, a, end));
                             i = end;
                             ts = i;
-                            let j = simd_find(t, i, SCAN_SET);
+                            let j = next_stop!(i);
                             i = trig.stop(t, i, j);
                             continue;
                         }
@@ -327,13 +356,14 @@ impl Converter<'_> {
                 }
                 _ => i += 1, // stray '\', '!', '<': literal text
             }
-            let j = simd_find(t, i, SCAN_SET);
+            let j = next_stop!(i);
             i = if al { trig.stop(t, i, j) } else { j };
         }
         if n > ts {
             out.push(N::new(Kind::Text, ts, n));
         }
         self.bracketbuf = brackets;
+        self.text_clean = !esc;
         saw_emph
     }
 

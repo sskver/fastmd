@@ -1073,10 +1073,10 @@ fn shapes_scale_linearly() {
         // an escaped backtick leaves an unmatched run of 2 behind, so every later
         // run is 3 long and each code span search used to walk to the end of the
         // text for a closer that never comes; a failed length is now remembered
-        ("escaped backtick flood", |n| ")\\````".repeat(n), 13332, 3.0, 12000),
+        ("escaped backtick flood", |n| ")\\````".repeat(n), 20000, 3.0, 12000),
         // plain prose, the most common path in the world: a row rather than the
         // scale, so a constant factor here fails the guard instead of moving it
-        ("prose", |n| "the quick brown fox jumps over the lazy dog ".repeat(n), 50000, 3.0, 5000),
+        ("prose", |n| "the quick brown fox jumps over the lazy dog ".repeat(n), 100000, 3.0, 5000),
         // the two shapes that are still superlinear, pinned so a fix shows up here and a worse shape
         // cannot silently return. an item is gathered into a buffer and parsed from there, so a line
         // of content is looked at once per level of nesting it sits in: size times depth, and doubling
