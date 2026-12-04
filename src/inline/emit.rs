@@ -260,14 +260,30 @@ impl Converter<'_> {
             let mut at = 0;
             for (s, e, mailto) in found {
                 self.out.push_str(&written[at..s]);
-                self.out.push_str("<a href=\"");
-                if mailto {
-                    self.out.push_str("mailto:");
+                // an email has no character that needs escaping, so the written text is the source text
+                let edit = self.autolink_hook(if mailto { "mailto:" } else { "" }, written[s..e].as_bytes(), false);
+                let unwrap = edit.as_ref().is_some_and(|x| x.unwrap);
+                if !unwrap {
+                    self.out.push_str("<a href=\"");
+                    match edit.as_ref().and_then(|x| x.dest.as_deref()) {
+                        Some(d) => self.write_dest(&[], Some(d)),
+                        None => {
+                            if mailto {
+                                self.out.push_str("mailto:");
+                            }
+                            self.out.push_str(&written[s..e]);
+                        }
+                    }
+                    self.out.push('"');
+                    if let Some(x) = &edit {
+                        crate::hooks::push_attrs(&mut self.out, &x.attrs);
+                    }
+                    self.out.push('>');
                 }
                 self.out.push_str(&written[s..e]);
-                self.out.push_str("\">");
-                self.out.push_str(&written[s..e]);
-                self.out.push_str("</a>");
+                if !unwrap {
+                    self.out.push_str("</a>");
+                }
                 at = e;
             }
             self.out.push_str(&written[at..]);

@@ -454,3 +454,47 @@ fn the_readme_example_works() {
     let html = to_html_with(src, &fastmd::Options::default(), &mut Site);
     assert_eq!(html, "<h1 id=\"hello-world\">Hello World</h1>\n<p><a href=\"https://a.org\" rel=\"noopener\">x</a></p>\n");
 }
+
+#[test]
+fn the_link_hook_sees_extended_email_autolinks() {
+    struct Mail(Vec<String>);
+    impl Hooks for Mail {
+        fn wants(&self) -> Wants {
+            Wants::LINK
+        }
+        fn link(&mut self, l: &mut Link<'_>) {
+            self.0.push(format!("{} {}", l.dest(), l.is_autolink()));
+            l.attr("rel", "nofollow");
+        }
+    }
+    let opt = Options { autolinks: true, ..Default::default() };
+    let mut m = Mail(Vec::new());
+    let html = to_html_with("write me@example.com now\n", &opt, &mut m);
+    assert_eq!(m.0, ["mailto:me@example.com true"]);
+    assert_eq!(html, "<p>write <a href=\"mailto:me@example.com\" rel=\"nofollow\">me@example.com</a> now</p>\n");
+
+    struct Drop;
+    impl Hooks for Drop {
+        fn wants(&self) -> Wants {
+            Wants::LINK
+        }
+        fn link(&mut self, l: &mut Link<'_>) {
+            l.unwrap();
+        }
+    }
+    assert_eq!(to_html_with("a me@example.com b\n", &opt, &mut Drop), "<p>a me@example.com b</p>\n");
+
+    struct Redirect;
+    impl Hooks for Redirect {
+        fn wants(&self) -> Wants {
+            Wants::LINK
+        }
+        fn link(&mut self, l: &mut Link<'_>) {
+            l.set_dest("/contact");
+        }
+    }
+    assert_eq!(
+        to_html_with("a me@example.com b\n", &opt, &mut Redirect),
+        "<p>a <a href=\"/contact\">me@example.com</a> b</p>\n"
+    );
+}
