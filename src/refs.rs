@@ -155,7 +155,8 @@ pub(crate) fn parse_def_at(src: &[u8], start: usize) -> Option<(Vec<u8>, Def, us
             _ => i += 1,
         }
     }
-    if lend == usize::MAX || lend == lstart {
+    // cmark's limit: a label of more than 1000 bytes is not a label, so this is no definition
+    if lend == usize::MAX || lend == lstart || lend - lstart > crate::inline::MAX_LABEL {
         return None;
     }
     let label = src[lstart..lend].to_vec();

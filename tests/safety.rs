@@ -2,8 +2,8 @@
 //! titles, alt text, code, plain text) must never be able to break out of
 //! the generated markup. Author-written raw HTML is passed through and is
 //! explicitly trusted - this is cmark's `--unsafe` policy, not cmark's
-//! default (which omits raw HTML and blanks javascript:/data: hrefs).
-//! There is no safe-mode option; see the README.
+//! default (which omits raw HTML and blanks javascript:/data: hrefs); that
+//! mode is `Options::safe`, covered in `src/tests_gfm.rs`.
 
 use fastmd::to_html;
 
@@ -177,4 +177,14 @@ fn no_unbalanced_tags_on_typical_doc() {
     let o = out.matches("<pre>").count();
     let c = out.matches("</pre>").count();
     assert_eq!(o, c, "unbalanced <pre> in {out}");
+}
+
+/// cmark 0.31.2: a link label of 1000 bytes resolves, one of 1001 does not
+#[test]
+fn definition_labels_are_capped_at_1000_bytes() {
+    for (n, linked) in [(999, true), (1000, true), (1001, false), (1500, false)] {
+        let l = "a".repeat(n);
+        let out = to_html(&format!("[{l}]: /u\n\n[{l}]\n"));
+        assert_eq!(out.contains("<a href=\"/u\">"), linked, "label of {n} bytes: {out:.80}");
+    }
 }
