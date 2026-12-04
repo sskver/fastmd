@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4](https://github.com/sskver/fastmd/compare/v0.2.3...v0.2.4) - 2026-12-04
+
+### Performance
+
+- scan 8 bytes at a time in the non-x86 simd_find fallback
+- scan inline text with an avx2 nibble lookup, escape code spans in one pass, skip escaping clean text
+- render multi-line paragraphs straight from the source when their lines are contiguous
+- skip ahead with simd in link destinations and backslash unescaping
+
 ## [0.2.3](https://github.com/sskver/fastmd/compare/v0.2.2...v0.2.3) - 2026-12-04
 
 ### Added
