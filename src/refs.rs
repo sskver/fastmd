@@ -296,6 +296,11 @@ pub(crate) fn parse_dest(s: &[u8]) -> Option<&[u8]> {
         let mut depth = 0usize;
         let mut i = 0;
         while i < s.len() {
+            // skip to the next byte that matters, the rest are destination
+            i = super::inline::simd_find(s, i, *b"\\() \t\n\r");
+            if i >= s.len() {
+                break;
+            }
             match s[i] {
                 b'\\' if i + 1 < s.len() && super::inline::is_ascii_punct(s[i + 1]) => i += 2,
                 b'(' => {
@@ -330,13 +335,23 @@ pub(crate) fn parse_dest(s: &[u8]) -> Option<&[u8]> {
 /// strip backslash escapes (a backslash before ASCII punctuation is
 /// removed), writing into `out`
 pub(crate) fn unescape_into(s: &[u8], out: &mut Vec<u8>) {
+    // the bytes up to each backslash go over whole
     let mut i = 0;
-    while i < s.len() {
-        if s[i] == b'\\' && i + 1 < s.len() && super::inline::is_ascii_punct(s[i + 1]) {
-            i += 1;
+    loop {
+        let j = super::inline::simd_find(s, i, [b'\\'; 1]);
+        out.extend_from_slice(&s[i..j]);
+        if j >= s.len() {
+            return;
         }
-        out.push(s[i]);
-        i += 1;
+        // a backslash before ASCII punctuation is dropped, the byte after it
+        // kept as it is (even when it is another backslash)
+        if j + 1 < s.len() && super::inline::is_ascii_punct(s[j + 1]) {
+            out.push(s[j + 1]);
+            i = j + 2;
+        } else {
+            out.push(b'\\');
+            i = j + 1;
+        }
     }
 }
 
