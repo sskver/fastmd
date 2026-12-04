@@ -325,8 +325,28 @@ unsafe fn find_text_avx2<const PLAIN: bool>(s: &[u8], from: usize) -> (usize, bo
 #[inline]
 pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
     let mut i = from;
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const M7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    while i + 8 <= s.len() {
+        let v = u64::from_le_bytes(s[i..i + 8].try_into().unwrap());
+        let mut hits = 0u64;
+        for n in needles {
+            let x = v ^ (LO * n as u64);
+            // exact: high bit set in each byte of x that is zero
+            hits |= !(((x & M7) + M7) | x | M7);
+        }
+        if hits != 0 {
+            return i + (hits.trailing_zeros() as usize >> 3);
+        }
+        i += 8;
+    }
     while i < s.len() {
-        if needles.contains(&s[i]) {
+        let b = s[i];
+        let mut hit = false;
+        for n in needles {
+            hit |= b == n;
+        }
+        if hit {
             return i;
         }
         i += 1;
