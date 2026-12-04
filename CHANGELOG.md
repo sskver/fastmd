@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3](https://github.com/sskver/fastmd/compare/v0.2.2...v0.2.3) - 2026-12-04
+
+### Added
+
+- read hook context values through &self, and note that hooks and events are experimental
+- let an image hook replace the whole element
+- replace hooks for code blocks and raw html, with the default output available to wrap
+- decorate hooks for headings, links, images and tables behind the hooks feature
+- prototype an event stream and fixed-point hooks behind cargo features, to compare them
+
+### Performance
+
+- store short event text inline, reuse scratch buffers and borrow fence info strings in the event stream
+
+### Test
+
+- compare the same streamed job through hooks, fastmd events and pulldown-cmark
+
 ## [0.2.2](https://github.com/sskver/fastmd/compare/v0.2.1...v0.2.2) - 2026-12-02
 
 ### Added
