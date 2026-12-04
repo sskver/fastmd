@@ -19,7 +19,7 @@ pub(super) enum Kind {
     Br,    // hard line break
     Open,  // literal '[' or '![', n = is_image
     FnRef, // resolved footnote reference: the sup markup rides in pay.dest
-    Bare,  // extended autolink t[s..e], taken raw; c = 1: www, c = 2: email
+    Bare,  // extended autolink t[s..e], taken raw; c = 1: www (emails are linked in emit_run)
 }
 
 /// one resolved emphasis pair: the closer node index and which wrapper to emit
