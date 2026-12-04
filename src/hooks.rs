@@ -213,12 +213,27 @@ fn decode(b: &[u8]) -> String {
 // the contexts a hook gets
 // ----------------------------------------------------------------------
 
+/// a value worked out the first time it is read, so that reading takes `&self`
+pub(crate) struct Lazy<'a> {
+    f: std::cell::RefCell<&'a mut dyn FnMut() -> String>,
+    v: std::cell::OnceCell<String>,
+}
+
+impl<'a> Lazy<'a> {
+    pub(crate) fn new(f: &'a mut dyn FnMut() -> String) -> Self {
+        Lazy { f: std::cell::RefCell::new(f), v: std::cell::OnceCell::new() }
+    }
+
+    fn get(&self) -> &str {
+        self.v.get_or_init(|| (self.f.borrow_mut())())
+    }
+}
+
 pub struct Heading<'a> {
     pub(crate) level: u8,
     pub(crate) inner: &'a str,
     pub(crate) edit: &'a mut HeadingEdit,
-    pub(crate) text_fn: &'a mut dyn FnMut() -> String,
-    pub(crate) text: Option<String>,
+    pub(crate) text: Lazy<'a>,
 }
 
 impl Heading<'_> {
@@ -233,11 +248,8 @@ impl Heading<'_> {
 
     /// the heading's plain text: character references decoded, markup removed, line breaks as
     /// spaces. worked out the first time it is asked for
-    pub fn text(&mut self) -> &str {
-        if self.text.is_none() {
-            self.text = Some((self.text_fn)());
-        }
-        self.text.as_deref().unwrap_or("")
+    pub fn text(&self) -> &str {
+        self.text.get()
     }
 
     pub fn set_id(&mut self, id: impl Into<String>) {
@@ -280,47 +292,39 @@ pub struct Link<'a> {
     /// whether `raw_dest` still has character references to resolve
     pub(crate) decode_dest: bool,
     pub(crate) edit: &'a mut LinkEdit,
-    pub(crate) text_fn: &'a mut dyn FnMut() -> String,
-    pub(crate) text: Option<String>,
-    pub(crate) dest_cache: Option<String>,
-    pub(crate) title_cache: Option<String>,
+    pub(crate) text: Lazy<'a>,
+    pub(crate) dest_cache: std::cell::OnceCell<String>,
+    pub(crate) title_cache: std::cell::OnceCell<Option<String>>,
 }
 
 impl Link<'_> {
     /// the destination, as written after backslash escapes and character references are resolved
     /// (an autolink gets its `mailto:` or `http://` prefix)
-    pub fn dest(&mut self) -> &str {
+    pub fn dest(&self) -> &str {
         if let Some(d) = &self.edit.dest {
             return d;
         }
-        if self.dest_cache.is_none() {
-            self.dest_cache = Some(if self.decode_dest {
+        self.dest_cache.get_or_init(|| {
+            if self.decode_dest {
                 decode(self.raw_dest)
             } else {
                 String::from_utf8_lossy(self.raw_dest).into_owned()
-            });
-        }
-        self.dest_cache.as_deref().unwrap_or("")
+            }
+        })
     }
 
-    pub fn title(&mut self) -> Option<&str> {
+    pub fn title(&self) -> Option<&str> {
         match &self.edit.title {
             Some(Some(t)) => return Some(t),
             Some(None) => return None,
             None => {}
         }
-        if self.title_cache.is_none() {
-            self.title_cache = self.raw_title.map(decode);
-        }
-        self.title_cache.as_deref()
+        self.title_cache.get_or_init(|| self.raw_title.map(decode)).as_deref()
     }
 
     /// the link's plain text
-    pub fn text(&mut self) -> &str {
-        if self.text.is_none() {
-            self.text = Some((self.text_fn)());
-        }
-        self.text.as_deref().unwrap_or("")
+    pub fn text(&self) -> &str {
+        self.text.get()
     }
 
     /// `<http://...>` and `www.` style links
@@ -355,44 +359,34 @@ pub struct Image<'a> {
     pub(crate) raw_src: &'a [u8],
     pub(crate) raw_title: Option<&'a [u8]>,
     pub(crate) edit: &'a mut ImageEdit,
-    pub(crate) text_fn: &'a mut dyn FnMut() -> String,
-    pub(crate) alt: Option<String>,
-    pub(crate) src_cache: Option<String>,
-    pub(crate) title_cache: Option<String>,
+    pub(crate) alt: Lazy<'a>,
+    pub(crate) src_cache: std::cell::OnceCell<String>,
+    pub(crate) title_cache: std::cell::OnceCell<Option<String>>,
 }
 
 impl Image<'_> {
-    pub fn src(&mut self) -> &str {
+    pub fn src(&self) -> &str {
         if let Some(s) = &self.edit.src {
             return s;
         }
-        if self.src_cache.is_none() {
-            self.src_cache = Some(decode(self.raw_src));
-        }
-        self.src_cache.as_deref().unwrap_or("")
+        self.src_cache.get_or_init(|| decode(self.raw_src))
     }
 
     /// the image description as plain text
-    pub fn alt(&mut self) -> &str {
+    pub fn alt(&self) -> &str {
         if let Some(a) = &self.edit.alt {
             return a;
         }
-        if self.alt.is_none() {
-            self.alt = Some((self.text_fn)());
-        }
-        self.alt.as_deref().unwrap_or("")
+        self.alt.get()
     }
 
-    pub fn title(&mut self) -> Option<&str> {
+    pub fn title(&self) -> Option<&str> {
         match &self.edit.title {
             Some(Some(t)) => return Some(t),
             Some(None) => return None,
             None => {}
         }
-        if self.title_cache.is_none() {
-            self.title_cache = self.raw_title.map(decode);
-        }
-        self.title_cache.as_deref()
+        self.title_cache.get_or_init(|| self.raw_title.map(decode)).as_deref()
     }
 
     pub fn set_src(&mut self, src: impl Into<String>) {
@@ -430,12 +424,9 @@ impl Image<'_> {
 
 pub struct CodeBlock<'a> {
     pub(crate) fenced: bool,
-    pub(crate) info_fn: &'a mut dyn FnMut() -> String,
-    pub(crate) code_fn: &'a mut dyn FnMut() -> String,
-    pub(crate) default_fn: &'a mut dyn FnMut() -> String,
-    pub(crate) info: Option<String>,
-    pub(crate) code: Option<String>,
-    pub(crate) default: Option<String>,
+    pub(crate) info: Lazy<'a>,
+    pub(crate) code: Lazy<'a>,
+    pub(crate) default: Lazy<'a>,
 }
 
 impl CodeBlock<'_> {
@@ -445,32 +436,23 @@ impl CodeBlock<'_> {
 
     /// the info string of a fenced block, as cmark reads it: character references resolved,
     /// backslash escapes removed, trimmed. empty for an indented block
-    pub fn info(&mut self) -> &str {
-        if self.info.is_none() {
-            self.info = Some((self.info_fn)());
-        }
-        self.info.as_deref().unwrap_or("")
+    pub fn info(&self) -> &str {
+        self.info.get()
     }
 
     /// the first word of the info string: the language, as a class name has it
-    pub fn lang(&mut self) -> &str {
+    pub fn lang(&self) -> &str {
         let info = self.info();
         info.split(|c: char| c.is_ascii_whitespace() || c == '\u{b}').next().unwrap_or("")
     }
 
     /// the code, one line at a time with its newline
-    pub fn code(&mut self) -> &str {
-        if self.code.is_none() {
-            self.code = Some((self.code_fn)());
-        }
-        self.code.as_deref().unwrap_or("")
+    pub fn code(&self) -> &str {
+        self.code.get()
     }
 
     /// the html the converter would write for this block, to wrap or to build on
-    pub fn default_html(&mut self) -> &str {
-        if self.default.is_none() {
-            self.default = Some((self.default_fn)());
-        }
-        self.default.as_deref().unwrap_or("")
+    pub fn default_html(&self) -> &str {
+        self.default.get()
     }
 }

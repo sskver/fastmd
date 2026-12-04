@@ -160,7 +160,7 @@ most hooks *decorate*: you get a small struct, edit it, and the writer renders i
 
 what to know:
 
-- text a hook may want (`text()`, `alt()`, `code()`, `default_html()`) is worked out the first time you ask and not before, so a hook that does not look at it does not pay for it.
+- text a hook may want (`text()`, `alt()`, `code()`, `default_html()`, and the decoded `dest()`, `src()`, `title()`, `info()`) is worked out the first time you ask and not before, so a hook that does not look at it does not pay for it. the readers take `&self` and hand back a `&str` that lives as long as the context, so you can hold several at once and read them while you call a setter, without copying (`let dest = l.dest(); if dest.starts_with("/") { l.set_dest(format!("/blog{dest}")) }`). a value read after a setter is the edited one.
 - `Out::push_html` writes raw html, `Out::push_text` escapes. attribute values are escaped for you, and an attribute name with anything outside letters, digits and `-_:.` is dropped, so a name cannot close the tag.
 - a heading hook runs after the heading's content is rendered, so a link inside a heading has met its own hook by then. a replace hook that returns `Handled::No` has whatever it wrote thrown away.
 - `Options::safe` comes first. raw html is replaced before an html hook could see it (those two hooks are not called in safe mode), and the `javascript:` check runs on the destination that is finally written, after your rewrite, so a hook cannot get past it. a code block hook still runs in safe mode.

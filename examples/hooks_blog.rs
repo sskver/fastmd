@@ -51,7 +51,7 @@ impl Hooks for Blog {
 
     fn link(&mut self, l: &mut Link<'_>) {
         // 2. external links open in a new tab, root-relative ones are moved under /blog
-        let dest = l.dest().to_string();
+        let dest = l.dest();
         if dest.starts_with("http://") || dest.starts_with("https://") {
             l.attr("rel", "noopener noreferrer");
             l.attr("target", "_blank");
@@ -89,9 +89,9 @@ impl Hooks for Blog {
     fn code_block(&mut self, c: &mut CodeBlock<'_>, out: &mut Out<'_>) -> Handled {
         // 3. one language is highlighted by hand (a stand-in for a real highlighter), the rest are
         // wrapped around the default output
-        let lang = c.lang().to_string();
+        let lang = c.lang();
         if lang == "toy" {
-            let code = c.code().to_string();
+            let code = c.code();
             out.push_html("<pre class=\"hl\"><code>");
             for line in code.lines() {
                 match line.split_once('#') {
@@ -110,9 +110,9 @@ impl Hooks for Blog {
             out.push_html("</code></pre>\n");
             return Handled::Yes;
         }
-        let default = c.default_html().to_string();
+        let default = c.default_html();
         out.push_html(&format!("<div class=\"code\" data-lang=\"{}\">", if lang.is_empty() { "text" } else { &lang }));
-        out.push_html(&default);
+        out.push_html(default);
         out.push_html("</div>\n");
         Handled::Yes
     }

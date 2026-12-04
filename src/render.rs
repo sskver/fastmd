@@ -292,7 +292,7 @@ impl Converter<'_> {
         let mut edit = HeadingEdit::default();
         {
             let mut tf = || self.heading_text(src, d, n);
-            let mut h = Heading { level: n.n0 as u8, inner: &inner, edit: &mut edit, text_fn: &mut tf, text: None };
+            let mut h = Heading { level: n.n0 as u8, inner: &inner, edit: &mut edit, text: crate::hooks::Lazy::new(&mut tf) };
             hk.heading(&mut h);
         }
         self.hooks = Some(hk);
@@ -383,12 +383,9 @@ impl Converter<'_> {
             };
             let mut c = CodeBlock {
                 fenced: n.fenced,
-                info_fn: &mut info_fn,
-                code_fn: &mut code_fn,
-                default_fn: &mut default_fn,
-                info: None,
-                code: None,
-                default: None,
+                info: crate::hooks::Lazy::new(&mut info_fn),
+                code: crate::hooks::Lazy::new(&mut code_fn),
+                default: crate::hooks::Lazy::new(&mut default_fn),
             };
             hk.code_block(&mut c, &mut Out(&mut buf))
         };

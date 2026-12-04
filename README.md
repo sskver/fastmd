@@ -73,6 +73,8 @@ let html = to_html_with(src, &fastmd::Options::default(), &mut Site);
 
 `events` is a stream of events like pulldown-cmark's (`Start(Tag)`, `Text`, `End` and so on), for when you want to read or rewrite the document instead of rendering it. it runs about as fast as pulldown-cmark's iterator.
 
+both are new and the api may still change, so treat them as experimental for now. what they do not cover yet: custom block or inline syntax, source positions, per-cell table hooks and inline code spans for `hooks`, and the footnote section, extended autolinks and safe mode for `events`. the list is in [docs/details.md](docs/details.md).
+
 on the same job (give every heading an id and prefix the relative links) `hooks` is about 1.5 to 1.7 times faster than rewriting pulldown-cmark's events. `examples/hooks_blog.rs` does six jobs like that on real posts. the details are in [docs/details.md](docs/details.md).
 
 ## how i tested it

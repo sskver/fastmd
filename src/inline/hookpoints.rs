@@ -105,10 +105,9 @@ impl Converter<'_> {
             autolink: false,
             decode_dest: true,
             edit: &mut edit,
-            text_fn: &mut text,
-            text: None,
-            dest_cache: None,
-            title_cache: None,
+            text: crate::hooks::Lazy::new(&mut text),
+            dest_cache: Default::default(),
+            title_cache: Default::default(),
         };
         hk.link(&mut l);
         if edit.is_noop() {
@@ -140,10 +139,9 @@ impl Converter<'_> {
             autolink: true,
             decode_dest,
             edit: &mut edit,
-            text_fn: &mut tf,
-            text: None,
-            dest_cache: None,
-            title_cache: None,
+            text: crate::hooks::Lazy::new(&mut tf),
+            dest_cache: Default::default(),
+            title_cache: Default::default(),
         };
         hk.link(&mut l);
         if edit.is_noop() {
@@ -194,10 +192,9 @@ impl Converter<'_> {
             raw_src: &p.dest,
             raw_title: p.title.as_deref(),
             edit: &mut edit,
-            text_fn: &mut text,
-            alt: None,
-            src_cache: None,
-            title_cache: None,
+            alt: crate::hooks::Lazy::new(&mut text),
+            src_cache: Default::default(),
+            title_cache: Default::default(),
         };
         hk.image(&mut i);
         if edit.is_noop() {
