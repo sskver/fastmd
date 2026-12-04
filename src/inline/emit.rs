@@ -260,7 +260,7 @@ impl Converter<'_> {
             for (s, e, mailto) in found {
                 self.out.push_str(&written[at..s]);
                 // an email has no character that needs escaping, so the written text is the source text
-                let edit = self.autolink_hook(if mailto { "mailto:" } else { "" }, written[s..e].as_bytes(), false);
+                let edit = self.autolink_hook(if mailto { "mailto:" } else { "" }, &written.as_bytes()[s..e], false);
                 let unwrap = edit.as_ref().is_some_and(|x| x.unwrap);
                 if !unwrap {
                     self.out.push_str("<a href=\"");
