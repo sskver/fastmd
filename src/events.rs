@@ -253,7 +253,6 @@ impl<'a> Parser<'a> {
     }
 
     pub fn new_ext(src: &'a str, opt: Options) -> Self {
-        assert!(src.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
         let body = match normalize(src) {
             None => {
                 let b = src.as_bytes();
@@ -269,6 +268,8 @@ impl<'a> Parser<'a> {
             Body::Borrowed(b) => b,
             Body::Owned(v) => v,
         };
+        // checked after the CRLF and NUL rules, which can make the input larger: the offsets are u32
+        assert!(bytes.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
         let mut doc = doc::Parser::new(bytes, opt).parse();
         let conv = Converter::new(0, std::mem::take(&mut doc.refs), opt);
         let first = doc.nodes[ROOT as usize].first_child;

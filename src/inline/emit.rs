@@ -181,7 +181,6 @@ impl Converter<'_> {
                     let inner = &t[s..e];
                     let prefix = match nd.c {
                         1 => "http://",
-                        2 => "mailto:",
                         _ => "",
                     };
                     let edit = self.autolink_hook(prefix, inner, false);
