@@ -76,34 +76,13 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
 
 #[inline]
 fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> String {
-    // CommonMark counts both \r\n and a lone \r as line endings, so normalize
-    // to \n; spec 2.3 "insecure characters": NUL becomes U+FFFD. one SIMD
-    // pass finds out whether either is present, the rewrite only runs if so
+    // one SIMD pass finds out whether the input holds a \r or a NUL; the
+    // rewrite only runs if so. (folding this check into the parser's newline
+    // scan was tried: it costs more on short-line documents than the pass saves)
     let b0 = src.as_bytes();
     let owned;
     let bytes = if inline::find_long(b0, 0, [b'\r', 0]) < b0.len() {
-        let mut v = Vec::with_capacity(src.len());
-        let mut i = 0;
-        while i < b0.len() {
-            match b0[i] {
-                b'\r' => {
-                    v.push(b'\n');
-                    i += 1;
-                    if i < b0.len() && b0[i] == b'\n' {
-                        i += 1;
-                    }
-                }
-                0 => {
-                    v.extend_from_slice("\u{FFFD}".as_bytes());
-                    i += 1;
-                }
-                c => {
-                    v.push(c);
-                    i += 1;
-                }
-            }
-        }
-        owned = v;
+        owned = normalize(b0);
         &owned[..]
     } else {
         b0
@@ -121,6 +100,33 @@ fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> St
     c.render_footnotes();
     d.recycle();
     c.out
+}
+
+/// CommonMark counts both \r\n and a lone \r as line endings, so they become
+/// \n; spec 2.3 "insecure characters": NUL becomes U+FFFD
+pub(crate) fn normalize(b: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\r' => {
+                v.push(b'\n');
+                i += 1;
+                if i < b.len() && b[i] == b'\n' {
+                    i += 1;
+                }
+            }
+            0 => {
+                v.extend_from_slice("\u{FFFD}".as_bytes());
+                i += 1;
+            }
+            c => {
+                v.push(c);
+                i += 1;
+            }
+        }
+    }
+    v
 }
 
 /// if the document opens with a `---` line that is later closed by another
