@@ -1,5 +1,41 @@
 //! byte scans: the first (or first non-matching) byte of a set, SSE2 on x86_64 and scalar elsewhere
 
+/// the 4 to 15 bytes `s[i..n]` in one vector without reading past them: two
+/// overlapping loads of `h` bytes (8, or 4 under 8 bytes), the head `s[i..i+h]`
+/// in lanes `0..h` and the tail `s[n-h..n]` in lanes `h..2h`, the rest zero.
+/// short text runs between delimiters are common, and this replaces their
+/// byte loop with one classify
+///
+/// SAFETY: needs `i + 4 <= n <= s.len()` and `n - i < 16`
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn load_short(s: &[u8], i: usize, n: usize) -> (std::arch::x86_64::__m128i, usize) {
+    use std::arch::x86_64::*;
+    let p = s.as_ptr();
+    if n - i >= 8 {
+        let a = std::ptr::read_unaligned(p.add(i) as *const u64);
+        let b = std::ptr::read_unaligned(p.add(n - 8) as *const u64);
+        (_mm_set_epi64x(b as i64, a as i64), 8)
+    } else {
+        let a = std::ptr::read_unaligned(p.add(i) as *const u32);
+        let b = std::ptr::read_unaligned(p.add(n - 4) as *const u32);
+        (_mm_set_epi32(0, 0, b as i32, a as i32), 4)
+    }
+}
+
+/// the index in `s` of the first set bit of a `load_short` mask, or `n`
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn short_hit(bits: u32, i: usize, n: usize, h: usize) -> usize {
+    let bits = bits & ((1u32 << (2 * h)) - 1);
+    if bits == 0 {
+        return n;
+    }
+    let t = bits.trailing_zeros() as usize;
+    // lane h + j holds s[n - h + j]; written so no step goes below zero (n can be under 2h)
+    if t < h { i + t } else { n - h + (t - h) }
+}
+
 /// index of the first byte equal to any of `needles` at or after `from`,
 /// or `s.len()`; SSE2 on x86_64 (baseline there, no runtime detection),
 /// scalar elsewhere
@@ -65,7 +101,12 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
         }
         // under 16 bytes left: one more load over the last 16 bytes of the
         // slice, the part already scanned masked off, instead of a byte loop.
-        // slices under 16 bytes keep the byte loop below
+        // slices under 16 bytes take the overlapping short loads, and only
+        // the last 1 to 3 bytes keep the byte loop below
+        if i + 4 <= n && n < 16 {
+            let (ch, h) = load_short(s, i, n);
+            return short_hit(_mm_movemask_epi8(classify(ch)) as u32, i, n, h);
+        }
         if i < n && n >= 16 {
             let base = n - 16;
             let ch = _mm_loadu_si128(s.as_ptr().add(base) as *const __m128i);
@@ -389,6 +430,16 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
                 return i + bits.trailing_zeros() as usize;
             }
             i += 16;
+        }
+        if i + 4 <= n && n < 16 {
+            let (ch, h) = load_short(s, i, n);
+            let mut m = _mm_cmpeq_epi8(ch, vs[0]);
+            let mut k = 1;
+            while k < N {
+                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, vs[k]));
+                k += 1;
+            }
+            return short_hit(!(_mm_movemask_epi8(m) as u32), i, n, h);
         }
         if i < n && n >= 16 {
             let base = n - 16;

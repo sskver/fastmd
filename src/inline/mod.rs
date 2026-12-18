@@ -86,12 +86,24 @@ mod simd_tests {
                 }
             }
         }
-        // needles anywhere in the last partial block, several at once
-        for len in 16..=48usize {
-            let s: Vec<u8> = (0..len).map(|k| if k % 5 == 0 { b'*' } else { b'x' }).collect();
+        // needles anywhere in the last partial block (or in both halves of the
+        // overlapping loads of a short slice), several at once
+        for len in 0..=48usize {
+            for step in [2, 3, 5] {
+                let s: Vec<u8> = (0..len).map(|k| if k % step == 0 { b'*' } else { b'x' }).collect();
+                for from in 0..=len {
+                    let want = (from..len).find(|&k| s[k] == b'*').unwrap_or(len);
+                    assert_eq!(simd_find(&s, from, *b"*"), want, "len {len} step {step} from {from}");
+                    let want_not = (from..len).find(|&k| s[k] != b'*').unwrap_or(len);
+                    assert_eq!(simd_find_not(&s, from, *b"*"), want_not, "not len {len} step {step} from {from}");
+                }
+            }
+        }
+        // a NUL needle must not match the zeroed lanes a short load leaves unused
+        for len in 0..=20usize {
+            let s = vec![b'a'; len];
             for from in 0..=len {
-                let want = (from..len).find(|&k| s[k] == b'*').unwrap_or(len);
-                assert_eq!(simd_find(&s, from, *b"*"), want);
+                assert_eq!(simd_find(&s, from, [b'\r', 0]), len, "nul len {len} from {from}");
             }
         }
     }
