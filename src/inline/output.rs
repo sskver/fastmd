@@ -47,12 +47,22 @@ pub(super) fn push_run(out: &mut String, s: &[u8]) {
     out.push_str(unsafe { std::str::from_utf8_unchecked(s) });
 }
 
+// every caller passes a constant mode: the wrapper folds away and each mode
+// gets its own loop with no per-byte test of it
+#[inline]
 pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mode: Esc) {
-    let decode = mode == Esc::Entities;
+    if mode == Esc::Entities {
+        escape_html_impl::<true>(s, out)
+    } else {
+        escape_html_impl::<false>(s, out)
+    }
+}
+
+fn escape_html_impl<const DECODE: bool>(s: &[u8], out: &mut String) {
     let mut start = 0;
     let mut i = simd_find(s, 0, ESC_SET);
     while i < s.len() {
-        if s[i] == b'&' && decode {
+        if DECODE && s[i] == b'&' {
             if let Some((consumed, decoded)) = try_entity(&s[i..]) {
                 if start < i {
                     // SAFETY: split at ASCII '&' as above
@@ -92,7 +102,7 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mode: Esc) {
         i = simd_find(s, start, ESC_SET);
     }
     if start < s.len() {
-        out.push_str(unsafe { std::str::from_utf8_unchecked(&s[start..]) });
+        push_run(out, &s[start..]);
     }
 }
 

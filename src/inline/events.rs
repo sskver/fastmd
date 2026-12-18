@@ -54,7 +54,7 @@ impl Converter<'_> {
         if t.is_empty() {
             return;
         }
-        let plain = simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t);
+        let plain = is_plain(t);
         if plain {
             out.push(Event::Text(decoded(own, t, 0, t.len(), &mut self.evbuf)));
             return;

@@ -438,8 +438,6 @@ pub(super) const ESC_SET: [u8; 4] = *b"&<>\"";
 /// ESC_SET plus newline, the bytes code span content rewrites
 pub(super) const CODE_SET: [u8; 5] = *b"&<>\"\n";
 
-pub(super) const NL: [u8; 1] = *b"\n";
-
 pub(super) const RP: [u8; 1] = *b")";
 
 pub(super) const LT: [u8; 1] = *b"<";

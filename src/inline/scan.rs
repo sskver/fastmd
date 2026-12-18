@@ -2,23 +2,26 @@
 
 use super::*;
 
-/// bytes that force the full inline scanner
+/// bytes that force the full inline scanner (the reference for find_text's test)
+#[cfg(test)]
 pub(super) const INLINE_SET: [u8; 9] = *b"\\`*_~[]!<";
 
 /// INLINE_SET plus newline: every byte the scanner itself must visit
 pub(super) const SCAN_SET: [u8; 10] = *b"\\`*_~[]!<\n";
 
-/// a newline preceded by a space or a tab: the soft/hard break handling
-/// must trim it, so the plain fast path cannot be used
-pub(super) fn has_trailing_space_nl(t: &[u8]) -> bool {
-    let mut i = simd_find(t, 0, NL);
+/// no inline syntax and no newline preceded by a space or a tab (the soft/hard
+/// break handling must trim those): the span can be escaped as it is. one
+/// pass over SCAN_SET, stopping at the first byte that rules it out
+#[inline]
+pub(super) fn is_plain(t: &[u8]) -> bool {
+    let mut i = simd_find(t, 0, SCAN_SET);
     while i < t.len() {
-        if i > 0 && matches!(t[i - 1], b' ' | b'\t') {
-            return true;
+        if t[i] != b'\n' || (i > 0 && matches!(t[i - 1], b' ' | b'\t')) {
+            return false;
         }
-        i = simd_find(t, i + 1, NL);
+        i = simd_find(t, i + 1, SCAN_SET);
     }
-    false
+    true
 }
 
 impl Converter<'_> {
@@ -44,7 +47,7 @@ impl Converter<'_> {
         // plain copy when the same pass saw nothing to escape either
         let (plain, esc) = match find_text::<true>(t, 0) {
             Some((stop, esc)) => (stop == t.len(), esc),
-            None => (simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t), true),
+            None => (is_plain(t), true),
         };
         if AL {
             self.al.trig.sweep(t);

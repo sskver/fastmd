@@ -607,7 +607,7 @@ impl<'a> Parser<'a> {
             let mut matched = 0;
             if self.indent <= 3 && self.pk(self.fns) == fc {
                 let rest = &self.line[self.fns.min(self.line.len())..];
-                let run = byte_run(rest, fc);
+                let run = fence_run(rest, fc);
                 if run >= 3 && rest[run..].iter().all(|&b| is_space_or_tab(b)) {
                     matched = run;
                 }
@@ -869,7 +869,7 @@ fn atx_level(rest: &[u8]) -> Option<usize> {
 /// length of the fence run if `rest` opens a code fence
 fn fence_open(rest: &[u8]) -> Option<usize> {
     let c = rest[0];
-    let run = byte_run(rest, c);
+    let run = fence_run(rest, c);
     if run < 3 {
         return None;
     }
