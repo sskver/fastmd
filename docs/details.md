@@ -246,12 +246,12 @@ three runs within 0.5% of each other; expect more drift on a busy machine):
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~380us | ~560us         | 1.5x    |
-| readme (3 KB) | ~4.2us | ~7.4us         | 1.7x    |
-| posts (44 KB) | ~24us  | ~56us          | 2.3x    |
+| spec (205 KB) | ~312us | ~575us         | 1.8x    |
+| readme (3 KB) | ~3.4us | ~7.4us         | 2.2x    |
+| posts (44 KB) | ~18us  | ~57us          | 3.1x    |
 
 the spec corpus is the worst case: entity dense, reference dense, html
-block dense. ordinary prose runs closer to 2.3x. the command line numbers
+block dense. ordinary prose runs closer to 3x. the command line numbers
 in the table at the top come from `scripts/cbench.sh`: the corpus repeated
 60 times through each tool's CLI (process start and I/O included, best of
 5, tools from nixpkgs, cmark in `--unsafe` mode to match fastmd's default).
@@ -261,7 +261,18 @@ block dispatch and output copies each take 10-25%, with no single hot
 spot. the work that paid off was the byte scans, not wider vectors: the
 SSE2 tail load, an OR tree over the needle compares with two blocks per
 iteration, fewer whole-document passes in `to_html`, run-based url encoding
-and inline copies for short text runs.
+and inline copies for short text runs. slices of 4 to 15 bytes (text between
+delimiters, short lines) get one SSE2 compare too: two overlapping 8 or 4
+byte loads side by side, so only the last 1 to 3 bytes of a slice still go
+through a byte loop. smaller ones in the same spirit: a line that starts
+with a backtick is turned away as a fence before its run is counted, and
+html escaping has a separate loop for each mode instead of a test per byte.
+
+tried and dropped: folding the `\r`/NUL check into the parser's newline scan
+(a three byte set instead of one) saves the separate pass on posts but costs
+more than it saves on short-line documents like the spec. stepping the block
+parser over a tab-free prefix in one go cut 5% of the instructions on the
+spec but no cycles.
 
 for another 10-20% on the spec and readme corpora, build with profile
 guided optimization: `scripts/pgo.sh` (needs an `llvm-profdata` matching
@@ -348,7 +359,11 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   boundary test against the obvious byte loop, at every length, hit
   position and start offset around the 16-byte block edges, and for
   `simd_find_stop` at every byte value on the edges of its signed-compare
-  trick (0x20/0x21, 0x7f/0x80, 0xa0).
+  trick (0x20/0x21, 0x7f/0x80, 0xa0). slices of 4 to 15 bytes are read by
+  `load_short` with two overlapping unaligned loads that stay inside the
+  slice; the test also plants several needles per short slice (so a hit can
+  sit in either load) and checks that a NUL needle never matches the lanes
+  the short load leaves zeroed.
 - AVX2 intrinsics in `inline/simd.rs` (`find_text` and `find_long`), both `target_feature` functions called only after `is_x86_feature_detected!`. `find_text` is tested against the obvious byte loop with every byte value, and at every length up to 70, hit position and start offset (both of its modes), with an escape or a space planted before the stop. `find_long` is tested against `simd_find` at every length up to 200 and hit position.
 - SSE2 and AVX2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which
   look for `www.`, `://` and `@` a block at a time; the AVX2 version is a
