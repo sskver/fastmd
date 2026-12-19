@@ -581,12 +581,30 @@ impl Converter<'_> {
             first += 1;
         }
         self.out.push('>');
-        for l in &d.lines[first.min(n.l1 as usize)..n.l1 as usize] {
+        // code lines are short (the spec's average 16 bytes), so one escape call per line
+        // costs more than the escaping. lines that follow each other in the source with
+        // nothing taken off (no pad, no indent or container prefix cut) are one slice
+        // there, newlines included, and the newlines pass through escaping as they are
+        let lines = &d.lines[first.min(n.l1 as usize)..n.l1 as usize];
+        let mut k = 0;
+        while k < lines.len() {
+            let l = &lines[k];
             for _ in 0..l.pad {
                 self.out.push(' ');
             }
-            escape_html_to(line_text(src, l), &mut self.out, Esc::Raw);
+            let mut e = k;
+            while e + 1 < lines.len() && lines[e + 1].pad == 0 && lines[e + 1].s == lines[e].e + 1 {
+                e += 1;
+            }
+            let (s, end) = (l.s as usize, lines[e].e as usize);
+            debug_assert!(lines[k..e].iter().all(|x| src[x.e as usize] == b'\n'));
+            if e == k {
+                escape_html_to(line_text(src, l), &mut self.out, Esc::Raw);
+            } else {
+                escape_html_to(&src[s..end], &mut self.out, Esc::Raw);
+            }
             self.out.push('\n');
+            k = e + 1;
         }
         self.out.push_str("</code></pre>\n");
     }
