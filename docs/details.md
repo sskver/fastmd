@@ -242,12 +242,16 @@ instead of a crash:
 
 `cargo bench` compares fastmd with pulldown-cmark 0.13 (criterion, default
 options, `taskset -c 2-5` on a Ryzen 7 7800X3D with nothing else running,
-three runs within 0.5% of each other; expect more drift on a busy machine):
+three runs within 0.5% of each other; expect more drift on a busy machine).
+rebuilding the bench binary moves code around, and that alone shifts the
+small cases by up to ~10% (pulldown-cmark's own numbers do it between builds
+of unchanged code), so compare two versions in both orders before trusting a
+few percent:
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~312us | ~575us         | 1.8x    |
-| readme (3 KB) | ~3.4us | ~7.4us         | 2.2x    |
+| spec (205 KB) | ~285us | ~575us         | 2.0x    |
+| readme (3 KB) | ~3.3us | ~7.5us         | 2.3x    |
 | posts (44 KB) | ~18us  | ~57us          | 3.1x    |
 
 the spec corpus is the worst case: entity dense, reference dense, html
@@ -261,12 +265,18 @@ block dispatch and output copies each take 10-25%, with no single hot
 spot. the work that paid off was the byte scans, not wider vectors: the
 SSE2 tail load, an OR tree over the needle compares with two blocks per
 iteration, fewer whole-document passes in `to_html`, run-based url encoding
-and inline copies for short text runs. slices of 4 to 15 bytes (text between
-delimiters, short lines) get one SSE2 compare too: two overlapping 8 or 4
-byte loads side by side, so only the last 1 to 3 bytes of a slice still go
-through a byte loop. smaller ones in the same spirit: a line that starts
-with a backtick is turned away as a fence before its run is counted, and
-html escaping has a separate loop for each mode instead of a test per byte.
+and inline copies for short text runs. the same goes for call counts: a code
+block whose lines follow each other in the source is escaped in one call
+over the whole run instead of one per line (code lines in the spec average 16
+bytes, so the per-call cost was most of it), which took ~12% off the spec.
+`simd_find` and `simd_find_not` give a whole slice of 4 to 15 bytes one SSE2
+compare: two overlapping 8 or 4 byte loads side by side, so only slices under
+4 bytes still go through a byte loop (a slice of 16 or more ends with the masked
+16-byte tail load). `simd_find_stop` and the short-span fallback of
+`find_text` still loop byte by byte under 16 bytes. smaller ones in the same
+spirit: a line that starts with a backtick is turned away as a fence before
+its run is counted, and html escaping has a separate loop for each mode
+instead of a test per byte.
 
 tried and dropped: folding the `\r`/NUL check into the parser's newline scan
 (a three byte set instead of one) saves the separate pass on posts but costs
@@ -306,7 +316,8 @@ and the SSE2 code remains as the fallback. `find_long` does the same for the
 writer, a clean-text flag that skips escaping, simd skip-ahead in link
 destinations and unescaping, and rendering contiguous paragraph lines
 straight from the source, it took the posts corpus from ~25us to ~19us, readme
-from ~4.3us to ~3.5us and spec from ~393us to ~338us. the opt-in autolink sweep
+from ~4.3us to ~3.5us and spec from ~393us to ~338us (timed on one pinned core,
+as in the README, not with criterion). the opt-in autolink sweep
 also uses AVX2 at run time and SSE2 otherwise.
 
 other targets have no simd path. their `simd_find` reads a `u64` at a time
