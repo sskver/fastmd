@@ -106,6 +106,62 @@ mod simd_tests {
                 assert_eq!(simd_find(&s, from, [b'\r', 0]), len, "nul len {len} from {from}");
             }
         }
+        // ...and for simd_find_not a NUL in the set must not hide the end of the slice
+        for len in 0..=20usize {
+            let s = vec![0u8; len];
+            for from in 0..=len {
+                assert_eq!(simd_find_not(&s, from, [0, b'x']), len, "not nul len {len} from {from}");
+            }
+        }
+        // different needles in the head and the tail load of a short slice
+        for len in 4..16usize {
+            for a in 0..len {
+                for b in a..len {
+                    let mut s = vec![b'a'; len];
+                    s[b] = SET[b % 3];
+                    s[a] = SET[(a + 1) % 3];
+                    for from in 0..=len {
+                        let want = (from..len).find(|&k| SET.contains(&s[k])).unwrap_or(len);
+                        assert_eq!(simd_find(&s, from, SET), want, "two len {len} at {a},{b} from {from}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn is_plain_matches_the_byte_loop() {
+        // the scan is the non-AVX2 fallback of find_text, so AVX2 runs never reach it
+        // through the converter: check it directly against the rule it implements
+        let alphabet = *b"a *`\n\t_\\";
+        let want = |s: &[u8]| {
+            s.iter().enumerate().all(|(k, &c)| {
+                !super::scan::INLINE_SET.contains(&c) && !(c == b'\n' && k > 0 && matches!(s[k - 1], b' ' | b'\t'))
+            })
+        };
+        // every string over the alphabet up to 5 bytes, and longer ones around the block edges
+        let mut cases: Vec<Vec<u8>> = vec![vec![]];
+        for _ in 0..5 {
+            let next: Vec<Vec<u8>> = cases
+                .iter()
+                .filter(|c| c.len() == cases.last().unwrap().len())
+                .flat_map(|c| alphabet.iter().map(move |&b| [c.as_slice(), &[b]].concat()))
+                .collect();
+            cases.extend(next);
+        }
+        for len in [15usize, 16, 17, 31, 32, 33, 40] {
+            for k in 0..len {
+                for tail in [&b" \n"[..], b"\t\n", b"a\n", b"\n", b"*"] {
+                    let mut s = vec![b'a'; k];
+                    s.extend_from_slice(tail);
+                    s.resize(len.max(s.len()), b'a');
+                    cases.push(s);
+                }
+            }
+        }
+        for s in &cases {
+            assert_eq!(super::scan::is_plain(s), want(s), "{:?}", String::from_utf8_lossy(s));
+        }
     }
 
     #[test]
