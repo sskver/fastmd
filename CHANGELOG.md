@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7](https://github.com/sskver/fastmd/compare/v0.2.6...v0.2.7) - 2026-12-27
+
+### Fixed
+
+- attribute names in raw html may hold dots
+- email autolinks follow the spec's address pattern
+- take what counts as punctuation next to emphasis from cmark, combining marks are not
+- find the first match of a link by search, links with emphasis inside were quadratic
+- keep emphasis matching linear over dropped tildes and over links
+- keep the autolink and backtick searches linear, and open code spans with 1000 backticks at most like cmark
+- use a randomly keyed hash for link definitions and footnotes
+- cap what reference links may expand to at cmark's limit
+- walk nested images in the events api without recursion, a deep chain overflowed the stack
+
+### Performance
+
+- scan a table row once, without a copy or an allocation of its own
+- copy whole runs when rewriting CRLF and NUL instead of a byte at a time
+
+### Test
+
+- lower the floor of the timing guard, fast ci machines finish some rows in under 300us
+- lower the floor of the timing guard, fast ci machines finish some rows in under 300us
+- the CRLF and NUL rewrite against a plain replace
+- emphasis next to combining marks, email autolinks, dotted attributes, and every code point against cmark
+- pin the hostile inputs and the new limits
+- time the one line ordered chain at 3x the size, it was too fast to measure
+
 ## [0.2.6](https://github.com/sskver/fastmd/compare/v0.2.5...v0.2.6) - 2026-12-27
 
 ### Performance
