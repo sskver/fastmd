@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8](https://github.com/sskver/fastmd/compare/v0.2.7...v0.2.8) - 2026-12-27
+
+### Fixed
+
+- the command line tool reports bad input and options instead of panicking, and has --help and --version
+- links before a bracket that is no label, byte order marks, and footnote labels before a reference
+
+### Performance
+
+- find the end of html comments and script, style and pre blocks with the simd search
+
+### Test
+
+- move the html block test out of the way of the other branch
+
 ## [0.2.7](https://github.com/sskver/fastmd/compare/v0.2.6...v0.2.7) - 2026-12-27
 
 ### Fixed
