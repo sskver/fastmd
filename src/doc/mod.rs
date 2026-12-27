@@ -88,6 +88,9 @@ pub(crate) struct Parser<'a> {
     /// first bytes of a line that cannot start anything or continue a table, for the prose fast path
     plain: &'static [bool; 256],
     tmp2: Vec<u8>,
+    /// the cells of the table row that starts at `src[row_at]`
+    row_cells: Vec<(usize, usize)>,
+    row_at: usize,
     src: &'a [u8],
     line: &'a [u8],
     ls: usize,
@@ -142,6 +145,8 @@ impl<'a> Parser<'a> {
             opt,
             plain,
             tmp2: Vec::new(),
+            row_cells: Vec::new(),
+            row_at: usize::MAX,
             src,
             line: &[],
             ls: 0,
@@ -235,6 +240,14 @@ impl<'a> Parser<'a> {
                 self.column += 1;
                 count -= 1;
             }
+        }
+    }
+
+    /// the rest of the line is used up. the column no longer matters, as nothing on the line is left
+    fn skip_line(&mut self) {
+        if self.offset < self.line.len() {
+            self.offset = self.line.len();
+            self.pct = false;
         }
     }
 
@@ -683,11 +696,11 @@ impl<'a> Parser<'a> {
                     n.kind = K::Heading;
                     n.n0 = if c == b'=' { 1 } else { 2 };
                     n.setext = true;
-                    self.advance(self.line.len() - self.offset, false);
+                    self.skip_line();
                 }
             } else if !indented && matches!(c, b'-' | b'*' | b'_') && is_thematic(rest) {
                 *container = self.add_child(*container, K::Thematic);
-                self.advance(self.line.len() - self.offset, false);
+                self.skip_line();
             } else if !indented && self.opt.footnotes && self.depth_ok(*container) && c == b'[' && self.fn_def_open(container, rest) {
                 // opened a footnote definition
             } else if let Some((matched, ordered, ch, start)) = lm {

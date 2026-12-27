@@ -1648,3 +1648,22 @@ fn fence_info_word_is_taken_after_decoding() {
     check("```a&amp;b c\nx\n```\n", "<pre><code class=\"language-a&amp;b\">x\n</code></pre>\n");
     check("```\u{b}js\nx\n```\n", "<pre><code class=\"language-js\">x\n</code></pre>\n");
 }
+
+#[test]
+fn normalize_matches_a_byte_at_a_time() {
+    // every string of up to 7 of these, on its own and past a run longer than a vector
+    let parts: [&str; 5] = ["\r", "\n", "\0", "a", "\u{e9}"];
+    for len in 0..=7u32 {
+        for mut k in 0..5usize.pow(len) {
+            let mut s = String::new();
+            for _ in 0..len {
+                s += parts[k % 5];
+                k /= 5;
+            }
+            for s in [s.clone(), "x".repeat(17) + &s] {
+                let want = s.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "\u{fffd}");
+                assert_eq!(crate::normalize(s.as_bytes()), want.as_bytes(), "{s:?}");
+            }
+        }
+    }
+}

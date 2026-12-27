@@ -107,21 +107,19 @@ fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> St
 pub(crate) fn normalize(b: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(b.len());
     let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\r' => {
-                v.push(b'\n');
-                i += 1;
-                if i < b.len() && b[i] == b'\n' {
-                    i += 1;
-                }
-            }
-            0 => {
-                v.extend_from_slice("\u{FFFD}".as_bytes());
-                i += 1;
-            }
-            c => {
-                v.push(c);
+    loop {
+        // everything up to the next one is copied as it is, a line at a time in a CRLF file
+        let j = inline::simd_find(b, i, [b'\r', 0]);
+        v.extend_from_slice(&b[i..j]);
+        if j == b.len() {
+            break;
+        }
+        i = j + 1;
+        if b[j] == 0 {
+            v.extend_from_slice("\u{FFFD}".as_bytes());
+        } else {
+            v.push(b'\n');
+            if b.get(i) == Some(&b'\n') {
                 i += 1;
             }
         }
