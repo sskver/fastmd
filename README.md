@@ -11,8 +11,11 @@ i compared it with pulldown-cmark, since that's the rust one everyone uses (same
 | posts (44 KB)   | ~18.6us | ~67.6us       | 3.6x    | ~44.3us               | 2.4x    |
 | readme (3 KB)   | ~3.5us  | ~8.0us        | 2.3x    | ~7.1us                | 2.0x    |
 | spec (205 KB)   | ~338us  | ~605us        | 1.8x    | ~530us                | 1.6x    |
+| nasty (58 KB)   | ~5.1ms  | ~1.5ms        | 0.3x    | ~1.7ms                | 0.3x    |
 
-the spec file is the worst case for it, since it's full of entities, references and html blocks. normal prose is closer to the top row.
+of the real documents the spec file is the slowest per byte, since it's full of entities, references and html blocks. normal prose is closer to the top row.
+
+the nasty one is there to be fair: it's `(\](u)\](u)\](u)[a]` over and over, the slowest thing for fastmd that a random search came up with, and pulldown-cmark is about 3 times faster on it. nobody writes that by accident, and the time still only grows with the size.
 
 on x86-64 the inline scan uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise. other targets use a plain scalar scan that reads 8 bytes at a time. on a raspberry pi 3 b+ (cortex-a53, no simd path) it's still about 1.5 to 1.7x faster than pulldown-cmark (spec 5.4ms vs 8.4ms, readme 87us vs 147us, posts 0.71ms vs 1.08ms).
 

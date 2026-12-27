@@ -268,8 +268,14 @@ few percent:
 | spec (205 KB) | ~285us | ~575us         | 2.0x    |
 | readme (3 KB) | ~3.3us | ~7.5us         | 2.3x    |
 | posts (44 KB) | ~18us  | ~57us          | 3.1x    |
+| nasty (58 KB) | ~5.1ms | ~1.5ms         | 0.3x    |
 
-the spec corpus is the worst case: entity dense, reference dense, html
+nasty is `(\](u)\](u)\](u)[a]` repeated, the slowest pattern for fastmd that a
+random search found. each `[a](` looks like an inline link, and its destination
+is read until the limit of 32 open parentheses says it is none, then the next one
+starts over. that limit keeps it linear.
+
+the spec corpus is the worst case of the real ones: entity dense, reference dense, html
 block dense. ordinary prose runs closer to 3x. the command line numbers
 in the table at the top come from `scripts/cbench.sh`: the corpus repeated
 60 times through each tool's CLI (process start and I/O included, best of
