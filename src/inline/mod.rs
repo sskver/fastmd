@@ -37,7 +37,7 @@ pub fn escape_html(s: &str) -> String {
 
 #[cfg(test)]
 mod simd_tests {
-    use super::{find_long, find_text, simd_find, simd_find_not, simd_find_stop};
+    use super::{find_long, find_text, simd_find, simd_find_not, simd_find_stop, simd_mask32};
 
     // the simd scanners are checked against the obvious byte loop at every
     // length and offset around the 16-byte block edges
@@ -280,6 +280,75 @@ mod simd_tests {
                 }
                 for from in (0..=len).step_by(7) {
                     assert_eq!(find_long(&s, from, [b'\r', 0]), simd_find(&s, from, [b'\r', 0]), "len {len} hit {hit} from {from}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mask32_matches_the_byte_loop() {
+        // `<` or `&` at every pair of positions, over filler one bit away from a needle and a
+        // non-ASCII byte, which a sloppy zero-byte test would report
+        for len in 0..=40usize {
+            for a in 0..=len {
+                for b in a..=len {
+                    let mut s: Vec<u8> = (0..len).map(|k| [b'=', 0xbc, b'\''][k % 3]).collect();
+                    if a < len {
+                        s[a] = b'<';
+                    }
+                    if b < len {
+                        s[b] = b'&';
+                    }
+                    for i in 0..=len {
+                        let want = s[i..].iter().take(32).enumerate().fold(0u32, |m, (k, c)| m | u32::from(b"&<>\"".contains(c)) << k);
+                        assert_eq!(simd_mask32(&s, i, *b"&<>\""), want, "len {len} at {a},{b} from {i}");
+                        assert_eq!(super::simd::mask32_portable(&s, i, *b"&<>\""), want, "portable len {len} at {a},{b} from {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escape_matches_a_byte_at_a_time_at_every_offset() {
+        use super::{escape_html_to, try_entity, Esc};
+        let naive = |s: &str, decode: bool| {
+            let esc = |c: char| match c {
+                '&' => "&amp;".to_string(),
+                '<' => "&lt;".to_string(),
+                '>' => "&gt;".to_string(),
+                '"' => "&quot;".to_string(),
+                c => c.to_string(),
+            };
+            let (mut out, mut i) = (String::new(), 0);
+            while let Some(c) = s[i..].chars().next() {
+                if decode && c == '&' {
+                    if let Some((used, d)) = try_entity(&s.as_bytes()[i..]) {
+                        out.extend(std::str::from_utf8(d.bytes()).unwrap().chars().map(esc));
+                        i += used;
+                        continue;
+                    }
+                }
+                out += &esc(c);
+                i += c.len_utf8();
+            }
+            out
+        };
+        // the long reference is wider than a block, so it ends past the one it starts in
+        let parts = ["<", "&", "></p>", "\"&&\"", "&amp;", "&lt;<", "&nope;", "&#60;&#x3e;", "&CounterClockwiseContourIntegral;", "\u{e9}<\u{4e16}>"];
+        for a in parts {
+            for b in parts {
+                for pre in [0usize, 1, 2, 14, 15, 16, 17, 29, 30, 31, 32, 33] {
+                    for gap in [0usize, 1, 15, 16, 17, 32] {
+                        for post in [0usize, 1, 16, 40] {
+                            let s = format!("{}{a}{}{b}{}", "x".repeat(pre), "y".repeat(gap), "z".repeat(post));
+                            for (mode, decode) in [(Esc::Raw, false), (Esc::Entities, true)] {
+                                let mut out = String::from("kept");
+                                escape_html_to(s.as_bytes(), &mut out, mode);
+                                assert_eq!(out[4..], naive(&s, decode), "{s:?} decode {decode}");
+                            }
+                        }
+                    }
                 }
             }
         }

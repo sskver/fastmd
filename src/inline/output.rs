@@ -58,48 +58,82 @@ pub(crate) fn escape_html_to(s: &[u8], out: &mut String, mode: Esc) {
     }
 }
 
+/// what each ESC_SET byte is written as, by `(b >> 1) & 7` (different for all four), the length
+/// in the last byte: always storing all 8 bytes needs no branch on which one it is
+static REPL: [[u8; 8]; 8] = {
+    let mut t = [[0u8; 8]; 8];
+    t[(b'&' >> 1 & 7) as usize] = *b"&amp;\0\0\x05";
+    t[(b'<' >> 1 & 7) as usize] = *b"&lt;\0\0\0\x04";
+    t[(b'>' >> 1 & 7) as usize] = *b"&gt;\0\0\0\x04";
+    t[(b'"' >> 1 & 7) as usize] = *b"&quot;\0\x06";
+    t
+};
+
+/// `s[start..k]`, then what the byte `s[k]` (one of ESC_SET) is written as
+#[inline]
+fn push_rewritten(out: &mut String, s: &[u8], start: usize, k: usize) {
+    let gap = k - start;
+    let r = &REPL[(s[k] >> 1 & 7) as usize];
+    if gap <= 16 && start + 16 <= s.len() {
+        out.reserve(24);
+        // SAFETY: the 16 bytes read are inside `s`, and the 16 and then 8 bytes written are inside
+        // the 24 reserved, as `gap` is at most 16. only `gap` bytes of `s`, split at ASCII, and the
+        // ASCII replacement end up inside the new length
+        unsafe {
+            let v = out.as_mut_vec();
+            let len = v.len();
+            let d = v.as_mut_ptr().add(len);
+            std::ptr::write_unaligned(d as *mut [u8; 16], std::ptr::read_unaligned(s.as_ptr().add(start) as *const [u8; 16]));
+            std::ptr::write_unaligned(d.add(gap) as *mut [u8; 8], *r);
+            v.set_len(len + gap + r[7] as usize);
+        }
+        return;
+    }
+    push_run(out, &s[start..k]);
+    // SAFETY: the replacements are ASCII
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&r[..r[7] as usize]) });
+}
+
+/// `s` with every ESC_SET byte replaced. the bytes to replace come in clusters
+/// (`</p>`), so each block of 32 is classified once and its hits taken from the mask, where a
+/// search from each hit to the next would classify the same bytes again
 fn escape_html_impl<const DECODE: bool>(s: &[u8], out: &mut String) {
     let mut start = 0;
-    let mut i = simd_find(s, 0, ESC_SET);
+    let mut i = 0;
     while i < s.len() {
-        if DECODE && s[i] == b'&' {
-            if let Some((consumed, decoded)) = try_entity(&s[i..]) {
-                if start < i {
-                    // SAFETY: split at ASCII '&' as above
-                    push_run(out, &s[start..i]);
-                }
-                // decoded text is content again: HTML-special results
-                // (&lt;, &amp, &#60;) must go back escaped
-                let dtxt = unsafe { std::str::from_utf8_unchecked(decoded.bytes()) };
-                for c in dtxt.chars() {
-                    match c {
-                        '&' => out.push_str("&amp;"),
-                        '<' => out.push_str("&lt;"),
-                        '>' => out.push_str("&gt;"),
-                        '"' => out.push_str("&quot;"),
-                        c => out.push(c),
+        let mut m = simd_mask32(s, i, ESC_SET);
+        while m != 0 {
+            let k = i + m.trailing_zeros() as usize;
+            m &= m - 1;
+            if DECODE && s[k] == b'&' {
+                if let Some((consumed, decoded)) = try_entity(&s[k..]) {
+                    push_run(out, &s[start..k]);
+                    // decoded text is content again: HTML-special results
+                    // (&lt;, &amp, &#60;) must go back escaped
+                    let dtxt = unsafe { std::str::from_utf8_unchecked(decoded.bytes()) };
+                    for c in dtxt.chars() {
+                        match c {
+                            '&' => out.push_str("&amp;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            '"' => out.push_str("&quot;"),
+                            c => out.push(c),
+                        }
                     }
+                    start = k + consumed;
+                    if start >= i + 32 {
+                        // the reference ends past this block: the next one starts there
+                        i = start - 32;
+                        break;
+                    }
+                    m &= u32::MAX << (start - i);
+                    continue;
                 }
-                start = i + consumed;
-                i = simd_find(s, start, ESC_SET);
-                continue;
             }
+            push_rewritten(out, s, start, k);
+            start = k + 1;
         }
-        let entity = match s[i] {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            _ => "&quot;", // only & < > " are ever scanned
-        };
-        // SAFETY: `s` comes from a &str (or a recursion buffer built from
-        // &str content) and we only split at ASCII bytes, so every slice
-        // here is valid UTF-8.
-        if start < i {
-            push_run(out, &s[start..i]);
-        }
-        out.push_str(entity);
-        start = i + 1;
-        i = simd_find(s, start, ESC_SET);
+        i += 32;
     }
     if start < s.len() {
         push_run(out, &s[start..]);

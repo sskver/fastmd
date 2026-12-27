@@ -137,6 +137,77 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
     n
 }
 
+/// which of the bytes `s[i..i + 32]` (fewer at the end of `s`) are any of `needles`, bit k for
+/// `s[i + k]`
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub(crate) fn simd_mask32<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) -> u32 {
+    use std::arch::x86_64::*;
+    let s = &s[i..];
+    let n = s.len();
+    let p = s.as_ptr();
+    // SAFETY: sse2 is baseline, and each load is inside `s` by the length test before it
+    unsafe {
+        let classify = |ch: __m128i| -> u32 {
+            let mut m = _mm_setzero_si128();
+            for b in needles {
+                m = _mm_or_si128(m, _mm_cmpeq_epi8(ch, _mm_set1_epi8(b as i8)));
+            }
+            _mm_movemask_epi8(m) as u32
+        };
+        if n >= 16 {
+            // two loads, the second one ending at the end of `s` if that is under 32 bytes away
+            let at = (n - 16).min(16);
+            let a = classify(_mm_loadu_si128(p as *const __m128i));
+            let b = classify(_mm_loadu_si128(p.add(at) as *const __m128i));
+            return a | b << at;
+        }
+        if n >= 4 {
+            let (ch, h) = load_short(s, 0, n);
+            let bits = classify(ch);
+            return bits & ((1 << h) - 1) | (bits >> h & ((1 << h) - 1)) << (n - h);
+        }
+    }
+    let mut m = 0;
+    for (k, b) in s.iter().enumerate() {
+        m |= u32::from(needles.contains(b)) << k;
+    }
+    m
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+pub(crate) fn simd_mask32<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) -> u32 {
+    mask32_portable(s, i, needles)
+}
+
+/// `simd_mask32` 8 bytes at a time in a u64, also built for the tests so x86_64 checks it too
+#[cfg(any(test, not(target_arch = "x86_64")))]
+#[inline(always)]
+pub(super) fn mask32_portable<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) -> u32 {
+    let s = &s[i..s.len().min(i + 32)];
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const M7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let mut m = 0;
+    let mut k = 0;
+    while k + 8 <= s.len() {
+        let v = u64::from_le_bytes(s[k..k + 8].try_into().unwrap());
+        let mut hits = 0u64;
+        for n in needles {
+            let x = v ^ (LO * n as u64);
+            hits |= !(((x & M7) + M7) | x | M7);
+        }
+        // the top bit of each byte, gathered into the low 8
+        m |= (((hits >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) as u32) << k;
+        k += 8;
+    }
+    while k < s.len() {
+        m |= u32::from(needles.contains(&s[k])) << k;
+        k += 1;
+    }
+    m
+}
+
 /// simd_find for a long slice (the whole-input scan), 64 bytes per step
 /// with avx2
 #[inline]
