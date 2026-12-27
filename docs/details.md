@@ -278,7 +278,17 @@ spirit: a line that starts with a backtick is turned away as a fence before
 its run is counted, and html escaping has a separate loop for each mode
 instead of a test per byte.
 
-tried and dropped: folding the `\r`/NUL check into the parser's newline scan
+two later ones, worth ~6-8% of the spec's cycles together and ~1% or less on the
+readme and the posts: the escape loop classifies each block of 32 bytes once and
+walks the hits in its mask (`simd_mask32`), as the bytes to escape come in
+clusters like `</p>` and a new search from each one mispredicts, and a fence's
+info string with nothing to decode is read from the source. it used to be copied
+byte by byte and then loaded 4 or 8 bytes at a time, which stalls until every one
+of those stores has landed.
+
+tried and dropped: the mask walk for code spans too (short and mostly without a
+hit: +1% instructions on the readme and the posts), and keeping the state of
+`advance` in locals (no change in cycles). folding the `\r`/NUL check into the parser's newline scan
 (a three byte set instead of one) saves the separate pass on posts but costs
 more than it saves on short-line documents like the spec. stepping the block
 parser over a tab-free prefix in one go cut 5% of the instructions on the
@@ -375,6 +385,9 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   slice; the test also plants several needles per short slice (so a hit can
   sit in either load) and checks that a NUL needle never matches the lanes
   the short load leaves zeroed.
+- SSE2 intrinsics in `simd_mask32`, the same loads as a 32 bit mask, tested
+  against the byte loop at every length up to 40 with two hits at every pair of
+  positions. its non-x86 version is built for the tests too and checked there.
 - AVX2 intrinsics in `inline/simd.rs` (`find_text` and `find_long`), both `target_feature` functions called only after `is_x86_feature_detected!`. `find_text` is tested against the obvious byte loop with every byte value, and at every length up to 70, hit position and start offset (both of its modes), with an escape or a space planted before the stop. `find_long` is tested against `simd_find` at every length up to 200 and hit position.
 - SSE2 and AVX2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which
   look for `www.`, `://` and `@` a block at a time; the AVX2 version is a
@@ -384,6 +397,10 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   random text at several densities.
 - one raw small copy in `push_run` (overlapping loads and stores for runs
   up to 32 bytes), tested at every length.
+- one in `push_rewritten` (16 bytes of text, then 8 of the entity, into 24
+  reserved, with the length set to what was meant). escaping is tested against a
+  byte at a time version with pairs of specials and character references placed
+  across the block edges.
 
 ## development
 
