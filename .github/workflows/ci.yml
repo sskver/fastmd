@@ -21,6 +21,17 @@ jobs:
       - name: test, all features
         run: cargo test --release --all-features
 
+  # the same tests with overflow checks and debug assertions on, which the
+  # release run compiles out
+  test-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: test, debug, all features
+        run: cargo test --all-features
+
   # the scalar fallback for non-x86 targets, and the 32-bit build where
   # usize and the u32 inline offsets are the same width
   portability:
