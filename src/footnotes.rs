@@ -54,6 +54,8 @@ pub(crate) struct Fns {
     /// list indices in numbering order: the order the section renders in
     pub(crate) order: Vec<usize>,
     pub(crate) next: u32,
+    /// the text is only being read again (for a hook): a reference must not be numbered twice
+    pub(crate) reading: bool,
 }
 
 impl Fns {
@@ -63,6 +65,7 @@ impl Fns {
             list: Vec::new(),
             order: Vec::new(),
             next: 1,
+            reading: false,
         }
     }
 }
@@ -133,6 +136,15 @@ impl Converter<'_> {
                 return FnScan::NotCandidate;
             }
         }
+        // `[^r][label]` with a definition for the second label is a link, caret and all
+        if t.get(j + 1) == Some(&b'[') {
+            if let Some(e) = inline::label_end(t, j + 1, inline::MAX_LABEL) {
+                let lab = &t[j + 2..e];
+                if !lab.trim_ascii().is_empty() && self.lookup_ref(lab).is_some() {
+                    return FnScan::NotCandidate;
+                }
+            }
+        }
         let label = &t[i + 2..j];
         let idx = {
             let key = refs::normalize_into(label, &mut self.normbuf);
@@ -159,6 +171,9 @@ impl Converter<'_> {
             }
         };
         let fns = self.fns.as_mut().unwrap();
+        if fns.reading {
+            return FnScan::Sup(String::new(), j + 1);
+        }
         let d = &mut fns.list[idx];
         d.occ += 1;
         let occ = d.occ;

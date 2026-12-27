@@ -13,7 +13,7 @@ impl Converter<'_> {
 
     /// every footnote definition is known before the first reference is rendered: a note may be
     /// cited above its definition. the first definition of a label owns it
-    fn register_footnotes(&mut self, src: &[u8], d: &Doc) {
+    pub(crate) fn register_footnotes(&mut self, src: &[u8], d: &Doc) {
         let fns = self.fns.get_or_insert_with(|| Box::new(footnotes::Fns::new()));
         for n in &d.nodes {
             if n.kind != K::FnDef {
@@ -281,6 +281,7 @@ impl Converter<'_> {
         if self.hooks.is_none() {
             return false;
         }
+        let budget = self.ref_budget;
         // the content first, with the hooks still in place: a link or an image inside the heading
         // meets its own hook while it is rendered
         let mut buf = std::mem::take(&mut self.hook_buf);
@@ -291,7 +292,13 @@ impl Converter<'_> {
         let Some(hk) = self.hooks.take() else { return false };
         let mut edit = HeadingEdit::default();
         {
-            let mut tf = || self.heading_text(src, d, n);
+            // reading the text resolves the same references again: from the same budget, and for free
+            let mut tf = || {
+                let left = std::mem::replace(&mut self.ref_budget, budget);
+                let text = self.heading_text(src, d, n);
+                self.ref_budget = left;
+                text
+            };
             let mut h = Heading { level: n.n0 as u8, inner: &inner, edit: &mut edit, text: crate::hooks::Lazy::new(&mut tf) };
             hk.heading(&mut h);
         }

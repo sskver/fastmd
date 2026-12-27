@@ -51,9 +51,9 @@ impl Converter<'_> {
             let text_label = &t[label_start..i];
             let mut reflabel: Option<(&[u8], usize)> = None;
             if t.get(i + 1) == Some(&b'[') {
-                if let Some(cl2) = match_bracket(t, i + 1, b'[', b']', MAX_LABEL) {
+                if let Some(cl2) = label_end(t, i + 1, MAX_LABEL) {
                     let lab = &t[i + 2..cl2];
-                    if !lab.is_empty() {
+                    if !lab.trim_ascii().is_empty() {
                         reflabel = Some((lab, cl2 + 1));
                     } else if !out[oi].after() {
                         reflabel = Some((text_label, cl2 + 1)); // collapsed
@@ -65,9 +65,8 @@ impl Converter<'_> {
             }
             if let Some((lab, end)) = reflabel {
                 if let Some(def) = self.lookup_ref(lab) {
-                    let size = def.dest.len() + def.title.as_ref().map_or(0, Vec::len);
-                    if size <= self.ref_budget {
-                        self.ref_budget -= size;
+                    if def.size <= self.ref_budget {
+                        self.ref_budget -= def.size;
                         matched = Some((Wk::Ref(def), end));
                     }
                 }
@@ -140,6 +139,22 @@ impl Converter<'_> {
 /// matches, so the search for the closing bracket stops instead of
 /// running to the end of the input
 pub(crate) const MAX_LABEL: usize = 1000;
+
+/// the `]` that closes the link label opened at `t[i]`, less than `limit` bytes away. a label holds
+/// no unescaped `[`, so one ends the search: `[foo][bar[baz]]` is a link `foo` and then text
+pub(crate) fn label_end(t: &[u8], i: usize, limit: usize) -> Option<usize> {
+    let end = (i + limit).min(t.len());
+    let mut j = i + 1;
+    while j < end {
+        match t[j] {
+            b'\\' => j += 2,
+            b'[' => return None,
+            b']' => return Some(j),
+            _ => j += 1,
+        }
+    }
+    None
+}
 
 /// parse `( dest [title] )` starting just past the '('; returns
 /// (dest, title, index past the closing ')') as borrowed slices

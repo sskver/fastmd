@@ -24,9 +24,10 @@ pub(crate) fn push_decoded(out: &mut String, b: &[u8]) {
     out.push_str(&String::from_utf8_lossy(&b[from..]));
 }
 
-/// the plain text of the nodes `lo..hi`: what is left when the markup is taken away
+/// the plain text of the nodes `lo..hi`: what is left when the markup is taken away. `html` keeps raw
+/// html, which cmark does in the alt of an image
 #[cfg_attr(not(feature = "hooks"), allow(dead_code))]
-pub(super) fn plain_nodes(t: &[u8], nodes: &[N], lo: usize, hi: usize, out: &mut String) {
+pub(super) fn plain_nodes(t: &[u8], nodes: &[N], lo: usize, hi: usize, html: bool, out: &mut String) {
     for nd in &nodes[lo..hi] {
         let (s, e) = (nd.s as usize, nd.e as usize);
         match nd.k {
@@ -40,6 +41,7 @@ pub(super) fn plain_nodes(t: &[u8], nodes: &[N], lo: usize, hi: usize, out: &mut
             }
             Kind::Open => out.push_str(if nd.n == 1 { "![" } else { "[" }),
             Kind::Code => out.push_str(&String::from_utf8_lossy(&t[s..e]).replace('\n', " ")),
+            Kind::Html if !html => {}
             Kind::Html | Kind::Autolink | Kind::Bare => out.push_str(&String::from_utf8_lossy(&t[s..e])),
             Kind::Soft | Kind::Br => out.push(' '),
             // a link or image contributes its children, which sit in this same range
@@ -63,9 +65,13 @@ impl Converter<'_> {
         c3.reset();
         // a footnote reference numbers itself when it is scanned: this second read of the text must
         // not number it again
-        let footnotes = std::mem::replace(&mut self.opt.footnotes, false);
+        if let Some(f) = &mut self.fns {
+            f.reading = true;
+        }
         let saw_emph = self.scan_into::<false>(t, &mut nodes, &mut c3);
-        self.opt.footnotes = footnotes;
+        if let Some(f) = &mut self.fns {
+            f.reading = false;
+        }
         self.c3buf = c3;
         let nlen = nodes.len();
         let mut ms = std::mem::take(&mut self.matchbuf);
@@ -73,7 +79,7 @@ impl Converter<'_> {
         if saw_emph {
             process_emphasis(&mut nodes, 0, nlen, &mut ms, 0);
         }
-        plain_nodes(t, &nodes, 0, nlen, &mut out);
+        plain_nodes(t, &nodes, 0, nlen, false, &mut out);
         self.matchbuf = ms;
         // the scan took payload boxes for the links it resolved: give them back
         recycle(&mut nodes, 0, nlen, &mut self.paypool, &mut self.spanstack);
@@ -96,7 +102,7 @@ impl Converter<'_> {
         let mut edit = LinkEdit::default();
         let mut text = || {
             let mut s = String::new();
-            plain_nodes(t, nodes, lo, hi, &mut s);
+            plain_nodes(t, nodes, lo, hi, false, &mut s);
             s
         };
         let mut l = crate::hooks::Link {
@@ -185,7 +191,7 @@ impl Converter<'_> {
         let mut edit = ImageEdit::default();
         let mut text = || {
             let mut s = String::new();
-            plain_nodes(t, nodes, lo, hi, &mut s);
+            plain_nodes(t, nodes, lo, hi, true, &mut s);
             s
         };
         let mut i = crate::hooks::Image {

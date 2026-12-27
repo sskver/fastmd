@@ -511,40 +511,6 @@ pub(super) fn code_bounds(t: &[u8], i: usize, close: usize) -> (usize, usize) {
     (cs, ce)
 }
 
-pub(super) fn match_bracket(t: &[u8], i: usize, open: u8, close: u8, limit: usize) -> Option<usize> {
-    let end = (i + limit).min(t.len());
-    // fast path: the common case has no nesting, no escapes and no other
-    // bracket type between - the first `close` byte found is the match
-    let j = simd_find(t, i, [close; 1]);
-    if j < end
-        && !t[i + 1..j].contains(&open)
-        && !t[i + 1..j].contains(&b'\\')
-        && (j == 0 || t[j - 1] != b'\\')
-    {
-        return Some(j);
-    }
-    let mut depth = 0usize;
-    let mut j = i;
-    while j < end {
-        match t[j] {
-            b'\\' if j + 1 < t.len() => j += 2,
-            b if b == open => {
-                depth += 1;
-                j += 1;
-            }
-            b if b == close => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(j);
-                }
-                j += 1;
-            }
-            _ => j += 1,
-        }
-    }
-    None
-}
-
 pub(super) fn run_len(t: &[u8], i: usize, b: u8) -> usize {
     let mut j = i;
     while j < t.len() && t[j] == b {

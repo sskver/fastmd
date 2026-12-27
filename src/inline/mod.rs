@@ -23,7 +23,8 @@ pub(crate) use nodes::*;
 pub(crate) use delim::*;
 pub(crate) use links::*;
 pub(crate) use hookpoints::push_decoded;
-use scan::*;
+#[cfg(any(feature = "events", feature = "hooks"))]
+use scan::is_plain;
 
 const ESC_INLINE: Esc = Esc::Entities; // paragraph text: content again
 const ESC_TITLE: Esc = Esc::Entities; // titles decode references too
