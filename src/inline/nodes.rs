@@ -80,6 +80,10 @@ pub(super) const F_ONE: u8 = 32;
 /// and a pair that does not match drops every delimiter between and including them
 pub(super) const F_STRICT: u8 = 64;
 
+/// set on the closer of such a pair: every delimiter from the opener in `s` to it is dropped, and a
+/// later search hops over them all as it does over a matched pair (F_SPAN), without there being one
+pub(super) const F_DROP: u8 = 128;
+
 // no "inside a resolved link" flag: the child-range hop is what keeps a
 // closer from reaching into a link, and a pass that marked every delimiter in
 // the tail per link made nested images quadratic
