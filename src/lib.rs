@@ -91,7 +91,7 @@ fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> St
     let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
     // the blocks first: every definition and footnote is known before the first inline is rendered
     let mut d = doc::Parser::new(body, *opt).parse();
-    let mut c = Converter::new(src.len() + src.len() / 2, std::mem::take(&mut d.refs), *opt);
+    let mut c = Converter::new(src.len() + src.len() / 2, src.len(), std::mem::take(&mut d.refs), *opt);
     if let Some(h) = hooks {
         c.hook_wants = h.wants();
         c.hooks = Some(h);
@@ -191,6 +191,8 @@ struct Converter<'h> {
     tcol: u32,
     /// link reference definitions, collected by the block parser
     refs: refs::Map,
+    /// how many bytes of destinations and titles references may still copy into the output
+    ref_budget: usize,
     /// the hooks of a `to_html_with` call, and the points they asked for
     hooks: Option<&'h mut dyn hooks::Hooks>,
     hook_wants: hooks::Wants,
@@ -211,8 +213,13 @@ struct Converter<'h> {
 /// bounded by the cap
 const MAX_DEPTH: u32 = 1000;
 
+/// how many bytes of destinations and titles the references of a document may expand to, or the
+/// length of the input if that is more: cmark's limit. one long definition used over and over would
+/// otherwise make the output quadratic in the input. past it a reference stays text
+const MAX_REF_EXPANSION: usize = 100_000;
+
 impl<'h> Converter<'h> {
-    fn new(cap: usize, refs: refs::Map, opt: Options) -> Self {
+    fn new(cap: usize, src_len: usize, refs: refs::Map, opt: Options) -> Self {
         Converter {
             out: String::with_capacity(cap),
             scratch: Vec::new(),
@@ -230,6 +237,7 @@ impl<'h> Converter<'h> {
             fns: None,
             tcol: 0,
             refs,
+            ref_budget: src_len.max(MAX_REF_EXPANSION),
             hooks: None,
             hook_wants: hooks::Wants::NONE,
             table_after: Vec::new(),

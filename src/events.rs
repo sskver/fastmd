@@ -250,7 +250,7 @@ impl<'a> Parser<'a> {
         // checked after the CRLF and NUL rules, which can make the input larger: the offsets are u32
         assert!(bytes.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
         let mut doc = doc::Parser::new(bytes, opt).parse();
-        let conv = Converter::new(0, std::mem::take(&mut doc.refs), opt);
+        let conv = Converter::new(0, bytes.len(), std::mem::take(&mut doc.refs), opt);
         let first = doc.nodes[ROOT as usize].first_child;
         Parser { body, doc, conv, node: first, exiting: false, done: first == NIL, queue: Vec::new(), scratch: Vec::new() }
     }
