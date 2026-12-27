@@ -4,32 +4,32 @@ fastmd is a markdown to html converter written in rust. it started as a random s
 
 ## speed
 
-i compared it with pulldown-cmark, since that's the rust one everyone uses (same machine, one pinned core, nothing else running). pulldown-cmark has an opt-in `simd` feature, so both configurations are in the table:
+i compared it with pulldown-cmark, since that's the rust one everyone uses (same machine, one pinned core, everything else moved to other cores). pulldown-cmark has an opt-in `simd` feature, so both configurations are in the table:
 
-| in-process      | fastmd | pulldown-cmark | speedup | pulldown-cmark `simd` | speedup |
-|-----------------|--------|----------------|---------|-----------------------|---------|
-| posts (44 KB)   | ~18.6us | ~67.6us       | 3.6x    | ~44.3us               | 2.4x    |
-| readme (3 KB)   | ~3.5us  | ~8.0us        | 2.3x    | ~7.1us                | 2.0x    |
-| spec (205 KB)   | ~338us  | ~605us        | 1.8x    | ~530us                | 1.6x    |
-| nasty (58 KB)   | ~5.1ms  | ~1.5ms        | 0.3x    | ~1.7ms                | 0.3x    |
+| in-process      | fastmd  | pulldown-cmark | speedup | pulldown-cmark `simd` | speedup |
+|-----------------|---------|----------------|---------|-----------------------|---------|
+| posts (44 KB)   | ~17.8us | ~67us          | 3.8x    | ~44us                 | 2.5x    |
+| readme (3 KB)   | ~3.2us  | ~8.0us         | 2.5x    | ~7.2us                | 2.2x    |
+| spec (205 KB)   | ~239us  | ~597us         | 2.5x    | ~532us                | 2.2x    |
+| nasty (58 KB)   | ~5.0ms  | ~1.4ms         | 0.3x    | ~1.6ms                | 0.3x    |
 
 of the real documents the spec file is the slowest per byte, since it's full of entities, references and html blocks. normal prose is closer to the top row.
 
 the nasty one is there to be fair: it's `(\](u)\](u)\](u)[a]` over and over, the slowest thing for fastmd that a random search came up with, and pulldown-cmark is about 3 times faster on it. nobody writes that by accident, and the time still only grows with the size.
 
-on x86-64 the inline scan uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise. other targets use a plain scalar scan that reads 8 bytes at a time. on a raspberry pi 3 b+ (cortex-a53, no simd path) it's still about 1.5 to 1.7x faster than pulldown-cmark (spec 5.4ms vs 8.4ms, readme 87us vs 147us, posts 0.71ms vs 1.08ms).
+on x86-64 the inline scan uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise. other targets use a plain scalar scan that reads 8 bytes at a time. on a raspberry pi 3 b+ (cortex-a53, no simd path) it was still about 1.5 to 1.7x faster than pulldown-cmark, last measured on 0.2.4 (spec 5.4ms vs 8.4ms, readme 87us vs 147us, posts 0.71ms vs 1.08ms).
 
-on the command line it's ahead of the other converters people reach for. same machine, each corpus repeated 60 times through each tool's CLI, process start and I/O included, best of 5 (`scripts/bench.sh scripts/cbench.sh`):
+on the command line it's ahead of the other converters people reach for, except on the small file, where it ties with md4c. same machine, each corpus repeated 60 times through each tool's CLI, process start and I/O included, best of 5 (`scripts/bench.sh scripts/cbench.sh`):
 
 | on the command line | fastmd | md4c   | cmark  | comrak |
 |---------------------|--------|--------|--------|--------|
-| spec (12 MB)        | 38ms   | 54ms   | 112ms  | 130ms  |
-| posts (2.6 MB)      | 5.9ms  | 7.4ms  | 15ms   | 15ms   |
-| readme (187 KB)     | 2.3ms  | 2.4ms  | 3.4ms  | 4.0ms  |
+| spec (12 MB)        | 32ms   | 54ms   | 113ms  | 139ms  |
+| posts (2.6 MB)      | 5.9ms  | 8.1ms  | 15ms   | 16ms   |
+| readme (187 KB)     | 2.8ms  | 2.7ms  | 3.8ms  | 4.5ms  |
 
 comrak runs with `--unsafe --syntax-highlighting none`, so it does the same job as the others (its cli highlights code blocks by default, which costs it a lot more).
 
-at these sizes a third of the wall time is process start and I/O, which is why the small-file gaps look gentler than the in-process ones.
+process start and I/O are part of that, which is why the small-file gaps look gentler than the in-process ones.
 
 ## using it
 
@@ -98,7 +98,7 @@ on the same job (give every heading an id and prefix the relative links) `hooks`
 
 ## how i tested it
 
-mostly by comparing it with cmark on a lot of generated documents. they agree on 99.2 to 99.9% of them, and on 95% of the ones made of broken raw html, where most of the rest are quirks in cmark itself that contradict the spec. the extensions are checked the same way against cmark-gfm: 99.9% or better for tables, task lists, autolinks and one tilde strikethrough, and about 99.5% for footnotes on deliberately nasty labels (empty ones, ones with newlines and so on).
+mostly by comparing it with cmark on a lot of generated documents. they agree on 99.2 to 99.9% of them, and on 95% of the ones made of broken raw html, where most of the rest are quirks in cmark itself that contradict the spec. the extensions are checked the same way against cmark-gfm: 99.9% or better for tables, task lists, autolinks and one tilde strikethrough, and 99.7% for footnotes on deliberately nasty labels (empty ones, ones with newlines and so on).
 
 on top of that there are 300 regression cases from the bugs i found along the way.
 

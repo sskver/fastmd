@@ -136,10 +136,10 @@ on, on both sides:
 
 | sets | agreement |
 |---|---|
-| tables and task lists (4) | 100% on the two structured ones, 99.92% and 99.97% |
+| tables and task lists (4) | 100% on the two structured ones, 99.97% on the others |
 | autolinks (5) | 100% |
 | one tilde strikethrough (2) | 99.95% and 99.97% |
-| footnotes (2) | 99.58% and 99.45% |
+| footnotes (2) | 99.80% and 99.72% |
 
 the footnote sets are deliberately adversarial (empty labels, labels with
 backslashes, brackets or newlines, definitions adjacent to table delimiter
@@ -256,8 +256,8 @@ instead of a crash:
 ## speed
 
 `cargo bench` compares fastmd with pulldown-cmark 0.13 (criterion, default
-options, `taskset -c 2-5` on a Ryzen 7 7800X3D with nothing else running,
-three runs within 0.5% of each other; expect more drift on a busy machine).
+options, on a Ryzen 7 7800X3D through `scripts/bench.sh`, which keeps everything
+else off the cores it uses; expect more drift on a busy machine).
 rebuilding the bench binary moves code around, and that alone shifts the
 small cases by up to ~10% (pulldown-cmark's own numbers do it between builds
 of unchanged code), so compare two versions in both orders before trusting a
@@ -265,9 +265,9 @@ few percent:
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~285us | ~575us         | 2.0x    |
-| readme (3 KB) | ~3.3us | ~7.5us         | 2.3x    |
-| posts (44 KB) | ~18us  | ~57us          | 3.1x    |
+| spec (205 KB) | ~230us | ~568us         | 2.5x    |
+| readme (3 KB) | ~3.2us | ~7.5us         | 2.4x    |
+| posts (44 KB) | ~18us  | ~57us          | 3.2x    |
 | nasty (58 KB) | ~5.1ms | ~1.5ms         | 0.3x    |
 
 nasty is `(\](u)\](u)\](u)[a]` repeated, the slowest pattern for fastmd that a
@@ -276,7 +276,7 @@ is read until the limit of 32 open parentheses says it is none, then the next on
 starts over. that limit keeps it linear.
 
 the spec corpus is the worst case of the real ones: entity dense, reference dense, html
-block dense. ordinary prose runs closer to 3x. the command line numbers
+block dense. ordinary prose runs above 3x. the command line numbers
 in the table at the top come from `scripts/cbench.sh`: the corpus repeated
 60 times through each tool's CLI (process start and I/O included, best of
 5, tools from nixpkgs, cmark in `--unsafe` mode to match fastmd's default).
@@ -374,13 +374,13 @@ posts corpus from 1.36ms to 0.71ms on a pi 3 b+. there is no neon path.
 | shape                   | growth for 2x input | note                          |
 |-------------------------|---------------------|-------------------------------|
 | indented list depth     | 4.0x                | cost grows with size x depth  |
-| marker list width       | 3.7x                | 625 KB takes 0.1 ms           |
+| marker list width       | 3.5x                | 625 KB takes 0.1 ms           |
 
 the two that are left are nesting: every line is matched against each open
 container, so a line that sits d levels deep costs d steps, and nothing nests
 deeper than 1000 levels. that bound is what keeps "a deep list, then many empty
 lines" linear instead of quadratic in the line count (80000 nested items and 80000
-newlines take about half a second, the one shape that is still tens of times
+newlines take about 0.3 seconds, the one shape that is still tens of times
 slower than pulldown-cmark). no level copies its content: leaf blocks are ranges
 into the source. a long run of closing emphasis delimiters over many openers
 used to be quadratic too, and is linear now.
