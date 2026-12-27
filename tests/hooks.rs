@@ -498,3 +498,25 @@ fn the_link_hook_sees_extended_email_autolinks() {
         "<p>a <a href=\"/contact\">me@example.com</a> b</p>\n"
     );
 }
+
+#[test]
+fn reading_a_heading_changes_nothing() {
+    struct Read(Vec<String>);
+    impl Hooks for Read {
+        fn heading(&mut self, h: &mut Heading<'_>) {
+            self.0.push(h.text().to_string());
+        }
+    }
+    // the text resolves the reference a second time, which must not use up the expansion budget
+    let src = format!("[r]: /{}\n\n{}", "x".repeat(1000), "# [r]\n\n".repeat(150));
+    let mut hk = Read(Vec::new());
+    assert!(to_html_with(&src, &Options::default(), &mut hk) == fastmd::to_html(&src));
+    assert_eq!((hk.0[98].as_str(), hk.0[149].as_str()), ("r", "[r]"));
+
+    // nor number a footnote again. tags and footnote references are no text
+    let o = Options { footnotes: true, ..Options::default() };
+    let src = "# A <b>x</b> [^1]\n\n[^1] [^2]\n\n[^1]: one\n\n[^2]: two";
+    let mut hk = Read(Vec::new());
+    assert_eq!(to_html_with(src, &o, &mut hk), to_html_opt(src, &o));
+    assert_eq!(hk.0, ["A x "]);
+}

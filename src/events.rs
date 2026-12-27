@@ -198,6 +198,8 @@ pub enum Event<'a> {
     HardBreak,
     Rule,
     TaskListMarker(bool),
+    /// `[^label]` with a definition somewhere in the document. the label is as written here, and
+    /// matches the one in `Tag::FootnoteDefinition` without regard to case
     FootnoteReference(CowStr<'a>),
 }
 
@@ -232,6 +234,8 @@ impl<'a> Parser<'a> {
     }
 
     pub fn new_ext(src: &'a str, opt: Options) -> Self {
+        let input_len = src.len();
+        let src = crate::skip_bom(src);
         let body = match normalize(src) {
             None => {
                 let b = src.as_bytes();
@@ -250,7 +254,11 @@ impl<'a> Parser<'a> {
         // checked after the CRLF and NUL rules, which can make the input larger: the offsets are u32
         assert!(bytes.len() < u32::MAX as usize, "fastmd: input of 4 GiB or more is not supported");
         let mut doc = doc::Parser::new(bytes, opt).parse();
-        let conv = Converter::new(0, bytes.len(), std::mem::take(&mut doc.refs), opt);
+        let mut conv = Converter::new(0, input_len, std::mem::take(&mut doc.refs), opt);
+        if doc.has_fn {
+            // so that a reference to one is told from text
+            conv.register_footnotes(bytes, &doc);
+        }
         let first = doc.nodes[ROOT as usize].first_child;
         Parser { body, doc, conv, node: first, exiting: false, done: first == NIL, queue: Vec::new(), scratch: Vec::new() }
     }
@@ -680,7 +688,12 @@ impl HtmlWriter<'_> {
             } else {
                 "<input type=\"checkbox\" disabled=\"\" /> "
             }),
-            Event::FootnoteReference(_) => {}
+            // the footnote section is up to the consumer, so without one the source stays visible
+            Event::FootnoteReference(l) => {
+                self.out.push_str("[^");
+                crate::escape_html_to(l.as_bytes(), self.out, crate::Esc::Entities);
+                self.out.push(']');
+            }
         }
     }
 

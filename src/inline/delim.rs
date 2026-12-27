@@ -65,7 +65,8 @@ pub(super) fn delim_class(nd: &N) -> usize {
     } else {
         12
     };
-    base + if nd.open() { 3 } else { 0 } + (nd.orig % 3) as usize
+    // cmark-gfm keeps one floor per length for tildes, whether the closer can open or not
+    base + if nd.open() && nd.flags & F_STRICT == 0 { 3 } else { 0 } + (nd.orig % 3) as usize
 }
 
 /// resolve emphasis within nodes[lo..hi], appending matches (in match order) to

@@ -91,6 +91,33 @@ fn attribute_names_may_hold_dots() {
 }
 
 #[test]
+fn a_bracket_ends_the_label_after_a_reference() {
+    check("[foo][bar[baz]]\n\n[foo]: /u", "<p><a href=\"/u\">foo</a>[bar[baz]]</p>");
+    check("[r][[]]\n\n[r]: /u", "<p><a href=\"/u\">r</a>[[]]</p>");
+    check("![r][x [c]]\n\n[r]: /u", "<p><img src=\"/u\" alt=\"r\" />[x [c]]</p>");
+    // escaped it is part of the label
+    check("[r][x\\[c]\n\n[x\\[c]: /u", "<p><a href=\"/u\">r</a></p>");
+    // a blank second label is a collapsed reference
+    check("[c][ ]\n\n[c]: /u", "<p><a href=\"/u\">c</a></p>");
+}
+
+#[test]
+fn a_byte_order_mark_is_not_text() {
+    check("\u{feff}# hi", "<h1>hi</h1>");
+    let o = crate::Options { front_matter: true, ..Default::default() };
+    assert_eq!(crate::to_html_opt("\u{feff}---\na: 1\n---\n# x", &o), "<h1>x</h1>\n");
+    // only the first one, and only in front
+    check("\u{feff}\u{feff}# hi", "<p>\u{feff}# hi</p>");
+    check("a\u{feff}", "<p>a\u{feff}</p>");
+}
+
+#[test]
+fn references_cost_their_decoded_size() {
+    let s = format!("[r]: /{}\n\n{}", "&amp;".repeat(999), "[r]\n\n".repeat(150));
+    assert_eq!(to_html(&s).matches("<a href").count(), 100);
+}
+
+#[test]
 fn lists() {
     check("- a\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     check("1. a\n2. b", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>");

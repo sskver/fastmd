@@ -9,6 +9,23 @@ use std::rc::Rc;
 pub(crate) struct Def {
     pub dest: Vec<u8>,
     pub title: Option<Vec<u8>>,
+    /// bytes of both with character references decoded: what one use costs of the expansion budget
+    pub size: usize,
+}
+
+fn decoded_len(b: &[u8]) -> usize {
+    let (mut n, mut k) = (b.len(), 0);
+    while let Some(p) = b[k..].iter().position(|&c| c == b'&') {
+        k += p;
+        match crate::entities::try_entity(&b[k..]) {
+            Some((used, d)) => {
+                n = n + d.bytes().len() - used;
+                k += used;
+            }
+            None => k += 1,
+        }
+    }
+    n
 }
 
 /// std's hasher on purpose: its keys are random per map, so nobody can write labels that all collide
@@ -173,7 +190,8 @@ pub(crate) fn parse_def_at(src: &[u8], start: usize) -> Option<(Vec<u8>, Def, us
         unescape_into(&t, &mut tv);
         tv
     });
-    Some((label, Def { dest: out, title }, end))
+    let size = decoded_len(&out) + title.as_deref().map_or(0, decoded_len);
+    Some((label, Def { dest: out, title, size }, end))
 }
 
 /// skip spaces/tabs, crossing at most one newline; None if that lands on a

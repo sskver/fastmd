@@ -301,3 +301,18 @@ fn a_bang_before_a_footnote_reference_is_plain_text() {
         assert_eq!(&to_html_opt(src, &Options { footnotes: true, ..Default::default() }), want, "input {src:?}");
     }
 }
+
+#[test]
+fn a_footnote_label_before_a_reference_label_is_link_text() {
+    let o = Options { footnotes: true, ..Default::default() };
+    assert_eq!(to_html_opt("[^a][r]\n\n[r]: /u", &o), "<p><a href=\"/u\">^a</a></p>\n");
+    // the link wins over the footnote too
+    assert!(to_html_opt("[^a][r]\n\n[r]: /u\n\n[^a]: note", &o).starts_with("<p><a href=\"/u\">^a</a></p>\n"));
+    assert_eq!(to_html_opt("[^a][q]", &o), "<p>[^a][q]</p>\n");
+}
+
+#[test]
+fn mixed_tilde_runs_pair_like_cmark_gfm() {
+    let o = Options { single_tilde: true, ..Default::default() };
+    assert_eq!(to_html_opt("~~*~*~ \u{e9}~~", &o), "<p><del><em>~</em>~ \u{e9}</del></p>\n");
+}

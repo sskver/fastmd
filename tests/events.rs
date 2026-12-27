@@ -220,3 +220,27 @@ fn deep_nesting_needs_no_stack() {
             .unwrap();
     }
 }
+
+#[test]
+fn footnote_references_are_events() {
+    let o = Options { footnotes: true, ..Default::default() };
+    let src = "x [^A] [^b] y\n\n[^a]: note";
+    let refs: Vec<String> = Parser::new_ext(src, o)
+        .filter_map(|e| match e {
+            Event::FootnoteReference(l) => Some(l.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refs, ["A"]);
+    // without a section to point at, the reference stays readable
+    assert!(via_events(src, o).starts_with("<p>x [^A] [^b] y</p>"));
+}
+
+#[test]
+fn references_expand_as_far_as_in_html() {
+    let src = format!("{}\r\n[r]: /{}\r\n\r\n{}", "k\r\n\r\n".repeat(50_000), "x".repeat(1000), "[r]\r\n\r\n".repeat(300));
+    assert!(via_events(&src, Options::default()) == fastmd::to_html(&src));
+    let o = Options { front_matter: true, ..Default::default() };
+    let src = format!("\u{feff}---\n{}---\n\n[r]: /{}\n\n{}", "a: 1\n".repeat(50_000), "x".repeat(1000), "[r]\n\n".repeat(300));
+    assert!(via_events(&src, o) == to_html_opt(&src, &o));
+}

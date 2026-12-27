@@ -76,6 +76,8 @@ pub fn to_html_opt(src: &str, opt: &Options) -> String {
 
 #[inline]
 fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> String {
+    let input_len = src.len();
+    let src = skip_bom(src);
     // one SIMD pass finds out whether the input holds a \r or a NUL; the
     // rewrite only runs if so. (folding this check into the parser's newline
     // scan was tried: it costs more on short-line documents than the pass saves)
@@ -91,7 +93,7 @@ fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> St
     let body = if opt.front_matter { skip_front_matter(bytes).unwrap_or(bytes) } else { bytes };
     // the blocks first: every definition and footnote is known before the first inline is rendered
     let mut d = doc::Parser::new(body, *opt).parse();
-    let mut c = Converter::new(src.len() + src.len() / 2, src.len(), std::mem::take(&mut d.refs), *opt);
+    let mut c = Converter::new(src.len() + src.len() / 2, input_len, std::mem::take(&mut d.refs), *opt);
     if let Some(h) = hooks {
         c.hook_wants = h.wants();
         c.hooks = Some(h);
@@ -100,6 +102,11 @@ fn convert(src: &str, opt: &Options, hooks: Option<&mut dyn hooks::Hooks>) -> St
     c.render_footnotes();
     d.recycle();
     c.out
+}
+
+/// a byte order mark in front of the text is not part of it (cmark skips one too)
+pub(crate) fn skip_bom(src: &str) -> &str {
+    src.strip_prefix('\u{feff}').unwrap_or(src)
 }
 
 /// CommonMark counts both \r\n and a lone \r as line endings, so they become
