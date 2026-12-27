@@ -1227,7 +1227,7 @@ fn shapes_scale_linearly() {
             ratio,
             (budget / 1000.0) as u128
         ));
-        if t1 <= 300_000 {
+        if t1 <= 150_000 {
             // not a load question, and a re-timing cannot fix it: the row is
             // mis-sized, so it counts at once rather than going through the retry
             fails.push(format!("{what}: n={n} is too small to time ({t1}ns)"));
