@@ -48,7 +48,7 @@ let html = fastmd::to_html_opt(src, &fastmd::Options {
 });
 ```
 
-there's also a cli: `fastmd [--gfm] [--safe] [file.md]`, it reads stdin if you don't give it a file. `nix build` builds it, and `nix develop` gives you a shell with the toolchain.
+there's also a cli: `fastmd [--gfm] [--safe] [file.md]`, it reads stdin if you don't give it a file (`fastmd --help` has the rest). `nix build` builds it, and `nix develop` gives you a shell with the toolchain.
 
 by default it's plain CommonMark plus `~~strikethrough~~`. everything in the options above is off unless you ask for it, and `--gfm` turns on the five GFM ones at once.
 

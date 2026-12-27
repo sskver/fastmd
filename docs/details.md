@@ -74,7 +74,7 @@ on a line. a new block syntax is one more arm there.
   generated markup can never break out of the attribute or element it
   lands in.
 - NUL becomes U+FFFD (spec 2.3 insecure characters); CRLF and lone CR
-  line endings normalize to LF.
+  line endings normalize to LF. a byte order mark at the start is skipped.
 - `~~strikethrough~~` (a GFM extension, not CommonMark) is always on.
   unmatched `~~` stays literal. cmark 0.31.2 has no strikethrough, so every
   `~~` case in the differential fuzz counts as a difference by
@@ -192,7 +192,7 @@ not covered: custom block or inline syntax, source positions, the footnote secti
 
 speed against pulldown-cmark's iterator (criterion, in process, us): posts 31.9 vs 43.5, readme 5.8 vs 6.4, spec 477 vs 416. writing the html back with `push_html` is 44 vs 55 on posts, 7.9 vs 7.1 on readme and 712 vs 557 on spec. so about the same speed, a bit faster on prose and slower on entity and html heavy text. if what you need is html, `to_html` and the hooks are the fast way.
 
-not covered yet: the footnote section (definitions arrive in place, numbering is up to the consumer), extended autolinks, and source positions.
+not covered yet: the footnote section (a reference is a `FootnoteReference` and a definition arrives in place, the numbering is up to the consumer), extended autolinks, and source positions.
 
 ## limits
 
