@@ -29,7 +29,7 @@ To refresh the expected outputs from cmark:
 nix shell nixpkgs#python3 nixpkgs#cmark -c python3 -I review/lib/regen_expected.py review/cases.json
 ```
 
-### Flanking: `review/flanking.sh`
+## 1b. Flanking: `review/flanking.sh`
 
 This asks cmark and fastmd about every Unicode code point: is it punctuation, whitespace or neither next to a `*`? **Pass** means 0 differ. The table in `src/inline/punct_table.rs` comes from `python3 -I review/lib/flanking.py --table cmark`, so run that again if a new cmark moves to a newer Unicode.
 
@@ -52,7 +52,11 @@ Options:
 
 A full run spawns cmark and fastmd about 44,000 times each, plus 44,000 more base runs when a base commit is given. That takes minutes.
 
-## 2b. Tab and non-ASCII fuzz: `review/utf8fuzz.sh`
+## 2b. GFM extensions: `review/fuzzgfm.sh`
+
+The same idea against cmark-gfm. Tables and task lists by default, and `GFM_EXT=table,tasklist,footnotes,autolink,strikethrough` turns everything on, on both sides, and adds generators for each. Inputs where plain fastmd and plain cmark-gfm already differ are skipped, because cmark-gfm follows spec 0.29. The expected agreement per set and the known differences are in `docs/details.md`. Options: `FUZZ_N`, `FUZZ_MIN`.
+
+## 2c. Tab and non-ASCII fuzz: `review/utf8fuzz.sh`
 
 Random lines made of tabs, container markers and multibyte characters, converted in plain, `--gfm` and `--safe` mode. **Pass** means every output is valid UTF-8 and nothing crashes. This is the check that catches a block offset landing inside a character. Options: `FUZZ_N`, `FUZZ_SEEDS`. `DEBUG=1` runs a debug build, where `render.rs` asserts that every block line starts and ends on a character boundary.
 
@@ -66,7 +70,7 @@ Each shape is timed at n and 2n, best of 3. A flagged row is re-timed with best 
 - `GROWTH`: the 2n/n ratio is over the shape's cap. The cap is 3.0 for linear shapes; quadratic growth would be about 4.
 - `SLOW`: the time at 2n is over a generous absolute bound.
 
-Shapes the review left open (R6-1 nested images, R6-2 nested emphasis, the badge and backtick floods, deep lists) are marked `known` and don't fail the run. Use `PATHO_STRICT=1` to make them fail too.
+Some shapes that used to be slow are still marked `known`, so they don't fail the run. None of them is over its cap today (`known open hits: 0`). Use `PATHO_STRICT=1` to make them fail too.
 
 **Pass** means `unexpected: 0`.
 

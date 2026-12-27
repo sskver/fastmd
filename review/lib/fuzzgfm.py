@@ -1,6 +1,6 @@
 # Differential fuzz of the GFM extensions against cmark-gfm.
 # Usage: python3 -I review/lib/fuzzgfm.py <binary>
-# Env: FUZZ_N (inputs per set, default 4000), FUZZ_MIN (failures to minimize, default 5), GFM_EXT (extensions, default "table")
+# Env: FUZZ_N (inputs per set, default 4000), FUZZ_MIN (failures to minimize, default 5), GFM_EXT (extensions, default "table,tasklist")
 import os, random, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

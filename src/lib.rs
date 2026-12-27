@@ -33,6 +33,8 @@ pub fn to_html(src: &str) -> String {
     to_html_opt(src, &Options::default())
 }
 
+/// What to convert beyond plain CommonMark. Everything is off by default, and `~~strikethrough~~`
+/// is always on.
 #[derive(Default, Clone, Copy)]
 pub struct Options {
     /// strip a leading `---` YAML front matter block (not CommonMark, but

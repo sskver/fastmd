@@ -31,6 +31,18 @@ fn bench(c: &mut Criterion) {
         })
     });
 
+    // the slowest repeated pattern a search over random ones found for fastmd: each `[a](` looks like
+    // an inline link, and its destination is read until the paren limit says it is none
+    let nasty = r"(\](u)\](u)\](u)[a]".repeat(3048);
+    c.bench_function("fastmd/nasty", |b| b.iter(|| fastmd::to_html(criterion::black_box(&nasty))));
+    c.bench_function("pulldown-cmark/nasty", |b| {
+        b.iter(|| {
+            let mut out = String::new();
+            html::push_html(&mut out, Parser::new(criterion::black_box(&nasty)));
+            out
+        })
+    });
+
     let al = fastmd::Options { autolinks: true, ..Default::default() };
     for (name, src) in [("spec", spec), ("readme", readme), ("posts", posts)] {
         c.bench_function(&format!("fastmd-autolinks/{name}"), |b| b.iter(|| fastmd::to_html_opt(criterion::black_box(src), &al)));
