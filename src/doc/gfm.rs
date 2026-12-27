@@ -10,13 +10,6 @@ fn is_spacechar(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | 0x0b | 0x0c)
 }
 
-/// the table cells of one row, as trimmed ranges of the scanned buffer, and where the last line of
-/// the buffer starts when the buffer is more than the row
-pub(super) struct RowScan {
-    pub cells: Vec<(usize, usize)>,
-    pub para_off: usize,
-}
-
 fn scan_cell_end(s: &[u8], off: usize) -> usize {
     if off < s.len() && s[off] == b'|' {
         let mut i = off + 1;
@@ -58,10 +51,12 @@ fn scan_row_end(s: &[u8], off: usize) -> usize {
 }
 
 /// cmark-gfm's row_from_string: `|? cell (| cell)* |? newline`, repeated per line, where only the
-/// last line is the row and the lines before it are paragraph text. None if it is no row
-pub(super) fn row_from_string(s: &[u8]) -> Option<RowScan> {
+/// last line is the row and the lines before it are paragraph text. the cells go to `cells` as
+/// trimmed ranges of `s`; returned is where that last line starts, or None if it is no row
+pub(super) fn row_from_string(s: &[u8], cells: &mut Vec<(usize, usize)>) -> Option<usize> {
     let len = s.len();
-    let mut row = RowScan { cells: Vec::new(), para_off: 0 };
+    cells.clear();
+    let mut para_off = 0;
     let mut offset = scan_cell_end(s, 0);
     let mut expect_more = true;
     while offset < len && expect_more {
@@ -76,10 +71,10 @@ pub(super) fn row_from_string(s: &[u8]) -> Option<RowScan> {
             while b > a && matches!(s[b - 1], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
                 b -= 1;
             }
-            if row.cells.len() >= u16::MAX as usize {
+            if cells.len() >= u16::MAX as usize {
                 return None;
             }
-            row.cells.push((a, b));
+            cells.push((a, b));
         }
         offset += cell_matched + pipe_matched;
         if pipe_matched > 0 {
@@ -89,8 +84,8 @@ pub(super) fn row_from_string(s: &[u8]) -> Option<RowScan> {
             offset += row_end;
             if row_end > 0 && offset != len {
                 // not the last line: the row is the next one
-                row.para_off = offset;
-                row.cells.clear();
+                para_off = offset;
+                cells.clear();
                 offset += scan_cell_end(s, offset);
                 expect_more = true;
             } else {
@@ -98,10 +93,10 @@ pub(super) fn row_from_string(s: &[u8]) -> Option<RowScan> {
             }
         }
     }
-    if offset != len || row.cells.is_empty() {
+    if offset != len || cells.is_empty() {
         return None;
     }
-    Some(row)
+    Some(para_off)
 }
 
 /// a delimiter row: markers of dashes with optional colons, between optional pipes
@@ -265,16 +260,26 @@ impl<'a> Parser<'a> {
         self.advance(3, false);
     }
 
+    /// the cells of the current line, from its first non-space, into `row_cells`; false if it is no row
+    fn scan_row(&mut self) -> bool {
+        let at = self.ls + self.fns.min(self.line.len());
+        // the row pattern ends in a line break, which only the last line can lack
+        let end = self.ls + self.line.len();
+        let ok = if end < self.src.len() {
+            row_from_string(&self.src[at..=end], &mut self.row_cells).is_some()
+        } else {
+            self.tmp2.clear();
+            self.tmp2.extend_from_slice(&self.src[at..end]);
+            self.tmp2.push(b'\n');
+            row_from_string(&self.tmp2, &mut self.row_cells).is_some()
+        };
+        self.row_at = if ok { at } else { usize::MAX };
+        ok
+    }
+
     /// does the line continue an open table: is it a row at all
     pub(super) fn table_matches(&mut self) -> bool {
-        let rest = &self.line[self.fns.min(self.line.len())..];
-        let mut buf = std::mem::take(&mut self.tmp2);
-        buf.clear();
-        buf.extend_from_slice(rest);
-        buf.push(b'\n');
-        let ok = row_from_string(&buf).is_some_and(|r| !r.cells.is_empty());
-        self.tmp2 = buf;
-        ok
+        self.scan_row()
     }
 
     fn table_row(&mut self, table: u32) -> Option<u32> {
@@ -288,19 +293,15 @@ impl<'a> Parser<'a> {
         if (cols * rows).saturating_sub(nonempty) > 0x80000 {
             return None;
         }
-        let rest = &self.line[self.fns.min(self.line.len())..];
-        let mut buf = std::mem::take(&mut self.tmp2);
-        buf.clear();
-        buf.extend_from_slice(rest);
-        buf.push(b'\n');
-        let Some(row) = row_from_string(&buf) else {
-            self.tmp2 = buf;
+        // table_matches has just scanned this line, unless something moved past its first non-space
+        if self.row_at != self.ls + self.fns && !self.scan_row() {
             return None;
-        };
+        }
+        let cells = std::mem::take(&mut self.row_cells);
         let base = self.ls + self.fns;
         let rid = self.add_child(table, K::Row);
         let mut i = 0;
-        for &(a, b) in row.cells.iter().take(cols) {
+        for &(a, b) in cells.iter().take(cols) {
             self.add_cell(rid, base + a, base + b);
             i += 1;
         }
@@ -310,8 +311,8 @@ impl<'a> Parser<'a> {
         let t = &mut self.d.nodes[table as usize];
         t.l0 += 1;
         t.l1 += i as u32;
-        self.tmp2 = buf;
-        self.advance(self.line.len() - self.offset, false);
+        self.row_cells = cells;
+        self.skip_line();
         Some(rid)
     }
 
@@ -341,10 +342,11 @@ impl<'a> Parser<'a> {
         dbuf.clear();
         dbuf.extend_from_slice(rest);
         dbuf.push(b'\n');
-        let Some(delim) = row_from_string(&dbuf) else {
+        let mut delim = Vec::new();
+        if row_from_string(&dbuf, &mut delim).is_none() {
             self.tmp2 = dbuf;
             return Some(para);
-        };
+        }
         // the paragraph's text, a line break after every line
         let (l0, l1) = (self.d.nodes[para as usize].l0 as usize, self.d.nodes[para as usize].l1 as usize);
         let mut buf = std::mem::take(&mut self.tmp);
@@ -356,8 +358,9 @@ impl<'a> Parser<'a> {
             buf.extend_from_slice(&self.src[l.s as usize..l.e as usize]);
             buf.push(b'\n');
         }
-        let header = match row_from_string(&buf) {
-            Some(h) if h.cells.len() == delim.cells.len() => h,
+        let mut header = Vec::new();
+        let para_off = match row_from_string(&buf, &mut header) {
+            Some(off) if header.len() == delim.len() => off,
             _ => {
                 self.d.nodes[para as usize].ext |= 2;
                 self.tmp = buf;
@@ -365,12 +368,12 @@ impl<'a> Parser<'a> {
                 return Some(para);
             }
         };
-        let k = starts.iter().position(|&s| s == header.para_off).unwrap_or(0);
+        let k = starts.iter().position(|&s| s == para_off).unwrap_or(0);
         let line_s = self.d.lines[l0 + k].s as usize;
         let hcells: Vec<(usize, usize)> =
-            header.cells.iter().map(|&(a, b)| (line_s + a - starts[k], line_s + b - starts[k])).collect();
+            header.iter().map(|&(a, b)| (line_s + a - starts[k], line_s + b - starts[k])).collect();
         let aligns_at = self.d.aligns.len();
-        for &(a, b) in &delim.cells {
+        for &(a, b) in &delim {
             let left = dbuf[a] == b':';
             let right = dbuf[b - 1] == b':';
             self.d.aligns.push(match (left, right) {
@@ -422,7 +425,7 @@ impl<'a> Parser<'a> {
         t.l1 = ncols as u32;
         self.tmp = buf;
         self.tmp2 = dbuf;
-        self.advance(self.line.len() - self.offset, false);
+        self.skip_line();
         Some(para)
     }
 }
