@@ -52,6 +52,10 @@ SHAPES = [
     ("cdata tail", lambda k: rep("](u)<?<![CDATA[", 10000 * k), 3.0, 1.0, None, False),
     ("escaped backtick", lambda k: rep(")\\````", 13332 * k), 3.0, 1.0, None, False),
     ("backtick runs", lambda k: "".join("`" * (i % 64 + 1) + "a " for i in range(20000 * k)), 3.0, 1.0, None, False),
+    ("reference expansion", lambda k: "[a]: /" + "u" * (40000 * k) + "\n\n" + "[a]" * (10000 * k), 3.0, 1.0, None, False),
+    ("links with emphasis", lambda k: rep("[*b*](u) ", 20000 * k), 3.0, 1.0, None, False),
+    ("closing run over links", lambda k: rep("*a[](u)", 20000 * k) + "*" * (20000 * k), 3.0, 1.0, None, False),
+    ("distinct backtick runs", lambda k: " ".join("`" * j for j in range(64, 64 + int(1000 * k ** 0.5))), 3.0, 1.0, None, False),
     # known quadratic (see the pathological inputs section of the README)
     ("badge flood", lambda k: nest("*[_a", "", "_](u)*", 4000 * k), 5.5, 5.0, "known quadratic (badge flood)", False),
     ("star backtick tail", lambda k: nest("**", "a", "!`***", 20000 * k), 5.5, 5.0, "known quadratic", False),

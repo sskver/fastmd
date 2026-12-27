@@ -1155,6 +1155,18 @@ fn shapes_scale_linearly() {
         ("long closing run flood", |n| {
             "__1. <http://".repeat(n) + "a" + &"__".repeat(n)
         }, 60000, 3.0, 50000),
+        // one long definition used over and over: the output was quadratic too, until it got a budget
+        ("reference expansion", |n| {
+            format!("[a]: /{}\n\n", "u".repeat(4 * n)) + &"[a]".repeat(n)
+        }, 20000, 3.0, 12000),
+        // the emit walk for each link looked for its emphasis from the first match of the paragraph
+        ("links with emphasis", |n| "[*b*](u) ".repeat(n), 10000, 3.0, 8000),
+        // every match of the closing run skipped all the links again to get to the next opener
+        ("closing run over links", |n| "*a[](u)".repeat(n) + &"*".repeat(n), 10000, 3.0, 14000),
+        // runs of a new length each time, so no failed search told the next one anything
+        ("distinct backtick runs", |n| {
+            (64..).map(|k| "`".repeat(k) + " ").scan(0, |t, s| { *t += s.len(); (*t < n).then_some(s) }).collect()
+        }, 400000, 3.0, 9000),
     ];
     // every shape is measured even when one fails, and the whole table
     // prints with `cargo test --release -- --nocapture`, so a cap that
@@ -1303,6 +1315,68 @@ fn shapes_scale_linearly() {
         fails.join("\n"),
         m1 / 1000,
     );
+}
+
+/// the extension shapes: they have options of their own, so they are timed here. each was 200 times
+/// slower than now or worse, so a wide margin tells it from a busy machine
+#[test]
+fn extension_shapes_are_not_quadratic() {
+    if cfg!(debug_assertions) {
+        return; // timing a debug build measures nothing useful
+    }
+    let gfm = crate::Options { tables: true, tasklists: true, footnotes: true, autolinks: true, single_tilde: true, ..Default::default() };
+    let shapes: [(&str, String); 3] = [
+        ("scheme flood", "://".repeat(340_000)),
+        ("tilde mismatch flood", "~a ".repeat(32_000) + &"b~~ ".repeat(32_000)),
+        ("tildes in links", "~a [~x~](u) ".repeat(40_000) + &"b~~ ".repeat(40_000)),
+    ];
+    for (what, s) in shapes {
+        let took = (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                assert!(!crate::to_html_opt(&s, &gfm).is_empty());
+                t.elapsed().as_millis()
+            })
+            .min()
+            .unwrap();
+        assert!(took < 150, "{what}: {took}ms");
+    }
+}
+
+#[test]
+fn references_expand_up_to_cmarks_limit() {
+    // 1000 bytes of destination each: 100 of them fit, and the rest stay text
+    let def = format!("[a]: /{}\n\n", "u".repeat(999));
+    let out = to_html(&(def.clone() + &"[a]".repeat(300)));
+    assert_eq!(out.matches("<a href").count(), 100);
+    assert!(out.ends_with("[a][a]</p>\n"));
+    // the title counts like the destination
+    let out = to_html(&(format!("[a]: /u \"{}\"\n\n", "t".repeat(998)) + &"![a]".repeat(300)));
+    assert_eq!(out.matches("<img").count(), 100);
+    // a longer input allows more
+    let s = def + &"[a]".repeat(400) + &" ".repeat(150_000) + "x";
+    assert_eq!(to_html(&s).matches("<a href").count(), s.len() / 1000);
+}
+
+#[test]
+fn code_spans_open_with_up_to_1000_backticks() {
+    for (k, code) in [(64, true), (80, true), (1000, true), (1001, false)] {
+        let t = "`".repeat(k);
+        assert_eq!(to_html(&format!("{t}a{t}")).contains("<code>a</code>"), code, "{k}");
+        // after an opener that found nothing, which is when the run table takes over
+        assert_eq!(to_html(&format!("``` {t}a{t} {t} b")).contains("<code>a</code>"), code, "{k} after a failure");
+    }
+    assert_eq!(to_html("``a `b` `` c ``` d `` e `"), "<p><code>a `b` </code> c ``` d `` e `</p>\n");
+}
+
+#[test]
+fn colliding_labels_stay_fast() {
+    // the hash is keyed per map: the same labels go to different places every time
+    let keys = |m: &crate::refs::Map| {
+        use std::hash::BuildHasher;
+        m.hasher().hash_one(b"label".to_vec())
+    };
+    assert_ne!(keys(&Default::default()), keys(&Default::default()));
 }
 
 #[test]
