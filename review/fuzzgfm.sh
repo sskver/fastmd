@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Differential fuzz of the GFM extensions vs cmark-gfm. Run from the repo root.
-# Env: FUZZ_N=4000 FUZZ_MIN=5 GFM_EXT=table
+# Env: FUZZ_N=4000 FUZZ_MIN=5 GFM_EXT=table,tasklist
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$("$here/lib/build.sh" "$PWD" "$PWD/target")

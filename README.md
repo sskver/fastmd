@@ -30,6 +30,10 @@ at these sizes a third of the wall time is process start and I/O, which is why t
 
 ## using it
 
+```sh
+cargo add fastmd
+```
+
 ```rust
 let html = fastmd::to_html("# hello **world**");
 
@@ -46,11 +50,17 @@ let html = fastmd::to_html_opt(src, &fastmd::Options {
 
 there's also a cli: `fastmd [--gfm] [--safe] [file.md]`, it reads stdin if you don't give it a file. `nix build` builds it, and `nix develop` gives you a shell with the toolchain.
 
-by default it's plain CommonMark plus `~~strikethrough~~`, the tables, task lists, footnotes, autolinks and one tilde strikethrough are off unless you ask for them (`--gfm` turns on all of them, or set the options one by one). raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
+by default it's plain CommonMark plus `~~strikethrough~~`. everything in the options above is off unless you ask for it, and `--gfm` turns on the five GFM ones at once.
+
+raw html and `javascript:` links pass through by default (same as `cmark --unsafe`), so turn on `safe` if the markdown comes from someone you don't trust. it's not a sanitizer though, it only keeps markup you didn't write out of the page.
 
 ## changing the output
 
-two cargo features let you change what comes out. both are off by default, and a build without them is exactly as fast as before (i measured: same time to the noise).
+two cargo features let you change what comes out. both are off by default and cost nothing until you use them:
+
+```sh
+cargo add fastmd --features hooks,events
+```
 
 `hooks` calls you at the places most sites want to change: heading ids and anchors, link attributes and rewriting, images (lazy loading, figures, or your own component), a wrapper around tables, code blocks (a highlighter, or a wrapper around the default output) and raw html (a filter). you implement the ones you care about and everything else is written as usual:
 
@@ -75,13 +85,23 @@ let html = to_html_with(src, &fastmd::Options::default(), &mut Site);
 
 `events` is a stream of events like pulldown-cmark's (`Start(Tag)`, `Text`, `End` and so on), for when you want to read or rewrite the document instead of rendering it. it runs about as fast as pulldown-cmark's iterator.
 
-both are new and the api may still change, so treat them as experimental for now. what they do not cover yet: custom block or inline syntax, source positions, per-cell table hooks and inline code spans for `hooks`, and the footnote section, extended autolinks and safe mode for `events`. the list is in [docs/details.md](docs/details.md).
+both are new and the api may still change, so treat them as experimental for now. what's missing:
+
+- both: your own block or inline syntax, and source positions
+- `hooks`: table cells, inline code and the footnote section
+- `events`: autolinks without angle brackets, and the footnote section (the notes arrive where they are defined, the numbering is up to you)
 
 on the same job (give every heading an id and prefix the relative links) `hooks` is about 1.5 to 1.7 times faster than rewriting pulldown-cmark's events. `examples/hooks_blog.rs` does six jobs like that on real posts. the details are in [docs/details.md](docs/details.md).
 
 ## how i tested it
 
-mostly by comparing it with cmark on a lot of generated documents. they agree on 99.3 to 99.9% of them, and most of the rest are quirks in cmark itself that contradict the spec. tables, task lists, autolinks and one tilde strikethrough are checked the same way against cmark-gfm (99.9% or better on tens of thousands of generated documents, and 100% on the structured ones), and footnotes at 99.5% or better on deliberately nasty label soup (empty labels, labels with newlines and so on). on top of that there are 300 regression cases from every bug i found along the way, timing guards for nasty inputs, and not a single panic in any of the fuzz runs.
+mostly by comparing it with cmark on a lot of generated documents. they agree on 99.2 to 99.9% of them, and on 95% of the ones made of broken raw html, where most of the rest are quirks in cmark itself that contradict the spec. the extensions are checked the same way against cmark-gfm: 99.9% or better for tables, task lists, autolinks and one tilde strikethrough, and about 99.5% for footnotes on deliberately nasty labels (empty ones, ones with newlines and so on).
+
+on top of that there are 300 regression cases from the bugs i found along the way.
+
+## input you don't trust
+
+a small file shouldn't be able to stall or crash whatever converts it, so the tests also time a long list of nasty inputs. cost grows with the size of the input, and with how deep its lists and quotes nest, up to a cap of 1000 levels. links that reuse one long definition stop expanding at the same limit as in cmark, so the output can't explode that way either. a size limit and a timeout are still a good idea, and so is `safe`. the details are under [limits](docs/details.md#limits).
 
 ## more
 

@@ -8,7 +8,7 @@ messages on `master`.
   commit prefixes: `feat:` for a feature, `fix:` for a bug fix, `perf:` for a
   speed-up, and a `!` after the prefix (`feat!:`) or a `BREAKING CHANGE:` footer
   for a breaking change. `chore:`, `ci:`, `docs:` and `refactor:` commits are
-  left out of the changelog
+  left out of the changelog, `test:` commits are listed under "Test"
 - merging that pull request publishes the crate to crates.io, tags the release
   as `vX.Y.Z` and creates a GitHub release
 - publishing uses crates.io trusted publishing (the `release.yml` workflow and
