@@ -641,19 +641,20 @@ impl<'a> Parser<'a> {
                 None
             };
 
+            let atx = if !indented && c == b'#' { atx_level(rest) } else { None };
+            let fence = if !indented && (c == b'`' || c == b'~') { fence_open(rest) } else { None };
+
             if !indented && c == b'>' && self.depth_ok(*container) {
                 self.advance(self.fns + 1 - self.offset, false);
                 if is_space_or_tab(self.pk(self.offset)) {
                     self.advance(1, true);
                 }
                 *container = self.add_child(*container, K::Quote);
-            } else if !indented && c == b'#' && atx_level(rest).is_some() {
-                let h = atx_level(rest).unwrap();
+            } else if let Some(h) = atx {
                 self.advance(self.fns + h - self.offset, false);
                 *container = self.add_child(*container, K::Heading);
                 self.d.nodes[*container as usize].n0 = h as u32;
-            } else if !indented && (c == b'`' || c == b'~') && fence_open(rest).is_some() {
-                let run = fence_open(rest).unwrap();
+            } else if let Some(run) = fence {
                 let fence_off = self.fns - self.offset;
                 *container = self.add_child(*container, K::Code);
                 let n = &mut self.d.nodes[*container as usize];
