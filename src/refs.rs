@@ -3,9 +3,7 @@
 //! consumes definition lines so they don't render as paragraphs.
 
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
-
 
 #[derive(Clone)]
 pub(crate) struct Def {
@@ -13,49 +11,9 @@ pub(crate) struct Def {
     pub title: Option<Vec<u8>>,
 }
 
-/// fx-style multiply-rotate hasher: label lookups happen for every `]`,
-/// and SipHash's per-byte cost shows up in profiles
-#[derive(Default)]
-pub(crate) struct FxHasher {
-    hash: u64,
-}
-
-const FXK: u64 = 0x51_7c_c1_b7_27_22_0a_95;
-
-#[inline]
-fn fxmix(h: u64, w: u64) -> u64 {
-    (h.rotate_left(5) ^ w).wrapping_mul(FXK)
-}
-
-impl Hasher for FxHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.hash;
-        let (chunks, rem) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            h = fxmix(h, u64::from_le_bytes(*chunk));
-        }
-        let mut last = 0u64;
-        for &b in rem {
-            last = (last << 8) | b as u64;
-        }
-        self.hash = fxmix(h, last);
-    }
-    #[inline]
-    fn write_u8(&mut self, i: u8) {
-        self.hash = fxmix(self.hash, i as u64);
-    }
-    #[inline]
-    fn write_usize(&mut self, i: usize) {
-        self.hash = fxmix(self.hash, i as u64);
-    }
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.hash
-    }
-}
-
-pub(crate) type Map = HashMap<Vec<u8>, Rc<Def>, BuildHasherDefault<FxHasher>>;
+/// std's hasher on purpose: its keys are random per map, so nobody can write labels that all collide
+/// (a faster unkeyed hash made a file of such definitions quadratic)
+pub(crate) type Map = HashMap<Vec<u8>, Rc<Def>>;
 
 /// normalize a label: Unicode-case-folded, whitespace runs collapsed to
 /// one space

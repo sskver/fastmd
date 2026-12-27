@@ -129,8 +129,10 @@ pub(super) fn process_emphasis(
             }
             loop {
                 // inside a child link/image range: hop to its opener node
-                while si > 0 && spans[si - 1].0 as usize >= j {
-                    si -= 1;
+                if si > 0 && spans[si - 1].0 as usize >= j {
+                    // a search, not a step: after a hop over a long pair there can be any number
+                    // of ranges to skip, and once per closer that was quadratic
+                    si = spans[..si].partition_point(|s| (s.0 as usize) < j);
                 }
                 if si > 0 && j < spans[si - 1].1 as usize {
                     // land on the link node itself; openers before it are
@@ -158,7 +160,7 @@ pub(super) fn process_emphasis(
                 // j is the closer of an already matched pair: everything
                 // between it and its opener is captured, so hop to the
                 // outermost opener and re-check there
-                if od.k == Kind::Delim && od.flags & F_SPAN != 0 {
+                if od.k == Kind::Delim && od.flags & (F_SPAN | F_DROP) != 0 {
                     // s caches the outermost (smallest) opener matched;
                     // matches for one closer chain strictly leftward
                     let p = od.s as usize;
@@ -189,12 +191,25 @@ pub(super) fn process_emphasis(
         // cmark-gfm: a strikethrough opener and closer of different lengths (`~` and `~~`) give
         // up, and every delimiter between them and both of them are dropped
         if c == b'~' && nodes[oi].flags & F_STRICT != 0 && nodes[oi].orig != nodes[ci].orig {
-            for nd in &mut nodes[oi..=ci] {
+            let mut k = ci;
+            loop {
+                let nd = &mut nodes[k];
                 if nd.k == Kind::Delim {
                     nd.set_open(false);
                     nd.set_close(false);
+                    // what lies inside a pair or an earlier drop is out of reach already
+                    if nd.flags & (F_SPAN | F_DROP) != 0 && (nd.s as usize) < k {
+                        k = nd.s as usize;
+                        continue;
+                    }
                 }
+                if k <= oi {
+                    break;
+                }
+                k -= 1;
             }
+            nodes[ci].flags |= F_DROP;
+            nodes[ci].s = oi as u32;
             ci += 1;
             continue;
         }

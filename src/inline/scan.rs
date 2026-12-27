@@ -97,7 +97,19 @@ impl Converter<'_> {
         // rewrites; while it stays clear the text nodes are copied as they are
         let mut esc = false;
         // the next scanner stop at or after `from`
+        // the stop found last. an autolink trigger can come before it, and the search from there would
+        // only find it again: with no other stop ahead, one walk to the end of the text per trigger
+        let mut stop = 0;
         macro_rules! next_stop {
+            ($from:expr) => {{
+                let from = $from;
+                if !AL || stop < from || from == 0 {
+                    stop = find_stop!(from);
+                }
+                stop
+            }};
+        }
+        macro_rules! find_stop {
             ($from:expr) => {{
                 let from = $from;
                 match find_text::<false>(t, from) {
@@ -130,8 +142,7 @@ impl Converter<'_> {
         // documents without an unclosed `<!--`/`<?` never pay for these scans
         let mut cmt = usize::MAX;
         let mut pi = usize::MAX;
-        // backtick run lengths that have no closing run anywhere ahead
-        let mut no_closer = 0u64;
+        let mut ticks = Ticks::default();
 
         while i < n {
             match t[i] {
@@ -159,7 +170,7 @@ impl Converter<'_> {
                     ts = i;
                 }
                 b'`' => {
-                    if let Some((close, next)) = code_span(t, i, &mut no_closer) {
+                    if let Some((close, next)) = code_span(t, i, &mut ticks) {
                         if i > ts {
                             out.push(N::new(Kind::Text, ts, i));
                         }
@@ -435,24 +446,29 @@ pub(super) fn trim_spaces(t: &[u8], from: usize, to: usize) -> usize {
     k
 }
 
+/// cmark's limit on the backtick run that opens a code span; a longer one is text
+const MAX_TICKS: usize = 1000;
+
+/// where the last backtick run of each length starts, filled in by the first search that finds no
+/// closer: from then on an opener without one is known at once, however many lengths there are
+#[derive(Default)]
+pub(super) struct Ticks {
+    last: Vec<u32>,
+}
+
 /// code span at t[i]: returns (closing-run start, index past it) or None.
-/// `failed` has bit k set once a search for a closing run of length k reached
-/// the end of the text: scans only move forward and always start at the end of
-/// a backtick run, so no later opener of that length can find one either
-/// (without this a flood of unmatched runs rescans the text for each of them)
-pub(super) fn code_span(t: &[u8], i: usize, failed: &mut u64) -> Option<(usize, usize)> {
+/// scans only move forward and always start at the end of a backtick run, so the runs after the
+/// first opener that failed are the only ones a later opener can close with
+pub(super) fn code_span(t: &[u8], i: usize, ticks: &mut Ticks) -> Option<(usize, usize)> {
     let k = run_len(t, i, b'`');
-    if k < 64 && *failed >> k & 1 == 1 {
+    if k > MAX_TICKS || (!ticks.last.is_empty() && ticks.last[k] as usize <= i) {
         return None;
     }
     let mut j = i + k;
-    while j < t.len() {
+    loop {
         j = simd_find(t, j, [b'`'; 1]);
         if j >= t.len() {
-            if k < 64 {
-                *failed |= 1 << k;
-            }
-            return None;
+            break;
         }
         let r = run_len(t, j, b'`');
         if r == k {
@@ -460,10 +476,19 @@ pub(super) fn code_span(t: &[u8], i: usize, failed: &mut u64) -> Option<(usize, 
         }
         j += r;
     }
-    if k < 64 {
-        *failed |= 1 << k;
+    ticks.last.resize(MAX_TICKS + 1, 0);
+    j = i + k;
+    loop {
+        j = simd_find(t, j, [b'`'; 1]);
+        if j >= t.len() {
+            return None;
+        }
+        let r = run_len(t, j, b'`');
+        if r <= MAX_TICKS {
+            ticks.last[r] = j as u32;
+        }
+        j += r;
     }
-    None
 }
 
 /// content bounds of the code span `i..close` with space stripping

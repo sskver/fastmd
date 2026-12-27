@@ -71,27 +71,39 @@ impl Converter<'_> {
         if saw_emph {
             process_emphasis(&mut nodes, 0, nlen, &mut ms, 0);
         }
-        self.ev_walk(own, t, &mut nodes, &ms, 0, nlen, 0, false, out);
+        self.ev_walk(own, t, &mut nodes, &ms, nlen, out);
         self.matchbuf = ms;
         self.nodebuf = nodes;
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// the children of a link or an image are walked in place, with the ends still due on a stack of
+    /// our own: images nest without a limit, and a call per level would overflow the real one
     fn ev_walk<'a>(
         &mut self,
         own: Option<&'a [u8]>,
         t: &[u8],
         nodes: &mut [N],
         ms: &[M],
-        lo: usize,
         hi: usize,
-        depth: u32,
-        alt: bool,
         out: &mut Vec<Event<'a>>,
     ) {
-        let mut i = lo;
+        let mut i = 0;
         let mut p = 0usize;
-        while i < hi {
+        // (index past the last child, is it a link) of every link and image `i` is inside
+        let mut open: Vec<(usize, bool)> = Vec::new();
+        let mut images = 0usize;
+        loop {
+            while let Some(&(ce, is_link)) = open.last() {
+                if ce > i {
+                    break;
+                }
+                open.pop();
+                images -= usize::from(!is_link);
+                out.push(Event::End(if is_link { TagEnd::Link } else { TagEnd::Image }));
+            }
+            if i >= hi {
+                break;
+            }
             if nodes[i].k == Kind::Delim && nodes[i].flags & F_SPAN != 0 {
                 while p < ms.len() && ms[p].ci < i as u32 {
                     p += 1;
@@ -134,7 +146,7 @@ impl Converter<'_> {
                 }
                 Kind::Html => {
                     // safe mode omits raw html, except inside an image: its alt is plain escaped text there, as in cmark
-                    if self.opt.safe && !alt {
+                    if self.opt.safe && images == 0 {
                         out.push(Event::InlineHtml(CowStr::Borrowed("<!-- raw HTML omitted -->")));
                     } else {
                         out.push(Event::InlineHtml(slice(own, t, nd.s as usize, nd.e as usize)));
@@ -156,7 +168,7 @@ impl Converter<'_> {
                 }
                 Kind::Link | Kind::Image => {
                     let is_link = nd.k == Kind::Link;
-                    if is_link && depth >= crate::MAX_DEPTH {
+                    if is_link && open.len() >= crate::MAX_DEPTH as usize {
                         i += 1;
                         continue;
                     }
@@ -173,10 +185,10 @@ impl Converter<'_> {
                     } else {
                         out.push(Event::Start(Tag::Image { dest, title }));
                     }
-                    self.ev_walk(own, t, &mut *nodes, ms, i + 1, ce, depth + 1, alt || !is_link, out);
-                    out.push(Event::End(if is_link { TagEnd::Link } else { TagEnd::Image }));
                     self.reclaim(p);
-                    i = ce;
+                    open.push((ce, is_link));
+                    images += usize::from(!is_link);
+                    i += 1;
                     continue;
                 }
                 Kind::Bare => {}

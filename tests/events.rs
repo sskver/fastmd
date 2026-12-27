@@ -192,3 +192,31 @@ fn safe_mode_stream_carries_no_raw_html_or_dangerous_destination() {
     assert!(plain.iter().any(|e| matches!(e, Event::InlineHtml(s) if &**s == "<b>")));
     assert!(plain.iter().any(|e| matches!(e, Event::Start(Tag::Link { dest, .. }) if dest.starts_with("javascript:"))));
 }
+
+#[test]
+fn deep_nesting_needs_no_stack() {
+    let n = 100_000;
+    for src in ["![".repeat(n) + "a" + &"](u)".repeat(n), "[![".repeat(n) + "a" + &"](i)](u)".repeat(n)] {
+        std::thread::Builder::new()
+            .stack_size(128 << 10)
+            .spawn(move || {
+                let (mut depth, mut deepest) = (0i64, 0);
+                for e in fastmd::events::Parser::new(&src) {
+                    match e {
+                        fastmd::events::Event::Start(_) => depth += 1,
+                        fastmd::events::Event::End(_) => depth -= 1,
+                        _ => {}
+                    }
+                    deepest = deepest.max(depth);
+                }
+                assert_eq!(depth, 0);
+                assert!(deepest > 1);
+                let mut out = String::new();
+                fastmd::events::push_html(&mut out, fastmd::events::Parser::new(&src));
+                assert_eq!(out, fastmd::to_html(&src));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

@@ -65,7 +65,11 @@ impl Converter<'_> {
             }
             if let Some((lab, end)) = reflabel {
                 if let Some(def) = self.lookup_ref(lab) {
-                    matched = Some((Wk::Ref(def), end));
+                    let size = def.dest.len() + def.title.as_ref().map_or(0, Vec::len);
+                    if size <= self.ref_budget {
+                        self.ref_budget -= size;
+                        matched = Some((Wk::Ref(def), end));
+                    }
                 }
             }
         }
