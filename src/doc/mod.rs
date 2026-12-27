@@ -821,10 +821,10 @@ impl<'a> Parser<'a> {
                     let rest = &self.line[self.fns.min(self.line.len())..];
                     let hit = match t {
                         1 => html::type1_end_hit(rest),
-                        2 => contains(rest, b"-->"),
-                        3 => contains(rest, b"?>"),
-                        4 => rest.contains(&b'>'),
-                        5 => contains(rest, b"]]>"),
+                        2 => ends_block(rest, b"--"),
+                        3 => ends_block(rest, b"?"),
+                        4 => ends_block(rest, b""),
+                        5 => ends_block(rest, b"]]"),
                         _ => false,
                     };
                     if hit {
@@ -870,8 +870,17 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
+/// does the line hold a `>` right after `before`: the end of a comment (`--`), a processing
+/// instruction (`?`), a declaration (nothing) or CDATA (`]]`)
+fn ends_block(line: &[u8], before: &[u8]) -> bool {
+    let mut i = inline::simd_find(line, 0, *b">");
+    while i < line.len() {
+        if line[..i].ends_with(before) {
+            return true;
+        }
+        i = inline::simd_find(line, i + 1, *b">");
+    }
+    false
 }
 
 /// `#` run of 1..=6 followed by a space, tab or the end of the line

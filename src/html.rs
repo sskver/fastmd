@@ -30,9 +30,9 @@ const BLOCK_TAG_NAMES: &[&[u8]] = &[
 /// opening line. the spec's "line contains an identical string" is ambiguous
 /// between the readings; cmark takes any-of-them, and so do we
 pub(crate) fn type1_end_hit(line: &[u8]) -> bool {
-    let mut i = 0;
+    let mut i = crate::inline::simd_find(line, 0, *b"<");
     while i + 2 <= line.len() {
-        if line[i] == b'<' && line[i + 1] == b'/' {
+        if line[i + 1] == b'/' {
             let s = i + 2;
             for tag in BLOCK_TAGS {
                 let e = s + tag.len();
@@ -41,7 +41,7 @@ pub(crate) fn type1_end_hit(line: &[u8]) -> bool {
                 }
             }
         }
-        i += 1;
+        i = crate::inline::simd_find(line, i + 1, *b"<");
     }
     false
 }

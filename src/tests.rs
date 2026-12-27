@@ -91,6 +91,22 @@ fn attribute_names_may_hold_dots() {
 }
 
 #[test]
+fn html_blocks_end_where_a_plain_search_says() {
+    // the end at every offset around the vector sizes, after near misses, or not there at all
+    let shapes = [("<!--", "-->", "->-- >"), ("<?", "?>", ">? >"), ("<!X", ">", "-?]"), ("<![CDATA[", "]]>", "]>]] >"), ("<pre>", "</PRE>", "</pr><pre>< /pre>")];
+    for (open, close, near) in shapes {
+        for pad in 0..70 {
+            let fill = "x".repeat(pad);
+            // closed, the next line is a paragraph; open, it belongs to the block
+            let line = format!("{open} {near}{fill}{close}y");
+            assert_eq!(to_html(&format!("{line}\n*a*")), format!("{line}\n<p><em>a</em></p>\n"), "{line}");
+            let line = format!("{open} {near}{fill}");
+            assert_eq!(to_html(&format!("{line}\n*a*")), format!("{line}\n*a*\n"), "{line}");
+        }
+    }
+}
+
+#[test]
 fn lists() {
     check("- a\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     check("1. a\n2. b", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>");
