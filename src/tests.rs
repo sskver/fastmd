@@ -57,6 +57,40 @@ fn links() {
 }
 
 #[test]
+fn emphasis_next_to_combining_marks() {
+    // a decomposed accent, a variation selector, Thai, Devanagari, a joiner: none is punctuation
+    for w in ["cafe\u{301}", "\u{2764}\u{fe0f}", "\u{e17}\u{e35}\u{e48}", "\u{939}\u{93f}\u{928}\u{94d}", "a\u{200d}"] {
+        check(&format!("**{w}**s"), &format!("<p><strong>{w}</strong>s</p>"));
+    }
+    // punctuation and symbols are, so these stay as they are
+    for w in ["\u{2764}", "\u{20ac}", "\u{3002}", "\u{201d}"] {
+        check(&format!("**{w}**s"), &format!("<p>**{w}**s</p>"));
+    }
+    // a line separator and a vertical tab are no whitespace to cmark, the ideographic space is
+    check("*\u{2028}*", "<p><em>\u{2028}</em></p>");
+    check("x *\u{b}*", "<p>x <em>\u{b}</em></p>");
+    check("*\u{3000}*", "<p>*\u{3000}*</p>");
+}
+
+#[test]
+fn email_autolinks_follow_the_spec() {
+    let long = "a".repeat(63);
+    for ok in ["a@b", "foo+special@Bar.baz-bar0.com", "a.!#$%&'*+/=?^_`{|}~-@b.c", &format!("a@{long}.{long}")] {
+        assert!(to_html(&format!("<{ok}>")).starts_with("<p><a href=\"mailto:"), "{ok}");
+    }
+    for bad in ["@", "@handle", "a@", "a@b,c", "a@-b.c", "a@b-.c", "a@b..c", "a@b.", "a@b@c", "a(b)@c", "a@b_c", "\u{e9}@b", &format!("a@{long}a")] {
+        assert_eq!(to_html(&format!("<{bad}>")), format!("<p>&lt;{bad}&gt;</p>\n"), "{bad}");
+    }
+}
+
+#[test]
+fn attribute_names_may_hold_dots() {
+    check("x <a v-on:click.prevent=\"go\">y</a>", "<p>x <a v-on:click.prevent=\"go\">y</a></p>");
+    check("<a b.c>", "<a b.c>");
+    check("x <a .b> y", "<p>x &lt;a .b&gt; y</p>");
+}
+
+#[test]
 fn lists() {
     check("- a\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     check("1. a\n2. b", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>");

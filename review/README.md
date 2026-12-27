@@ -29,6 +29,10 @@ To refresh the expected outputs from cmark:
 nix shell nixpkgs#python3 nixpkgs#cmark -c python3 -I review/lib/regen_expected.py review/cases.json
 ```
 
+### Flanking: `review/flanking.sh`
+
+This asks cmark and fastmd about every Unicode code point: is it punctuation, whitespace or neither next to a `*`? **Pass** means 0 differ. The table in `src/inline/punct_table.rs` comes from `python3 -I review/lib/flanking.py --table cmark`, so run that again if a new cmark moves to a newer Unicode.
+
 ## 2. Differential fuzz: `review/fuzz.sh [BASE_COMMIT]`
 
 This uses the review's generators and seeds: 1, 2, 3, 7, 8, 11, 12, 13, 31 (lists and definitions), 51 (raw-HTML constructs) and 71 (forward references with HTML blocks and containers). The same seed gives the same 4000 inputs the review measured.
