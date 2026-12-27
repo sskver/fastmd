@@ -16,8 +16,9 @@ impl Converter<'_> {
     pub(super) fn emit<const AL: bool>(&mut self, t: &[u8], nodes: &mut [N], ms: &[M], lo: usize, hi: usize, depth: u32) {
         let mut i = lo;
         // monotone pointer into ms for the close runs (match order =
-        // closer order, so runs appear in increasing i)
-        let mut p = 0usize;
+        // closer order, so runs appear in increasing i). the start is searched for: walking there
+        // from the first match, once per link, was quadratic in links with emphasis inside
+        let mut p = if lo == 0 { 0 } else { ms.partition_point(|m| (m.ci as usize) < lo) };
         while i < hi {
             // close tags due at this node (innermost first)
             if nodes[i].k == Kind::Delim && nodes[i].flags & F_SPAN != 0 {
