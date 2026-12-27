@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/sskver/fastmd/compare/v0.2.5...v0.2.6) - 2026-12-27
+
+### Performance
+
+- read a fence's info string from the source when there is nothing to decode
+- classify 32 bytes at a time when escaping html and take the hits from the mask
+- escape the contiguous lines of a code block in one call instead of one per line
+- scan 4 to 15 byte slices with two overlapping loads instead of a byte loop
+- reject non-fences early, scan plain spans once, and specialize html escaping on the decode mode
+
+### Test
+
+- is_plain against the byte loop, and short slices with a needle in each load
+
 ## [0.2.5](https://github.com/sskver/fastmd/compare/v0.2.4...v0.2.5) - 2026-12-04
 
 ### Fixed
