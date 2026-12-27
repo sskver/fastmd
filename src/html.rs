@@ -177,7 +177,7 @@ pub(crate) fn tag_end(s: &[u8], mut j: usize) -> Option<usize> {
             return None;
         }
         while j < n
-            && (s[j] == b'-' || s[j] == b':' || s[j] == b'_' || s[j].is_ascii_alphanumeric())
+            && (s[j] == b'-' || s[j] == b':' || s[j] == b'_' || s[j] == b'.' || s[j].is_ascii_alphanumeric())
         {
             j += 1;
         }

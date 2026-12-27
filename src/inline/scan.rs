@@ -420,20 +420,27 @@ impl Converter<'_> {
             return None;
         }
         // URI autolinks may contain backslashes and quotes (they end up
-        // percent-encoded in the href); email addresses may not
+        // percent-encoded in the href)
         if has_uri_scheme(inner) {
             return Some(j + 1);
         }
-        if !inner.contains(&b':')
-            && inner.contains(&b'@')
-            && !inner.contains(&b'"')
-            && !inner.contains(&b'\\')
-        {
-            return Some(j + 1);
-        }
-        None
+        is_email(inner).then_some(j + 1)
     }
 
+}
+
+/// the spec's email address: a local part of the listed characters, then labels of up to 63 letters,
+/// digits and inner hyphens with a dot between them
+fn is_email(s: &[u8]) -> bool {
+    let Some(at) = s.iter().position(|&b| b == b'@') else { return false };
+    let local = |b: &u8| b.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(b);
+    let label = |l: &[u8]| {
+        matches!(l, [a, .., b] if a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric()) && l.len() <= 63
+            || matches!(l, [a] if a.is_ascii_alphanumeric())
+    };
+    at > 0
+        && s[..at].iter().all(local)
+        && s[at + 1..].split(|&b| b == b'.').all(|l| label(l) && l.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
 /// end of t[from..to] with trailing spaces and tabs removed (cmark trims

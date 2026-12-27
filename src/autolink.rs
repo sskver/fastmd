@@ -54,7 +54,7 @@ const PUNCT: [(u32, u32); 180] = [
 
 /// cmark-gfm's whitespace: the Zs class plus tab, line feed, form feed and carriage return
 /// (not the vertical tab, and not the other Unicode line separators)
-fn is_space_cp(c: u32) -> bool {
+pub(crate) fn is_space_cp(c: u32) -> bool {
     matches!(c, 9 | 10 | 12 | 13 | 32 | 160 | 5760 | 8239 | 8287 | 12288) || (8192..=8202).contains(&c)
 }
 

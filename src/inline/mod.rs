@@ -5,6 +5,7 @@
 mod simd;
 mod output;
 mod nodes;
+mod punct_table;
 mod delim;
 mod scan;
 mod links;

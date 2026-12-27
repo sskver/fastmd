@@ -1,5 +1,6 @@
 //! delimiter runs: flanking rules and the emphasis matching algorithm
 
+use super::punct_table::PUNCT;
 use super::*;
 
 pub(crate) fn is_ascii_punct(b: u8) -> bool {
@@ -300,19 +301,26 @@ pub(crate) fn char_after(t: &[u8], j: usize) -> Option<char> {
 }
 
 pub(super) fn c_ws(c: Option<char>) -> bool {
-    c.is_none_or(|c| c.is_whitespace())
+    c.is_none_or(is_ws)
 }
 
-/// spec's Unicode punctuation/symbol categories, approximated. the ASCII half
-/// is not an approximation: cmark's `cmark_ispunct` is exactly the four
-/// printable ranges `is_ascii_punct` encodes, so a control byte is *neither*
-/// whitespace nor punctuation - treating every non-alphanumeric non-space char
-/// as punctuation made `_>_\x01` emphasize, where cmark keeps both underscores
-/// literal because its `can_close` for `_` fails
+/// whitespace as cmark has it: the Zs class and tab, line feed, form feed and carriage return
+fn is_ws(c: char) -> bool {
+    autolink::is_space_cp(c as u32)
+}
+
+/// the spec's Unicode punctuation and symbol categories. everything else that is no letter is
+/// *neither* punctuation nor whitespace: a control byte (`_>_\x01` is no emphasis), a combining
+/// mark, a variation selector. taking marks for punctuation kept `**` literal after a decomposed
+/// accent, an emoji with U+FE0F and many Thai and Devanagari syllables
 pub(crate) fn c_punct(c: Option<char>) -> bool {
     c.is_none_or(|c| match c {
         ch if ch.is_ascii() => is_ascii_punct(ch as u8),
-        ch => !ch.is_alphanumeric() && !ch.is_whitespace(),
+        ch => {
+            let c = ch as u32;
+            let k = PUNCT.partition_point(|&(_, hi)| hi < c);
+            k < PUNCT.len() && PUNCT[k].0 <= c
+        }
     })
 }
 
@@ -329,11 +337,11 @@ pub(super) fn flank_chars(before: Option<char>, after: Option<char>) -> (bool, b
 /// flanking with a choice of what punctuation is
 pub(super) fn flank_with(before: Option<char>, after: Option<char>, punct: fn(Option<char>) -> bool) -> (bool, bool) {
     let left = match after {
-        Some(a) => !a.is_whitespace() && (c_ws(before) || punct(before) || !punct(Some(a))),
+        Some(a) => !is_ws(a) && (c_ws(before) || punct(before) || !punct(Some(a))),
         None => false,
     };
     let right = match before {
-        Some(b) => !b.is_whitespace() && (c_ws(after) || punct(after) || !punct(Some(b))),
+        Some(b) => !is_ws(b) && (c_ws(after) || punct(after) || !punct(Some(b))),
         None => false,
     };
     (left, right)
