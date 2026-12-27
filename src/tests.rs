@@ -117,6 +117,31 @@ fn crlf_input() {
 }
 
 #[test]
+fn a_late_cr_or_nul_renders_as_if_normalized_first() {
+    // wherever a \r or NUL sits (late, in a fence, in front matter, where it
+    // moves the end of the front matter) the output must match the input
+    // normalized up front
+    let blocks = "# h\n\n> q\n- a\n  - b\n\n```\ncode\n```\n\n[r]: /u\n\npara [r]\n";
+    let docs = [
+        format!("{blocks}tail\r\nend"),
+        format!("{blocks}```\na\rb\n```\n"),
+        format!("{blocks}x\0y\n"),
+        format!("{blocks}\r"),
+        format!("---\ntitle: a\r---\nb\n---\n{blocks}"),
+        format!("---\nt\0\n---\n{blocks}"),
+        format!("---\r\nt: 1\r\n---\r\n{blocks}"),
+        format!("---\nt: 1\n---\n{blocks}z\rz"),
+    ];
+    for fm in [false, true] {
+        let opt = crate::Options { front_matter: fm, ..crate::Options::default() };
+        for d in &docs {
+            let norm = String::from_utf8(crate::normalize(d.as_bytes())).unwrap();
+            assert_eq!(crate::to_html_opt(d, &opt), crate::to_html_opt(&norm, &opt), "front_matter {fm} doc {d:?}");
+        }
+    }
+}
+
+#[test]
 fn strikethrough_counts() {
     // ~~ is a deliberate GFM extension; unmatched runs stay literal
     check("~~x~~", "<p><del>x</del></p>");

@@ -37,7 +37,7 @@ pub fn escape_html(s: &str) -> String {
 
 #[cfg(test)]
 mod simd_tests {
-    use super::{find_long, find_text, simd_find, simd_find_not, simd_find_stop};
+    use super::{find_long, find_text, simd_find, simd_find_not, simd_find_stop, simd_mask32};
 
     // the simd scanners are checked against the obvious byte loop at every
     // length and offset around the 16-byte block edges
@@ -86,13 +86,81 @@ mod simd_tests {
                 }
             }
         }
-        // needles anywhere in the last partial block, several at once
-        for len in 16..=48usize {
-            let s: Vec<u8> = (0..len).map(|k| if k % 5 == 0 { b'*' } else { b'x' }).collect();
-            for from in 0..=len {
-                let want = (from..len).find(|&k| s[k] == b'*').unwrap_or(len);
-                assert_eq!(simd_find(&s, from, *b"*"), want);
+        // needles anywhere in the last partial block (or in both halves of the
+        // overlapping loads of a short slice), several at once
+        for len in 0..=48usize {
+            for step in [2, 3, 5] {
+                let s: Vec<u8> = (0..len).map(|k| if k % step == 0 { b'*' } else { b'x' }).collect();
+                for from in 0..=len {
+                    let want = (from..len).find(|&k| s[k] == b'*').unwrap_or(len);
+                    assert_eq!(simd_find(&s, from, *b"*"), want, "len {len} step {step} from {from}");
+                    let want_not = (from..len).find(|&k| s[k] != b'*').unwrap_or(len);
+                    assert_eq!(simd_find_not(&s, from, *b"*"), want_not, "not len {len} step {step} from {from}");
+                }
             }
+        }
+        // a NUL needle must not match the zeroed lanes a short load leaves unused
+        for len in 0..=20usize {
+            let s = vec![b'a'; len];
+            for from in 0..=len {
+                assert_eq!(simd_find(&s, from, [b'\r', 0]), len, "nul len {len} from {from}");
+            }
+        }
+        // ...and for simd_find_not a NUL in the set must not hide the end of the slice
+        for len in 0..=20usize {
+            let s = vec![0u8; len];
+            for from in 0..=len {
+                assert_eq!(simd_find_not(&s, from, [0, b'x']), len, "not nul len {len} from {from}");
+            }
+        }
+        // different needles in the head and the tail load of a short slice
+        for len in 4..16usize {
+            for a in 0..len {
+                for b in a..len {
+                    let mut s = vec![b'a'; len];
+                    s[b] = SET[b % 3];
+                    s[a] = SET[(a + 1) % 3];
+                    for from in 0..=len {
+                        let want = (from..len).find(|&k| SET.contains(&s[k])).unwrap_or(len);
+                        assert_eq!(simd_find(&s, from, SET), want, "two len {len} at {a},{b} from {from}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn is_plain_matches_the_byte_loop() {
+        // the scan is the non-AVX2 fallback of find_text, so AVX2 runs never reach it
+        // through the converter: check it directly against the rule it implements
+        let alphabet = *b"a *`\n\t_\\";
+        let want = |s: &[u8]| {
+            s.iter().enumerate().all(|(k, &c)| {
+                !super::scan::INLINE_SET.contains(&c) && !(c == b'\n' && k > 0 && matches!(s[k - 1], b' ' | b'\t'))
+            })
+        };
+        // every string over the alphabet up to 5 bytes, and longer ones around the block edges
+        let mut cases: Vec<Vec<u8>> = vec![vec![]];
+        for _ in 0..5 {
+            let next: Vec<Vec<u8>> = cases
+                .iter()
+                .filter(|c| c.len() == cases.last().unwrap().len())
+                .flat_map(|c| alphabet.iter().map(move |&b| [c.as_slice(), &[b]].concat()))
+                .collect();
+            cases.extend(next);
+        }
+        for len in [15usize, 16, 17, 31, 32, 33, 40] {
+            for k in 0..len {
+                for tail in [&b" \n"[..], b"\t\n", b"a\n", b"\n", b"*"] {
+                    let mut s = vec![b'a'; k];
+                    s.extend_from_slice(tail);
+                    s.resize(len.max(s.len()), b'a');
+                    cases.push(s);
+                }
+            }
+        }
+        for s in &cases {
+            assert_eq!(super::scan::is_plain(s), want(s), "{:?}", String::from_utf8_lossy(s));
         }
     }
 
@@ -212,6 +280,75 @@ mod simd_tests {
                 }
                 for from in (0..=len).step_by(7) {
                     assert_eq!(find_long(&s, from, [b'\r', 0]), simd_find(&s, from, [b'\r', 0]), "len {len} hit {hit} from {from}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mask32_matches_the_byte_loop() {
+        // `<` or `&` at every pair of positions, over filler one bit away from a needle and a
+        // non-ASCII byte, which a sloppy zero-byte test would report
+        for len in 0..=40usize {
+            for a in 0..=len {
+                for b in a..=len {
+                    let mut s: Vec<u8> = (0..len).map(|k| [b'=', 0xbc, b'\''][k % 3]).collect();
+                    if a < len {
+                        s[a] = b'<';
+                    }
+                    if b < len {
+                        s[b] = b'&';
+                    }
+                    for i in 0..=len {
+                        let want = s[i..].iter().take(32).enumerate().fold(0u32, |m, (k, c)| m | u32::from(b"&<>\"".contains(c)) << k);
+                        assert_eq!(simd_mask32(&s, i, *b"&<>\""), want, "len {len} at {a},{b} from {i}");
+                        assert_eq!(super::simd::mask32_portable(&s, i, *b"&<>\""), want, "portable len {len} at {a},{b} from {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escape_matches_a_byte_at_a_time_at_every_offset() {
+        use super::{escape_html_to, try_entity, Esc};
+        let naive = |s: &str, decode: bool| {
+            let esc = |c: char| match c {
+                '&' => "&amp;".to_string(),
+                '<' => "&lt;".to_string(),
+                '>' => "&gt;".to_string(),
+                '"' => "&quot;".to_string(),
+                c => c.to_string(),
+            };
+            let (mut out, mut i) = (String::new(), 0);
+            while let Some(c) = s[i..].chars().next() {
+                if decode && c == '&' {
+                    if let Some((used, d)) = try_entity(&s.as_bytes()[i..]) {
+                        out.extend(std::str::from_utf8(d.bytes()).unwrap().chars().map(esc));
+                        i += used;
+                        continue;
+                    }
+                }
+                out += &esc(c);
+                i += c.len_utf8();
+            }
+            out
+        };
+        // the long reference is wider than a block, so it ends past the one it starts in
+        let parts = ["<", "&", "></p>", "\"&&\"", "&amp;", "&lt;<", "&nope;", "&#60;&#x3e;", "&CounterClockwiseContourIntegral;", "\u{e9}<\u{4e16}>"];
+        for a in parts {
+            for b in parts {
+                for pre in [0usize, 1, 2, 14, 15, 16, 17, 29, 30, 31, 32, 33] {
+                    for gap in [0usize, 1, 15, 16, 17, 32] {
+                        for post in [0usize, 1, 16, 40] {
+                            let s = format!("{}{a}{}{b}{}", "x".repeat(pre), "y".repeat(gap), "z".repeat(post));
+                            for (mode, decode) in [(Esc::Raw, false), (Esc::Entities, true)] {
+                                let mut out = String::from("kept");
+                                escape_html_to(s.as_bytes(), &mut out, mode);
+                                assert_eq!(out[4..], naive(&s, decode), "{s:?} decode {decode}");
+                            }
+                        }
+                    }
                 }
             }
         }

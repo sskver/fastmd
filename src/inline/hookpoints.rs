@@ -53,7 +53,7 @@ impl Converter<'_> {
     /// the plain text of an inline span
     pub(crate) fn plain_text(&mut self, t: &[u8]) -> String {
         let mut out = String::new();
-        if simd_find(t, 0, INLINE_SET) == t.len() && !has_trailing_space_nl(t) {
+        if is_plain(t) {
             push_decoded(&mut out, t);
             return out;
         }

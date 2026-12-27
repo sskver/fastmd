@@ -541,6 +541,15 @@ impl Converter<'_> {
         self.scratch = buf;
     }
 
+    /// the class of a fenced block with the info string word `word`, if it has one
+    fn info_class(&mut self, word: &[u8]) {
+        if !word.is_empty() {
+            self.out.push_str(" class=\"language-");
+            escape_html_to(word, &mut self.out, Esc::Raw);
+            self.out.push('"');
+        }
+    }
+
     fn code_block(&mut self, src: &[u8], d: &Doc, n: &Node) {
         self.cr();
         self.out.push_str("<pre><code");
@@ -548,45 +557,70 @@ impl Converter<'_> {
         if n.fenced {
             if n.l0 < n.l1 {
                 let l = d.lines[first];
-                // cmark's order: decode character references, trim, strip backslash escapes, and only
-                // then take the first word, so `a&#32;b` is the word `a`
-                let mut dec = std::mem::take(&mut self.scratch);
-                dec.clear();
                 let raw = line_text(src, &l);
-                let mut k = 0;
-                while k < raw.len() {
-                    if raw[k] == b'&' {
-                        if let Some((used, d)) = entities::try_entity(&raw[k..]) {
-                            dec.extend_from_slice(d.bytes());
-                            k += used;
-                            continue;
-                        }
-                    }
-                    dec.push(raw[k]);
-                    k += 1;
-                }
-                self.normbuf.clear();
                 let is_ws = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
-                let a = dec.iter().position(|b| !is_ws(b)).unwrap_or(dec.len());
-                let z = dec.iter().rposition(|b| !is_ws(b)).map_or(a, |p| p + 1);
-                refs::unescape_into(&dec[a..z], &mut self.normbuf);
-                let end = self.normbuf.iter().position(is_ws).unwrap_or(self.normbuf.len());
-                self.scratch = dec;
-                if end > 0 {
-                    self.out.push_str(" class=\"language-");
-                    escape_html_to(&self.normbuf[..end], &mut self.out, Esc::Raw);
-                    self.out.push('"');
+                if inline::simd_find(raw, 0, *b"&\\") == raw.len() {
+                    // nothing to decode or strip, as in nearly every info string: the first word is
+                    // in the source as it is
+                    let a = raw.iter().position(|b| !is_ws(b)).unwrap_or(raw.len());
+                    let word = &raw[a..];
+                    let word = &word[..word.iter().position(is_ws).unwrap_or(word.len())];
+                    self.info_class(word);
+                } else {
+                    // cmark's order: decode character references, trim, strip backslash escapes, and only
+                    // then take the first word, so `a&#32;b` is the word `a`
+                    let mut dec = std::mem::take(&mut self.scratch);
+                    dec.clear();
+                    let mut k = 0;
+                    while k < raw.len() {
+                        if raw[k] == b'&' {
+                            if let Some((used, d)) = entities::try_entity(&raw[k..]) {
+                                dec.extend_from_slice(d.bytes());
+                                k += used;
+                                continue;
+                            }
+                        }
+                        dec.push(raw[k]);
+                        k += 1;
+                    }
+                    let mut info = std::mem::take(&mut self.normbuf);
+                    info.clear();
+                    let a = dec.iter().position(|b| !is_ws(b)).unwrap_or(dec.len());
+                    let z = dec.iter().rposition(|b| !is_ws(b)).map_or(a, |p| p + 1);
+                    refs::unescape_into(&dec[a..z], &mut info);
+                    let end = info.iter().position(is_ws).unwrap_or(info.len());
+                    self.info_class(&info[..end]);
+                    self.scratch = dec;
+                    self.normbuf = info;
                 }
             }
             first += 1;
         }
         self.out.push('>');
-        for l in &d.lines[first.min(n.l1 as usize)..n.l1 as usize] {
+        // code lines are short (the spec's average 16 bytes), so one escape call per line
+        // costs more than the escaping. lines that follow each other in the source with
+        // nothing taken off (no pad, no indent or container prefix cut) are one slice
+        // there, newlines included, and the newlines pass through escaping as they are
+        let lines = &d.lines[first.min(n.l1 as usize)..n.l1 as usize];
+        let mut k = 0;
+        while k < lines.len() {
+            let l = &lines[k];
             for _ in 0..l.pad {
                 self.out.push(' ');
             }
-            escape_html_to(line_text(src, l), &mut self.out, Esc::Raw);
+            let mut e = k;
+            while e + 1 < lines.len() && lines[e + 1].pad == 0 && lines[e + 1].s == lines[e].e + 1 {
+                e += 1;
+            }
+            let (s, end) = (l.s as usize, lines[e].e as usize);
+            debug_assert!(lines[k..e].iter().all(|x| src[x.e as usize] == b'\n'));
+            if e == k {
+                escape_html_to(line_text(src, l), &mut self.out, Esc::Raw);
+            } else {
+                escape_html_to(&src[s..end], &mut self.out, Esc::Raw);
+            }
             self.out.push('\n');
+            k = e + 1;
         }
         self.out.push_str("</code></pre>\n");
     }

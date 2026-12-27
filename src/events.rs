@@ -223,28 +223,7 @@ fn normalize(src: &str) -> Option<Vec<u8>> {
     if crate::inline::find_long(b, 0, [b'\r', 0]) >= b.len() {
         return None;
     }
-    let mut v = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\r' => {
-                v.push(b'\n');
-                i += 1;
-                if i < b.len() && b[i] == b'\n' {
-                    i += 1;
-                }
-            }
-            0 => {
-                v.extend_from_slice("\u{FFFD}".as_bytes());
-                i += 1;
-            }
-            c => {
-                v.push(c);
-                i += 1;
-            }
-        }
-    }
-    Some(v)
+    Some(crate::normalize(b))
 }
 
 impl<'a> Parser<'a> {

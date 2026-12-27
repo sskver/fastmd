@@ -607,7 +607,7 @@ impl<'a> Parser<'a> {
             let mut matched = 0;
             if self.indent <= 3 && self.pk(self.fns) == fc {
                 let rest = &self.line[self.fns.min(self.line.len())..];
-                let run = byte_run(rest, fc);
+                let run = fence_run(rest, fc);
                 if run >= 3 && rest[run..].iter().all(|&b| is_space_or_tab(b)) {
                     matched = run;
                 }
@@ -641,19 +641,20 @@ impl<'a> Parser<'a> {
                 None
             };
 
+            let atx = if !indented && c == b'#' { atx_level(rest) } else { None };
+            let fence = if !indented && (c == b'`' || c == b'~') { fence_open(rest) } else { None };
+
             if !indented && c == b'>' && self.depth_ok(*container) {
                 self.advance(self.fns + 1 - self.offset, false);
                 if is_space_or_tab(self.pk(self.offset)) {
                     self.advance(1, true);
                 }
                 *container = self.add_child(*container, K::Quote);
-            } else if !indented && c == b'#' && atx_level(rest).is_some() {
-                let h = atx_level(rest).unwrap();
+            } else if let Some(h) = atx {
                 self.advance(self.fns + h - self.offset, false);
                 *container = self.add_child(*container, K::Heading);
                 self.d.nodes[*container as usize].n0 = h as u32;
-            } else if !indented && (c == b'`' || c == b'~') && fence_open(rest).is_some() {
-                let run = fence_open(rest).unwrap();
+            } else if let Some(run) = fence {
                 let fence_off = self.fns - self.offset;
                 *container = self.add_child(*container, K::Code);
                 let n = &mut self.d.nodes[*container as usize];
@@ -869,7 +870,7 @@ fn atx_level(rest: &[u8]) -> Option<usize> {
 /// length of the fence run if `rest` opens a code fence
 fn fence_open(rest: &[u8]) -> Option<usize> {
     let c = rest[0];
-    let run = byte_run(rest, c);
+    let run = fence_run(rest, c);
     if run < 3 {
         return None;
     }

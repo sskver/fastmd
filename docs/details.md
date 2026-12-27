@@ -242,16 +242,20 @@ instead of a crash:
 
 `cargo bench` compares fastmd with pulldown-cmark 0.13 (criterion, default
 options, `taskset -c 2-5` on a Ryzen 7 7800X3D with nothing else running,
-three runs within 0.5% of each other; expect more drift on a busy machine):
+three runs within 0.5% of each other; expect more drift on a busy machine).
+rebuilding the bench binary moves code around, and that alone shifts the
+small cases by up to ~10% (pulldown-cmark's own numbers do it between builds
+of unchanged code), so compare two versions in both orders before trusting a
+few percent:
 
 | corpus        | fastmd | pulldown-cmark | speedup |
 |---------------|--------|----------------|---------|
-| spec (205 KB) | ~380us | ~560us         | 1.5x    |
-| readme (3 KB) | ~4.2us | ~7.4us         | 1.7x    |
-| posts (44 KB) | ~24us  | ~56us          | 2.3x    |
+| spec (205 KB) | ~285us | ~575us         | 2.0x    |
+| readme (3 KB) | ~3.3us | ~7.5us         | 2.3x    |
+| posts (44 KB) | ~18us  | ~57us          | 3.1x    |
 
 the spec corpus is the worst case: entity dense, reference dense, html
-block dense. ordinary prose runs closer to 2.3x. the command line numbers
+block dense. ordinary prose runs closer to 3x. the command line numbers
 in the table at the top come from `scripts/cbench.sh`: the corpus repeated
 60 times through each tool's CLI (process start and I/O included, best of
 5, tools from nixpkgs, cmark in `--unsafe` mode to match fastmd's default).
@@ -261,7 +265,34 @@ block dispatch and output copies each take 10-25%, with no single hot
 spot. the work that paid off was the byte scans, not wider vectors: the
 SSE2 tail load, an OR tree over the needle compares with two blocks per
 iteration, fewer whole-document passes in `to_html`, run-based url encoding
-and inline copies for short text runs.
+and inline copies for short text runs. the same goes for call counts: a code
+block whose lines follow each other in the source is escaped in one call
+over the whole run instead of one per line (code lines in the spec average 16
+bytes, so the per-call cost was most of it), which took ~12% off the spec.
+`simd_find` and `simd_find_not` give a whole slice of 4 to 15 bytes one SSE2
+compare: two overlapping 8 or 4 byte loads side by side, so only slices under
+4 bytes still go through a byte loop (a slice of 16 or more ends with the masked
+16-byte tail load). `simd_find_stop` and the short-span fallback of
+`find_text` still loop byte by byte under 16 bytes. smaller ones in the same
+spirit: a line that starts with a backtick is turned away as a fence before
+its run is counted, and html escaping has a separate loop for each mode
+instead of a test per byte.
+
+two later ones, worth ~6-8% of the spec's cycles together and ~1% or less on the
+readme and the posts: the escape loop classifies each block of 32 bytes once and
+walks the hits in its mask (`simd_mask32`), as the bytes to escape come in
+clusters like `</p>` and a new search from each one mispredicts, and a fence's
+info string with nothing to decode is read from the source. it used to be copied
+byte by byte and then loaded 4 or 8 bytes at a time, which stalls until every one
+of those stores has landed.
+
+tried and dropped: the mask walk for code spans too (short and mostly without a
+hit: +1% instructions on the readme and the posts), and keeping the state of
+`advance` in locals (no change in cycles). folding the `\r`/NUL check into the parser's newline scan
+(a three byte set instead of one) saves the separate pass on posts but costs
+more than it saves on short-line documents like the spec. stepping the block
+parser over a tab-free prefix in one go cut 5% of the instructions on the
+spec but no cycles.
 
 for another 10-20% on the spec and readme corpora, build with profile
 guided optimization: `scripts/pgo.sh` (needs an `llvm-profdata` matching
@@ -295,7 +326,8 @@ and the SSE2 code remains as the fallback. `find_long` does the same for the
 writer, a clean-text flag that skips escaping, simd skip-ahead in link
 destinations and unescaping, and rendering contiguous paragraph lines
 straight from the source, it took the posts corpus from ~25us to ~19us, readme
-from ~4.3us to ~3.5us and spec from ~393us to ~338us. the opt-in autolink sweep
+from ~4.3us to ~3.5us and spec from ~393us to ~338us (timed on one pinned core,
+as in the README, not with criterion). the opt-in autolink sweep
 also uses AVX2 at run time and SSE2 otherwise.
 
 other targets have no simd path. their `simd_find` reads a `u64` at a time
@@ -348,7 +380,14 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   boundary test against the obvious byte loop, at every length, hit
   position and start offset around the 16-byte block edges, and for
   `simd_find_stop` at every byte value on the edges of its signed-compare
-  trick (0x20/0x21, 0x7f/0x80, 0xa0).
+  trick (0x20/0x21, 0x7f/0x80, 0xa0). slices of 4 to 15 bytes are read by
+  `load_short` with two overlapping unaligned loads that stay inside the
+  slice; the test also plants several needles per short slice (so a hit can
+  sit in either load) and checks that a NUL needle never matches the lanes
+  the short load leaves zeroed.
+- SSE2 intrinsics in `simd_mask32`, the same loads as a 32 bit mask, tested
+  against the byte loop at every length up to 40 with two hits at every pair of
+  positions. its non-x86 version is built for the tests too and checked there.
 - AVX2 intrinsics in `inline/simd.rs` (`find_text` and `find_long`), both `target_feature` functions called only after `is_x86_feature_detected!`. `find_text` is tested against the obvious byte loop with every byte value, and at every length up to 70, hit position and start offset (both of its modes), with an escape or a space planted before the stop. `find_long` is tested against `simd_find` at every length up to 200 and hit position.
 - SSE2 and AVX2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which
   look for `www.`, `://` and `@` a block at a time; the AVX2 version is a
@@ -358,6 +397,10 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   random text at several densities.
 - one raw small copy in `push_run` (overlapping loads and stores for runs
   up to 32 bytes), tested at every length.
+- one in `push_rewritten` (16 bytes of text, then 8 of the entity, into 24
+  reserved, with the length set to what was meant). escaping is tested against a
+  byte at a time version with pairs of specials and character references placed
+  across the block edges.
 
 ## development
 
