@@ -49,11 +49,7 @@ pub(crate) struct FnDef {
 }
 
 pub(crate) struct Fns {
-    pub(crate) defs: std::collections::HashMap<
-        Vec<u8>,
-        usize,
-        std::hash::BuildHasherDefault<refs::FxHasher>,
-    >,
+    pub(crate) defs: std::collections::HashMap<Vec<u8>, usize>,
     pub(crate) list: Vec<FnDef>,
     /// list indices in numbering order: the order the section renders in
     pub(crate) order: Vec<usize>,
