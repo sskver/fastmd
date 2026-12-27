@@ -194,7 +194,8 @@ instead of a crash:
   blockquote and list markers become paragraph text (a 1001-deep `>` chain
   is where we and cmark part company).
 - **no inline input needs stack.** the walk over a link's payloads is
-  iterative with an explicit resume stack, and every recursion left in the
+  iterative with an explicit resume stack, the event walk keeps its open
+  links and images on one too, and every recursion left in the
   crate is bounded by `MAX_DEPTH`. a 400000-level image chain converts on
   a 64 KB stack; the worst case the caps allow (1000 quote levels with a
   1000-level inline chain inside) needs about 1.3 MB of release-build
@@ -205,6 +206,13 @@ instead of a crash:
   delimiters *inside* a chain deeper than 1000 stay literal, where cmark
   resolves them.
 - link labels are capped at 1000 bytes, the same limit cmark enforces.
+- the destinations and titles that references copy into the output are capped at
+  100000 bytes per document, or the length of the input if that is more, as in
+  cmark. past it a reference stays text. without the cap one long definition
+  used over and over made 512 MB of html from a 109 KB file.
+- a code span opens with at most 1000 backticks, as in cmark 0.31.
+- the maps of link definitions and footnotes use std's randomly keyed hash, so a
+  file cannot be written whose labels all collide.
 - the block parser keeps its offsets as `u32`, so the input must be under 4 GiB
   (after CRLF and NUL normalization, which can make it larger): `to_html_opt`
   panics beyond that, it does not wrap.
