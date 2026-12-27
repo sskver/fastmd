@@ -1080,7 +1080,7 @@ fn shapes_scale_linearly() {
         // this one measures 2.8-3.8x in a full-suite run (2.0x on its own): it is
         // the allocator-bound row at its noisiest, so its cap sits just under 4.0
         ("deep quote-list chain", |n| "> - ".repeat(n) + "a", 200000, 3.9, 150000),
-        ("ordered chain (one line)", |n| "1. ".repeat(n), 1000000, 3.8, 75000),
+        ("ordered chain (one line)", |n| "1. ".repeat(n), 3000000, 3.8, 225000),
         // a chain of nested emphasis pairs, and the `_`/`*\(` shape whose cost
         // switches on at particular n: both are O(n) per level if the captured
         // range is re-walked for every matched pair
