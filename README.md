@@ -2,6 +2,8 @@
 
 fastmd is a markdown to html converter written in rust. it started as a random side project, and it ended up quite a bit faster than i expected. it follows CommonMark 0.31.2, has no dependencies, and all 652 examples from the official spec pass. on my test files the output is byte for byte what `cmark` produces.
 
+you can try it in the browser: [fastmd live](https://static.skver.space/fastmd/) (fastmd compiled to wasm, everything runs on your machine).
+
 ## speed
 
 i compared it with pulldown-cmark, since that's the rust one everyone uses (same machine, one pinned core, everything else moved to other cores). pulldown-cmark has an opt-in `simd` feature, so both configurations are in the table:
