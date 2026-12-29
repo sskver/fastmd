@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10](https://github.com/sskver/fastmd/compare/v0.2.9...v0.2.10) - 2026-12-29
+
+### Fixed
+
+- reference labels of 999 and 1000 bytes, the limit counted the brackets
+
 ## [0.2.9](https://github.com/sskver/fastmd/compare/v0.2.8...v0.2.9) - 2026-12-29
 
 ### Performance
