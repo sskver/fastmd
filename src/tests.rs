@@ -1710,3 +1710,14 @@ fn html_blocks_end_where_a_plain_search_says() {
         }
     }
 }
+
+// cmark's limit is on the bytes between the brackets: 1000 is a label, 1001 is not
+#[test]
+fn a_reference_label_may_have_1000_bytes() {
+    for n in [998, 999, 1000] {
+        let l = "a".repeat(n);
+        assert_eq!(to_html(&format!("[{l}]: /u\n\n[y][{l}]\n")), "<p><a href=\"/u\">y</a></p>\n", "{n}");
+    }
+    let l = "a".repeat(1001);
+    assert_eq!(to_html(&format!("[{l}]: /u\n\n[y][{l}]\n")), format!("<p>[{l}]: /u</p>\n<p>[y][{l}]</p>\n"));
+}

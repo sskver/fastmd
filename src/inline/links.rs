@@ -140,10 +140,11 @@ impl Converter<'_> {
 /// running to the end of the input
 pub(crate) const MAX_LABEL: usize = 1000;
 
-/// the `]` that closes the link label opened at `t[i]`, less than `limit` bytes away. a label holds
-/// no unescaped `[`, so one ends the search: `[foo][bar[baz]]` is a link `foo` and then text
+/// the `]` that closes the link label opened at `t[i]`, if the label is at most `limit` bytes. a
+/// label holds no unescaped `[`, so one ends the search: `[foo][bar[baz]]` is a link `foo` and then text
 pub(crate) fn label_end(t: &[u8], i: usize, limit: usize) -> Option<usize> {
-    let end = (i + limit).min(t.len());
+    // `limit` bytes of label and the bracket behind them
+    let end = (i + 1 + limit + 1).min(t.len());
     let mut j = i + 1;
     while j < end {
         match t[j] {
