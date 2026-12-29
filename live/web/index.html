@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fastmd live</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">
+      <img src="logo.svg" alt="" width="22" height="22">
+      <span class="name">fastmd live</span>
+      <button id="demo" type="button" title="put the demo text back">demo</button>
+    </div>
+    <div class="switches">
+      <label><input type="checkbox" id="tables" checked><span>tables</span></label>
+      <label><input type="checkbox" id="tasklists" checked><span>tasklists</span></label>
+      <label><input type="checkbox" id="footnotes" checked><span>footnotes</span></label>
+      <label><input type="checkbox" id="autolinks" checked><span>autolinks</span></label>
+      <label><input type="checkbox" id="singleTilde" checked><span>single tilde</span></label>
+      <label><input type="checkbox" id="frontMatter" checked><span>front matter</span></label>
+      <label><input type="checkbox" id="safe" checked><span>safe</span></label>
+    </div>
+    <div class="numbers">
+      <span id="time">&ndash;</span>
+      <span id="size">&ndash;</span>
+    </div>
+  </header>
+  <main>
+    <div class="pane">
+      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="markdown"></textarea>
+    </div>
+    <div class="pane">
+      <div id="preview" aria-label="preview" tabindex="0"></div>
+    </div>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

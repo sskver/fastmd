@@ -46,5 +46,10 @@
             echo "fastmd dev shell: $(rustc --version | cut -d' ' -f1-2), cmark $(cmark --version | head -n1 | cut -d' ' -f2)"
           '';
         };
+
+        # `nix develop .#live`: the wasm build of live/ and its tests
+        devShells.live = pkgs.mkShell {
+          packages = with pkgs; [ cargo rustc clippy gcc lld binaryen nodejs python3 ];
+        };
       });
 }

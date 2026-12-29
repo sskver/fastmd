@@ -67,6 +67,27 @@ jobs:
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
 
+  # the page in live/: its wasm build has to give the same html as the native one
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: live/wasm
+      - name: wasm-opt
+        run: sudo apt-get update && sudo apt-get install -y binaryen
+      - name: build
+        run: live/build.sh
+      - name: test
+        run: live/test.sh
+
   # the oldest compiler the crate promises to build with (rust-version)
   msrv:
     runs-on: ubuntu-latest
