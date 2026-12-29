@@ -3,6 +3,7 @@
 //! then emit straight into the output buffer.
 
 mod simd;
+pub(crate) mod sse;
 mod output;
 mod nodes;
 mod punct_table;

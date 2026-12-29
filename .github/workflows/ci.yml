@@ -49,6 +49,24 @@ jobs:
       - name: check
         run: cargo check --release --target ${{ matrix.target }}
 
+  # wasm32 with simd128 runs the sse2 scans through inline/sse.rs, without it the scalar ones
+  wasm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rustflags: ["", "-C target-feature=+simd128"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --release --lib --all-features --target wasm32-unknown-unknown -- -D warnings
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+
   # the oldest compiler the crate promises to build with (rust-version)
   msrv:
     runs-on: ubuntu-latest
