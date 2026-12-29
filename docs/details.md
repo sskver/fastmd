@@ -358,6 +358,18 @@ from ~4.3us to ~3.5us and spec from ~393us to ~338us (timed on one pinned core,
 as in the README, not with criterion). the opt-in autolink sweep
 also uses AVX2 at run time and SSE2 otherwise.
 
+wasm32 built with `-C target-feature=+simd128` runs the SSE2 scans too:
+`inline/sse.rs` has the SSE2 names on top of wasm's 128 bit vectors, and
+`find_text` has a 16 byte version there. wasm cannot test for simd at run
+time, so without the flag it takes the scalar scans. in node, best of 14, with
+the copy in and out of wasm (the simd build also went through `wasm-opt -O3`):
+
+| wasm, all GFM options and safe on | scalar | simd128 |
+|-----------------------------------|--------|---------|
+| posts (44 KB)                     | 108us  | 51us    |
+| readme (3 KB)                     | 9.7us  | 7.2us   |
+| spec (205 KB)                     | 792us  | 547us   |
+
 other targets have no simd path. their `simd_find` reads a `u64` at a time
 and finds the first matching byte with the exact zero-byte trick, in safe
 code. a byte-at-a-time loop there was the whole reason fastmd lost to
@@ -416,6 +428,10 @@ the crate is not `forbid(unsafe)`; the sites are few and each is local:
   against the byte loop at every length up to 40 with two hits at every pair of
   positions. its non-x86 version is built for the tests too and checked there.
 - AVX2 intrinsics in `inline/simd.rs` (`find_text` and `find_long`), both `target_feature` functions called only after `is_x86_feature_detected!`. `find_text` is tested against the obvious byte loop with every byte value, and at every length up to 70, hit position and start offset (both of its modes), with an escape or a space planted before the stop. `find_long` is tested against `simd_find` at every length up to 200 and hit position.
+- wasm simd128 intrinsics in `inline/sse.rs` and `find_text_wasm`, compiled only
+  when the build turns simd128 on. the scans on top are the SSE2 ones above. the
+  whole thing was compared with the native build on 8.8 million random documents
+  under random options
 - SSE2 and AVX2 intrinsics in `autolink.rs` (`find_pat` and `find_all`, which
   look for `www.`, `://` and `@` a block at a time; the AVX2 version is a
   `target_feature` function called only after `is_x86_feature_detected!`).

@@ -19,7 +19,7 @@ of the real documents the spec file is the slowest per byte, since it's full of 
 
 the nasty one is there to be fair: it's `(\](u)\](u)\](u)[a]` over and over, the slowest thing for fastmd that a random search came up with, and pulldown-cmark is about 3 times faster on it. nobody writes that by accident, and the time still only grows with the size.
 
-on x86-64 the inline scan uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise. other targets use a plain scalar scan that reads 8 bytes at a time. on a raspberry pi 3 b+ (cortex-a53, no simd path) it was still about 1.5 to 1.7x faster than pulldown-cmark, last measured on 0.2.4 (spec 5.4ms vs 8.4ms, readme 87us vs 147us, posts 0.71ms vs 1.08ms).
+on x86-64 the inline scan uses AVX2 when the cpu has it (found at run time) and SSE2 otherwise. on wasm the same scans run on 128 bit simd when the build has it on (`RUSTFLAGS="-C target-feature=+simd128"`), about 1.2 to 2x faster than without. other targets use a plain scalar scan that reads 8 bytes at a time. on a raspberry pi 3 b+ (cortex-a53, no simd path) it was still about 1.5 to 1.7x faster than pulldown-cmark, last measured on 0.2.4 (spec 5.4ms vs 8.4ms, readme 87us vs 147us, posts 0.71ms vs 1.08ms).
 
 on the command line it's ahead of the other converters people reach for, except on the small file, where it ties with md4c. same machine, each corpus repeated 60 times through each tool's CLI, process start and I/O included, best of 5 (`scripts/bench.sh scripts/cbench.sh`):
 
