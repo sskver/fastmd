@@ -1,3 +1,6 @@
 target/
 result
 __pycache__/
+live/web/fastmd.wasm
+# only fastmd itself is in it, and it would change with every release
+live/wasm/Cargo.lock
