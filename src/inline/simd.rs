@@ -1,4 +1,5 @@
-//! byte scans: the first (or first non-matching) byte of a set, SSE2 on x86_64 and scalar elsewhere
+//! byte scans: the first (or first non-matching) byte of a set, SSE2 on x86_64 and wasm32 with
+//! simd128, scalar elsewhere
 
 /// the 4 to 15 bytes `s[i..n]` in one vector without reading past them: two
 /// overlapping loads of `h` bytes (8, or 4 under 8 bytes), the head `s[i..i+h]`
@@ -7,10 +8,10 @@
 /// byte loop with one classify
 ///
 /// SAFETY: needs `i + 4 <= n <= s.len()` and `n - i < 16`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline(always)]
-unsafe fn load_short(s: &[u8], i: usize, n: usize) -> (std::arch::x86_64::__m128i, usize) {
-    use std::arch::x86_64::*;
+unsafe fn load_short(s: &[u8], i: usize, n: usize) -> (super::sse::__m128i, usize) {
+    use super::sse::*;
     let p = s.as_ptr();
     if n - i >= 8 {
         let a = std::ptr::read_unaligned(p.add(i) as *const u64);
@@ -24,7 +25,7 @@ unsafe fn load_short(s: &[u8], i: usize, n: usize) -> (std::arch::x86_64::__m128
 }
 
 /// the index in `s` of the first set bit of a `load_short` mask, or `n`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline(always)]
 fn short_hit(bits: u32, i: usize, n: usize, h: usize) -> usize {
     let bits = bits & ((1u32 << (2 * h)) - 1);
@@ -39,10 +40,10 @@ fn short_hit(bits: u32, i: usize, n: usize, h: usize) -> usize {
 /// index of the first byte equal to any of `needles` at or after `from`,
 /// or `s.len()`; SSE2 on x86_64 (baseline there, no runtime detection),
 /// scalar elsewhere
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline]
 pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
-    use std::arch::x86_64::*;
+    use super::sse::*;
     debug_assert!(N > 0);
     let n = s.len();
     let mut i = from;
@@ -139,10 +140,10 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
 
 /// which of the bytes `s[i..i + 32]` (fewer at the end of `s`) are any of `needles`, bit k for
 /// `s[i + k]`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline(always)]
 pub(crate) fn simd_mask32<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) -> u32 {
-    use std::arch::x86_64::*;
+    use super::sse::*;
     let s = &s[i..];
     let n = s.len();
     let p = s.as_ptr();
@@ -175,14 +176,14 @@ pub(crate) fn simd_mask32<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) 
     m
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 #[inline(always)]
 pub(crate) fn simd_mask32<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) -> u32 {
     mask32_portable(s, i, needles)
 }
 
 /// `simd_mask32` 8 bytes at a time in a u64, also built for the tests so x86_64 checks it too
-#[cfg(any(test, not(target_arch = "x86_64")))]
+#[cfg(any(test, not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))))]
 #[inline(always)]
 pub(super) fn mask32_portable<const N: usize>(s: &[u8], i: usize, needles: [u8; N]) -> u32 {
     let s = &s[i..s.len().min(i + 32)];
@@ -268,7 +269,7 @@ unsafe fn find_eq_avx2<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) 
 /// bits 0-5 are SCAN_SET, one bit per high nibble (0 newline, 2 `!*`,
 /// 3 `<`, 5 `[\\]_`, 6 `` ` ``, 7 `~`); bit 6 is `&` and `"` and bit 7 is `>`,
 /// the bytes escape_html_to rewrites that are not scanner stops
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 const TEXT_LUT: (u128, u128) = {
     let set = super::scan::SCAN_SET;
     let mut lo = [0u8; 16];
@@ -317,7 +318,7 @@ pub(crate) fn find_text<const PLAIN: bool>(s: &[u8], from: usize) -> Option<(usi
     }
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 #[inline]
 pub(crate) fn find_text<const PLAIN: bool>(_s: &[u8], _from: usize) -> Option<(usize, bool)> {
     None
@@ -433,7 +434,100 @@ unsafe fn find_text_avx2<const PLAIN: bool>(s: &[u8], from: usize) -> (usize, bo
     (n, esc != 0)
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[inline]
+pub(crate) fn find_text<const PLAIN: bool>(s: &[u8], from: usize) -> Option<(usize, bool)> {
+    // SAFETY: simd128 is on for the crate, and find_text_wasm keeps its loads inside `s`
+    Some(unsafe { find_text_wasm::<PLAIN>(s, from) })
+}
+
+/// the scanner's text search on wasm32 with simd128: the algorithm of
+/// `find_text_avx2`, 16 bytes at a time, `i8x16_swizzle` standing in for the
+/// byte shuffle and `u8x16_shr` giving the high nibbles directly
+///
+/// SAFETY: every load stays inside `s`: the block loops read 16 bytes at
+/// `i + 16 <= n` and at `n - 16`, the byte loop one at a time
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+unsafe fn find_text_wasm<const PLAIN: bool>(s: &[u8], from: usize) -> (usize, bool) {
+    use super::sse::*;
+    use core::arch::wasm32::{i8x16_add, i8x16_swizzle, u8x16_shr};
+    debug_assert!(!PLAIN || from == 0);
+    let n = s.len();
+    let p = s.as_ptr();
+    let mut i = from;
+    let (lo, hi) = TEXT_LUT;
+    // newline is a stop of its own only outside PLAIN
+    let stop_bits: i8 = if PLAIN { 0x3e } else { 0x3f };
+    let lo16 = _mm_set_epi64x((lo >> 64) as i64, lo as i64);
+    let hi16 = _mm_set_epi64x((hi >> 64) as i64, hi as i64);
+    let nib16 = _mm_set1_epi8(0x0f);
+    let stop16 = _mm_set1_epi8(stop_bits);
+    // (stop, escape, newline, space-or-tab) bits of 16 bytes
+    let blk16 = |v: __m128i| -> (u32, u32, u32, u32) {
+        let l = i8x16_swizzle(lo16, _mm_and_si128(v, nib16));
+        let h = i8x16_swizzle(hi16, u8x16_shr(v, 4));
+        let r = _mm_and_si128(l, h);
+        let z = _mm_setzero_si128();
+        let st = !(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(r, stop16), z)) as u32) & 0xffff;
+        // bit 7 of r directly, bit 6 after doubling
+        let es = (_mm_movemask_epi8(r) | _mm_movemask_epi8(i8x16_add(r, r))) as u32;
+        if !PLAIN {
+            return (st, es, 0, 0);
+        }
+        let nl = _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(b'\n' as i8))) as u32;
+        let sp = _mm_movemask_epi8(_mm_or_si128(
+            _mm_cmpeq_epi8(v, _mm_set1_epi8(b' ' as i8)),
+            _mm_cmpeq_epi8(v, _mm_set1_epi8(b'\t' as i8)),
+        )) as u32;
+        (st, es, nl, sp)
+    };
+    let mut esc = 0u32;
+    // the space-or-tab bit of the byte before the block
+    let mut carry = 0u32;
+    while i + 16 <= n {
+        let (mut st, es, nl, sp) = blk16(_mm_loadu_si128(p.add(i) as *const __m128i));
+        if PLAIN {
+            st |= nl & (sp << 1 | carry);
+            carry = sp >> 15;
+        }
+        if st != 0 {
+            let k = st.trailing_zeros();
+            return (i + k as usize, (esc | es & ((1u32 << k) - 1)) != 0);
+        }
+        esc |= es;
+        i += 16;
+    }
+    if i < n && n >= 16 {
+        // the last 16 bytes again, the part already scanned masked off. the
+        // byte before the first unscanned one is inside the block, so the
+        // newline rule needs no carry here
+        let base = n - 16;
+        let (mut st, es, nl, sp) = blk16(_mm_loadu_si128(p.add(base) as *const __m128i));
+        if PLAIN {
+            st |= nl & (sp << 1);
+        }
+        let valid = (0xffffu32 << (i - base)) & 0xffff;
+        let st = st & valid;
+        let es = es & valid;
+        if st != 0 {
+            let k = st.trailing_zeros();
+            return (base + k as usize, (esc | es & ((1u32 << k) - 1)) != 0);
+        }
+        return (n, (esc | es) != 0);
+    }
+    while i < n {
+        let b = *p.add(i);
+        let r = (lo >> ((b & 15) * 8)) as u8 & (hi >> ((b >> 4) * 8)) as u8;
+        if r & stop_bits as u8 != 0 || PLAIN && b == b'\n' && i > 0 && matches!(*p.add(i - 1), b' ' | b'\t') {
+            return (i, esc != 0);
+        }
+        esc |= (r & 0xc0) as u32;
+        i += 1;
+    }
+    (n, esc != 0)
+}
+
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 #[inline]
 pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
     let mut i = from;
@@ -467,10 +561,10 @@ pub(crate) fn simd_find<const N: usize>(s: &[u8], from: usize, needles: [u8; N])
 }
 
 /// like simd_find but looks for the first byte NOT in the set
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline]
 pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
-    use std::arch::x86_64::*;
+    use super::sse::*;
     let n = s.len();
     let mut i = from;
     let (mut lo, mut hi) = (0u64, 0u64);
@@ -542,7 +636,7 @@ pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8;
     n
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 #[inline]
 pub(crate) fn simd_find_not<const N: usize>(s: &[u8], from: usize, needles: [u8; N]) -> usize {
     let mut i = from;
@@ -567,10 +661,10 @@ pub(super) const LT: [u8; 1] = *b"<";
 /// first byte equal to `needle` or at or below 0x20, the terminator set
 /// of an autolink scan; a monotone cursor over this turns the scan from
 /// O(rest of input) per '<' into O(1) amortized
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline]
 pub(crate) fn simd_find_stop(s: &[u8], from: usize, needle: u8) -> usize {
-    use std::arch::x86_64::*;
+    use super::sse::*;
     let n = s.len();
     let mut i = from;
     unsafe {
@@ -601,7 +695,7 @@ pub(crate) fn simd_find_stop(s: &[u8], from: usize, needle: u8) -> usize {
     n
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 #[inline]
 pub(crate) fn simd_find_stop(s: &[u8], from: usize, needle: u8) -> usize {
     let mut i = from;

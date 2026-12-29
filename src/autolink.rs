@@ -247,9 +247,9 @@ pub(crate) struct Trig {
 /// the first place at or after `from` where the N bytes of `pat` occur in a
 /// row, or `t.len()`. sixteen starting positions at a time: one compare per
 /// pattern byte, shifted, and the results anded
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 fn find_pat<const N: usize>(t: &[u8], from: usize, pat: [u8; N]) -> usize {
-    use std::arch::x86_64::*;
+    use crate::inline::sse::*;
     let n = t.len();
     let mut i = from;
     // SAFETY: SSE2 is part of the x86_64 baseline, and every load stays inside
@@ -281,7 +281,7 @@ fn find_pat<const N: usize>(t: &[u8], from: usize, pat: [u8; N]) -> usize {
     n
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 fn find_pat<const N: usize>(t: &[u8], from: usize, pat: [u8; N]) -> usize {
     let mut i = from;
     while i + N <= t.len() {
@@ -304,9 +304,9 @@ fn find_colon(t: &[u8], from: usize) -> usize {
 /// the first `www.` and the first `://` at or after `from`, in one sweep over
 /// the text (`t.len()` for one that is not there). sixteen positions at a
 /// time with two-byte filters, the rare hit checked in full
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 fn find_all_sse2(t: &[u8], from: usize) -> (usize, usize, usize) {
-    use std::arch::x86_64::*;
+    use crate::inline::sse::*;
     let n = t.len();
     let (mut ww, mut cs, mut at) = (n, n, n);
     let mut i = from;
@@ -513,8 +513,9 @@ unsafe fn find_all_avx2(t: &[u8], from: usize) -> (usize, usize, usize) {
     (ww, cs, at)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
 fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
+    #[cfg(target_arch = "x86_64")]
     if from + 35 <= t.len() && std::is_x86_feature_detected!("avx2") {
         // SAFETY: AVX2 was just detected, and the length is checked above
         return unsafe { find_all_avx2(t, from) };
@@ -522,7 +523,7 @@ fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
     find_all_sse2(t, from)
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128"))))]
 fn find_all(t: &[u8], from: usize) -> (usize, usize, usize) {
     (find_www(t, from), find_colon(t, from), simd_find(t, from.min(t.len()), *b"@&"))
 }
